@@ -1340,23 +1340,39 @@ llvm::Value* CodeGenerator::gen_index_ptr(const Index& top, llvm::Type*& elem_ty
         if (!idx->getType()->isIntegerTy(32)) error("Array index must be an integer");
         int dim = is_open ? -1 : (int)cur_arr->getArrayNumElements();
 
-        llvm::Value* neg = builder->CreateICmpSLT(idx, builder->getInt32(0));
-        llvm::Value* huge;
-        if (dim >= 0) {
-            huge = builder->CreateICmpSGE(idx, builder->getInt32(dim));
-        } else {
-            huge = builder->CreateICmpSGE(idx, open_len);
+        // SOS / proof-carrying safety: when the index (and, for open arrays, the
+        // length) is a compile-time constant inside bounds, the runtime OOB
+        // check is provably redundant and dropped; the optimizer still emits
+        // an in-bounds GEP.
+        bool safe_const = false;
+        if (auto cidx = llvm::dyn_cast<llvm::ConstantInt>(idx)) {
+            long long v = cidx->getSExtValue();
+            if (dim >= 0) {
+                safe_const = v >= 0 && v < dim;
+            } else if (auto clen = llvm::dyn_cast<llvm::ConstantInt>(open_len)) {
+                safe_const = v >= 0 && v < clen->getSExtValue();
+            }
         }
-        llvm::Value* oob = builder->CreateOr(neg, huge, "oob");
 
-        auto ok = llvm::BasicBlock::Create(*context, "idxok", builder->GetInsertBlock()->getParent());
-        auto fail = llvm::BasicBlock::Create(*context, "idxfail", builder->GetInsertBlock()->getParent());
-        builder->CreateCondBr(oob, fail, ok);
-        builder->SetInsertPoint(fail);
-        builder->CreateCall(oob_func, {idx, dim >= 0 ? builder->getInt32(dim) : open_len});
-        builder->CreateUnreachable();
+        if (!safe_const) {
+            llvm::Value* neg = builder->CreateICmpSLT(idx, builder->getInt32(0));
+            llvm::Value* huge;
+            if (dim >= 0) {
+                huge = builder->CreateICmpSGE(idx, builder->getInt32(dim));
+            } else {
+                huge = builder->CreateICmpSGE(idx, open_len);
+            }
+            llvm::Value* oob = builder->CreateOr(neg, huge, "oob");
 
-        builder->SetInsertPoint(ok);
+            auto ok = llvm::BasicBlock::Create(*context, "idxok", builder->GetInsertBlock()->getParent());
+            auto fail = llvm::BasicBlock::Create(*context, "idxfail", builder->GetInsertBlock()->getParent());
+            builder->CreateCondBr(oob, fail, ok);
+            builder->SetInsertPoint(fail);
+            builder->CreateCall(oob_func, {idx, dim >= 0 ? builder->getInt32(dim) : open_len});
+            builder->CreateUnreachable();
+
+            builder->SetInsertPoint(ok);
+        }
         if (is_open) {
             ptr = builder->CreateInBoundsGEP(open_elem, ptr, {idx}, "idx");
         } else {
