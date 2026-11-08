@@ -450,7 +450,7 @@ func main() {
 	switch cmd {
 	case "build":
 		if len(cmdArgs) < 1 {
-			fmt.Fprintln(os.Stderr, "Usage: aevix build <file.aev> [-v] [--stage <name>]")
+			fmt.Fprintln(os.Stderr, "Usage: aevix build <file.aev> [-v] [--stage <name>] [--sos]")
 			os.Exit(1)
 		}
 		src, verbose, only := parseBuildFlags(cmdArgs)
@@ -508,6 +508,8 @@ func parseBuildFlags(args []string) (src string, verbose bool, only string) {
 		switch args[i] {
 		case "-v":
 			verbose = true
+		case "--sos":
+			os.Setenv("AEVIX_SOS", "1")
 		case "--stage":
 			if i+1 < len(args) {
 				only = args[i+1]
@@ -528,6 +530,10 @@ func parseRunFlags(args []string) (src string, verbose bool, runArgs []string) {
 	for i := 0; i < len(args); i++ {
 		if args[i] == "-v" {
 			verbose = true
+			continue
+		}
+		if args[i] == "--sos" {
+			os.Setenv("AEVIX_SOS", "1")
 			continue
 		}
 		if src == "" {

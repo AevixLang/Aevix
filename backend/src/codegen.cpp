@@ -15,6 +15,7 @@
 #include "llvm/TargetParser/Host.h"
 #include "llvm/TargetParser/Triple.h"
 #include <algorithm>
+#include <cstdlib>
 #include <iostream>
 #include <map>
 #include <stack>
@@ -57,6 +58,7 @@ CodeGenerator::CodeGenerator()
     build_io_runtime();
     build_conv_runtime();
 
+    if (const char* e = std::getenv("AEVIX_SOS"); e && *e) sos_mode_ = true;
     named_values.emplace_back();
     named_types.emplace_back();
     var_type_names_.emplace_back();
@@ -2661,8 +2663,8 @@ llvm::Value* CodeGenerator::let_slot(llvm::Type* ty, const llvm::Twine& name) {
     return hot_alloca(ty, nullptr, name);
 }
 
-void CodeGenerator::attach_hot_loop_metadata(llvm::Instruction* br) {
-    if (hot_depth_ == 0 || !br) return;
+void CodeGenerator::attach_hot_loop_metadata(llvm::Instruction* br, bool force) {
+    if ((!force && hot_depth_ == 0) || !br) return;
     // Build !llvm.loop metadata that enables vectorization and unrolling.
     auto* ctx = &*context;
     llvm::Metadata* loop_id_args[] = {
@@ -3144,7 +3146,7 @@ void CodeGenerator::generate_while(const While& w) {
     loop_ctx.pop_back();
     if (!block_has_terminator(builder->GetInsertBlock())) {
         auto* br = builder->CreateBr(cond_block);
-        attach_hot_loop_metadata(br);
+        attach_hot_loop_metadata(br, sos_mode_);
     }
 
     func->insert(func->end(), merge_block);
@@ -3184,7 +3186,7 @@ void CodeGenerator::generate_for(const For& f) {
     if (f.step) generate_stmt(f.step);
     if (!block_has_terminator(builder->GetInsertBlock())) {
         auto* br = builder->CreateBr(cond_block);
-        attach_hot_loop_metadata(br);
+        attach_hot_loop_metadata(br, sos_mode_);
     }
 
     func->insert(func->end(), merge_block);
@@ -3262,7 +3264,7 @@ void CodeGenerator::generate_for_in(const ForIn& fi) {
     builder->CreateStore(inext, i);
     {
         auto* br = builder->CreateBr(cond_block);
-        attach_hot_loop_metadata(br);
+        attach_hot_loop_metadata(br, sos_mode_);
     }
 
     func->insert(func->end(), merge_block);

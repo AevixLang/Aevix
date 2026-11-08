@@ -53,6 +53,7 @@ private:
     // Hot region depth: > 0 when inside a hot {} block. Drives LLVM function
     // attributes and loop optimization metadata.
     int hot_depth_ = 0;
+    bool sos_mode_ = false;
 
     // Open loop bodies (for/while/for-in) while statements are generated.
     // Software prefetch emission is suppressed inside them: the call would
@@ -293,7 +294,7 @@ public:
     bool block_has_terminator(llvm::BasicBlock* bb);
     // Attach loop optimization metadata (vectorize, unroll) to a back-edge
     // branch when inside a hot region.
-    void attach_hot_loop_metadata(llvm::Instruction* br);
+    void attach_hot_loop_metadata(llvm::Instruction* br, bool force=false);
     // Emit @llvm.prefetch(ptr, 0, 3, 1) to bring data into L1 cache. Only in
     // hot straight-line code: a prefetch inside a loop body is a call, and any
     // call blocks vectorization of that loop.
