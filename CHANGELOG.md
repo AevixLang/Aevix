@@ -9,6 +9,19 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [0.5.0] — 2026-11-09
 
 ### Added
+- SOS Layer 1: epoch reduction + nested epoch fusion.
+- SOS auto-vectorization (`--sos`) and optional PGO flags (`--profile`).
+- SOS stack promotion for bounded allocation.
+- Proof-carrying elision of constant-index bounds checks.
+### Verified
+- Full selftest 571/571 green.
+
+### Notes
+- Default builds keep O2 only; `--sos` unlocks aggressive pass set.
+
+## [0.5.0] — 2026-11-09
+
+### Added
 - SOS Layer 1: conservative epoch bundle reduction and nested epoch fusion.
 - SOS --sos: loop auto-vectorization and unroll metadata for every loop,
   plus aggressive inlining hints.
