@@ -1400,6 +1400,33 @@ llvm::Value* CodeGenerator::gen_new(const New& n) {
     llvm::Value* sz64 = builder->CreateSExt(size, builder->getInt64Ty(), "sz64");
     llvm::Value* bytes64 = builder->CreateMul(sz64, builder->getInt64(elem_bytes), "bytes");
     llvm::Value* bytes32 = builder->CreateTrunc(bytes64, builder->getInt32Ty(), "bytes32");
+
+    // SOS (Self-Organizing Semantics): stack promote fixed-size scalar arrays
+    // whose storage obviously fits on the stack. A compile-time constant size
+    // (and integer/scalar elements) is enough to turn the arena allocation
+    // into a stack frame allocation: the data never outlives its scope in a
+    // way the allocator needs to track, and bounds safety is preserved.
+    if (auto c = llvm::dyn_cast<llvm::ConstantInt>(size)) {
+        uint64_t nval = (uint64_t)c->getZExtValue();
+        const uint64_t SOS_STACK_PROMOTE_BYTES = 1024;
+        // Only promote inside an epoch so the stack value can never outlive the
+        // function that allocated it (top-level `new` may be returned from a
+        // function and is kept on the arena for safety).
+        bool promote = (epoch_depth > 0) && n.base != "string" && elem->isIntegerTy() &&
+                       nval > 0 && nval * elem_bytes <= SOS_STACK_PROMOTE_BYTES;
+        if (promote) {
+            llvm::ArrayType* aty = llvm::ArrayType::get(elem, nval);
+            llvm::Value* ptr = builder->CreateAlloca(aty, nullptr, "sos.stack");
+            llvm::Function* memset_fn = llvm::Intrinsic::getOrInsertDeclaration(
+                module.get(), llvm::Intrinsic::memset, llvm::Type::getVoidTy(*context),
+                {llvm::PointerType::getUnqual(*context), builder->getInt8Ty(),
+                 builder->getInt64Ty(), builder->getInt1Ty()});
+            builder->CreateCall(memset_fn, {ptr, builder->getInt8(0), bytes64, builder->getInt1(false)});
+            emit_prefetch(ptr);
+            return make_slice(ptr, n.base == "string" ? "string[]" : n.base, elem, size);
+        }
+    }
+
     llvm::Value* ptr = builder->CreateCall(alloc_func, {bytes32}, "new.ptr");
 
     llvm::Function* memset_fn = llvm::Intrinsic::getOrInsertDeclaration(
