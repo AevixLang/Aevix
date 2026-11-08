@@ -6,6 +6,24 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-11-09
+
+### Added
+- SOS Layer 1: conservative epoch bundle reduction and nested epoch fusion.
+- SOS --sos: loop auto-vectorization and unroll metadata for every loop,
+  plus aggressive inlining hints.
+- SOS stack promotion: bounded integer arrays allocated inside epochs are
+  stack-allocated instead of being pulled from the arena.
+- Proof-carrying safety start: constant-in-bounds array indices no longer
+  emit runtime bounds checks.
+
+### Verified
+- Full selftest: 571/571 green.
+
+### Notes
+- `--sos` unlocks the aggressive pass set; the base pipeline keeps O2
+  defaults so behavior is unchanged without the flag.
+
 ## [0.4.1] — 2026-11-08
 
 ### Fixed

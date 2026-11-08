@@ -14,7 +14,7 @@ Aevix aims to push beyond existing languages by combining:
 
 ## Key Features
 
-### Implemented (v0.4.1)
+### Implemented (v0.5.0)
 - **Static type system** — int, float, bool, string, fixed-width types (i8–u64, f32/f64), structs, enums
 - **Arena-based memory (Epochs)** — O(1) rollback, no GC, no borrow checker
 - **Reference parameters** — `ref` with aliasing and escape safety checks
