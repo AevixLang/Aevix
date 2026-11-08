@@ -1409,11 +1409,14 @@ llvm::Value* CodeGenerator::gen_new(const New& n) {
     if (auto c = llvm::dyn_cast<llvm::ConstantInt>(size)) {
         uint64_t nval = (uint64_t)c->getZExtValue();
         const uint64_t SOS_STACK_PROMOTE_BYTES = 1024;
-        // Only promote inside an epoch so the stack value can never outlive the
-        // function that allocated it (top-level `new` may be returned from a
-        // function and is kept on the arena for safety).
-        bool promote = (epoch_depth > 0) && n.base != "string" && elem->isIntegerTy() &&
-                       nval > 0 && nval * elem_bytes <= SOS_STACK_PROMOTE_BYTES;
+        // Only promote inside an epoch so storage cannot outlive the enclosing
+        // scope, and only when the enclosing function does not return a slice
+        // (otherwise the promoted stack storage could escape the frame).
+        bool returns_slice = !return_name_stack.empty() &&
+                             return_name_stack.back().find('[') != std::string::npos;
+        bool promote = (epoch_depth > 0) && !returns_slice && n.base != "string" &&
+                       elem->isIntegerTy() && nval > 0 &&
+                       nval * elem_bytes <= SOS_STACK_PROMOTE_BYTES;
         if (promote) {
             llvm::ArrayType* aty = llvm::ArrayType::get(elem, nval);
             llvm::Value* ptr = builder->CreateAlloca(aty, nullptr, "sos.stack");
