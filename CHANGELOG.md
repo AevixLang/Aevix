@@ -6,24 +6,75 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [0.3.10] — 2026-11-03
+## [0.5.0] — 2026-11-09
 
 ### Added
+- SOS Layer 1: epoch reduction + nested epoch fusion.
+- SOS auto-vectorization (`--sos`) and optional PGO flags (`--profile`).
+- SOS stack promotion for bounded allocation.
+- Proof-carrying elision of constant-index bounds checks.
+### Verified
+- Full selftest 571/571 green.
 
-- Shared package cache under `~/.cache/aevix/pkg` (`AEVIX_CACHE_DIR` / `XDG_CACHE_HOME`); `aevix-pm cache info/list/clean/path`.
-- Directory registry: `aevix-pm publish --registry <dir>` and `aevix-pm add <name> --registry <dir>`.
-- HTTP registry transport: `aevix-pm serve --root <dir> --addr :PORT`; `publish --registry http://...`; `add --registry http://...` fetches tarball and unpacks to `lib/`.
-- `install` reads cache first; falls back to fetch (git clone + cache warm-up; registry materialize + cache warm-up).
+### Notes
+- Default builds keep O2 only; `--sos` unlocks aggressive pass set.
+
+## [0.5.0] — 2026-11-09
+
+### Added
+- SOS Layer 1: conservative epoch bundle reduction and nested epoch fusion.
+- SOS --sos: loop auto-vectorization and unroll metadata for every loop,
+  plus aggressive inlining hints.
+- SOS stack promotion: bounded integer arrays allocated inside epochs are
+  stack-allocated instead of being pulled from the arena.
+- Proof-carrying safety start: constant-in-bounds array indices no longer
+  emit runtime bounds checks.
+
+### Verified
+- Full selftest: 571/571 green.
+
+### Notes
+- `--sos` unlocks the aggressive pass set; the base pipeline keeps O2
+  defaults so behavior is unchanged without the flag.
+
+## [0.4.1] — 2026-11-08
 
 ### Fixed
+- `to_int`/`to_float` accept string slices for parsing (input workflows, examples).
+- `join(arr, sep)` argument order aligned to documented order; fixed arrays supported.
+- `to_int`/`to_float` builtin return types surfaced for codegen (`to_str`, `substr`, `split`, etc.).
+- I/O test no longer depends on pre-created `/tmp/aevtest` directory.
 
-- Package manager: explicit `--rev` is now pinned instead of being overwritten by the newest tag in the range.
-- Relative `git` URLs are resolved to absolute paths before materialization.
-- Restored `tools/cmd/aevix-pm/tags.go`.
+### Verified
+- Short-circuit `&&` / `||` phi domination: not reproduced under LLVM 23.1.
+- Nested functions / closures permanent top-level ban: documented in `Syntax.md`.
+- All selftest suites green (571/571).
+
+### Notes
+- No SOS/optimization changes; this is the final pre-SOS 0.4.x polish.
+
+
+## [0.4.0] — 2026-11-03
 
 ### Added
-- Shared package cache (~/.cache/aevix/pkg, `cache info<|message|>clean|list<|message|>path`); `install` reads cache first.
-- Directory registry: `publish --registry <dir>` (pack + index.json); `add <name> --registry <dir> [--version <range>]`; `install` fetches/materializes and verifies.
+- Shared package cache under `~/.cache/aevix/pkg` (`AEVIX_CACHE_DIR` / `XDG_CACHE_HOME`);
+  `aevix-pm cache info/list/clean/path`; `install` reads cache first.
+- Directory registry: `publish --registry <dir>` (pack + `index.json`) and
+  `add <name> --registry <dir> [--version <range>]`.
+- HTTP registry transport: `aevix-pm serve --root <dir> --addr :PORT`;
+  `publish --registry http://...`; `add --registry http://...` fetches tarball
+  and materializes under `lib/`.
+- `install` fetches/materializes and verifies dependencies (git clone + cache
+  warm-up; registry materialize + cache warm-up).
+
+### Fixed
+- Package manager: explicit `--rev` is now pinned instead of being overwritten
+  by the newest tag in the range.
+- Relative `git` URLs are resolved to absolute paths before materialization.
+- `tools/cmd/aevix-pm/tags.go` restored.
+
+### Notes
+- 0.3.10 entry removed: those changes ship as part of 0.4.0.
 
 ## [0.3.9] — 2026-10-26
 

@@ -14,7 +14,7 @@ Aevix aims to push beyond existing languages by combining:
 
 ## Key Features
 
-### Implemented (v0.3.9)
+### Implemented (v0.5.0)
 - **Static type system** — int, float, bool, string, fixed-width types (i8–u64, f32/f64), structs, enums
 - **Arena-based memory (Epochs)** — O(1) rollback, no GC, no borrow checker
 - **Reference parameters** — `ref` with aliasing and escape safety checks
@@ -40,7 +40,7 @@ Aevix aims to push beyond existing languages by combining:
 
 ### Known boundaries
 - Collections are monomorphic (`int`/`string` variants); generics are not in 0.3.
-- Remote packages come from git tags; a central HTTP registry is planned for 0.4.
+- Remote packages come from git tags and HTTP registries; installs verify checksums.
 - Functions are top-level only (no closures). This is a deliberate language rule.
 
 ## Documentation
@@ -184,7 +184,7 @@ Contributions are welcome! Please feel free to submit a Pull Request.
 ### Known limitations
 - `func` declarations are allowed only at the top level of a file.
 - `import` is top-level only. Without `as`, imported declarations merge globally; `import "mod" as mod;` scopes them behind the alias (`mod.fn()`, `mod.Type`, `mod.Color.red`).
-- Package imports (`name:module`) resolve against a project `aevix.lock` authored by `aevix-pm`. Local `path` and remote `git` dependencies are supported; a central HTTP registry is planned for 0.4.
+- Package imports (`name:module`) resolve against a project `aevix.lock` authored by `aevix-pm`. Local `path`, remote `git` and HTTP registry dependencies are supported.
 - Collections are monomorphic (`int`/`string` variants); generics are not in 0.3.
 - The arena grows on demand but is never freed individually; epoch blocks roll the allocation point back.
 - `hot` accelerates loops (cache-line aligned slots, vectorize/unroll

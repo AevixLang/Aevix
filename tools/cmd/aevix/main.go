@@ -115,7 +115,7 @@ func joinStrings(s []string, sep string) string {
 // buildProject compiles srcFile into an executable and returns its path.
 // All intermediate artifacts are written under buildDirFor(src); the repo
 // root is never touched. `only` re-runs a single pipeline stage.
-func buildProject(srcFile string, verbose bool, only string) (string, error) {
+func buildProject(srcFile string, verbose bool, only string, sos bool, profile string) (string, error) {
 	python := venvPython()
 	if _, err := os.Stat(python); err != nil {
 		return "", fmt.Errorf("venv not found. Please run `python bootstrap.py` first")
@@ -135,6 +135,8 @@ func buildProject(srcFile string, verbose bool, only string) (string, error) {
 		absSrc = filepath.Join(workDir, srcFile)
 	}
 
+	if sos { os.Setenv("AEVIX_SOS", "1") }
+
 	buildDir := buildDirFor(absSrc)
 	if err := os.MkdirAll(buildDir, 0o755); err != nil {
 		return "", err
@@ -148,7 +150,7 @@ func buildProject(srcFile string, verbose bool, only string) (string, error) {
 		progOut += ".exe"
 	}
 
-	stages := makeStages(absSrc, astPath, irPath, objPath, progOut, python, backendExe, semaExe, false)
+	stages := makeStages(absSrc, astPath, irPath, objPath, progOut, python, backendExe, semaExe, false, sos, profile)
 
 	if _, err := runStages(stages, verbose, only); err != nil {
 		return "", err
@@ -173,7 +175,7 @@ func benchSource(src, python, backendExe, semaExe string) ([]stageResult, error)
 	irPath := filepath.Join(buildDir, "output.ll")
 	objPath := filepath.Join(buildDir, "output.o")
 	progOut := filepath.Join(buildDir, "bench-program")
-	stages := makeStages(absSrc, astPath, irPath, objPath, progOut, python, backendExe, semaExe, true)
+	stages := makeStages(absSrc, astPath, irPath, objPath, progOut, python, backendExe, semaExe, true, false, "")
 	return runStages(stages, false, "")
 }
 
@@ -277,7 +279,7 @@ func bench() {
 
 // makeStages returns the build pipeline stages for a source file.
 // `quiet` silences chatty stage output (used by bench).
-func makeStages(absSrc, astPath, irPath, objPath, progOut, python, backendExe, semaExe string, quiet bool) []stage {
+func makeStages(absSrc, astPath, irPath, objPath, progOut, python, backendExe, semaExe string, quiet, sos bool, profile string) []stage {
 	// Optimized IR sits next to the backend output so `aevix clean` removes it.
 	optPath := filepath.Join(filepath.Dir(irPath),
 		strings.TrimSuffix(filepath.Base(irPath), ".ll")+".opt.ll")
@@ -296,20 +298,21 @@ func makeStages(absSrc, astPath, irPath, objPath, progOut, python, backendExe, s
 			return runBackend(backendExe, astPath, irPath, absSrc)
 		}},
 		{"opt", func() error {
-			// opt: mid-end -O2 passes. This is what actually consumes the hot
-			// region's loop vectorize/unroll metadata and function attribute;
-			// llc alone never runs them.
-			return runLLVMTool("opt", "-passes=default<O2>", "-S", irPath, "-o", optPath)
+			args := []string{"-passes=default<O2>", "-S", irPath, "-o", optPath}
+			if profile != "" { args = append(args, "-profile-use="+profile) }
+			return runLLVMTool("opt", args...)
 		}},
 		{"llc", func() error {
 			// llc: optimized IR -> object file
 			return runLLVMTool("llc", "-filetype=obj", optPath, "-o", objPath)
 		}},
 		{"link", func() error {
-			// clang: object + arena runtime -> executable
-			// On some platforms (especially macOS), math functions need -lm
 			runtimeObj := filepath.Join(rootDir, "backend", "build", "runtime.o")
-			return runTool("clang", objPath, runtimeObj, "-lm", "-o", progOut)
+			args := []string{objPath, runtimeObj, "-lm", "-o", progOut}
+			if profile != "" { args = append([]string{"-fprofile-use=" + profile}, args...) }
+			if sos && profile == "" { args = append([]string{"-fprofile-instr-generate"}, args...) }
+			args = append([]string{"clang"}, args...)
+			return runTool(args[0], args[1:]...)
 		}},
 	}
 }
@@ -450,11 +453,11 @@ func main() {
 	switch cmd {
 	case "build":
 		if len(cmdArgs) < 1 {
-			fmt.Fprintln(os.Stderr, "Usage: aevix build <file.aev> [-v] [--stage <name>]")
+			fmt.Fprintln(os.Stderr, "Usage: aevix build <file.aev> [-v] [--stage <name>] [--sos]")
 			os.Exit(1)
 		}
-		src, verbose, only := parseBuildFlags(cmdArgs)
-		if _, err := buildProject(src, verbose, only); err != nil {
+		src, verbose, only, profile := parseBuildFlags(cmdArgs)
+		if _, err := buildProject(src, verbose, only, profile != "", profile); err != nil {
 			fmt.Println("❌ Build failed:", err)
 			os.Exit(1)
 		}
@@ -464,7 +467,7 @@ func main() {
 			os.Exit(1)
 		}
 		src, verbose, runArgs := parseRunFlags(cmdArgs)
-		prog, err := buildProject(src, verbose, "")
+		prog, err := buildProject(src, verbose, "", false, "")
 		if err != nil {
 			fmt.Println("❌ Build failed:", err)
 			os.Exit(1)
@@ -503,11 +506,18 @@ func main() {
 
 // parseBuildFlags extracts the source file, verbose flag and optional
 // --stage name from `aevix build` arguments.
-func parseBuildFlags(args []string) (src string, verbose bool, only string) {
+func parseBuildFlags(args []string) (src string, verbose bool, only string, profile string) {
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "-v":
 			verbose = true
+		case "--sos":
+			os.Setenv("AEVIX_SOS", "1")
+		case "--profile":
+			if i+1 < len(args) {
+				profile = args[i+1]
+				i++
+			}
 		case "--stage":
 			if i+1 < len(args) {
 				only = args[i+1]
@@ -519,7 +529,7 @@ func parseBuildFlags(args []string) (src string, verbose bool, only string) {
 			}
 		}
 	}
-	return src, verbose, only
+	return src, verbose, only, profile
 }
 
 // parseRunFlags extracts the source file and verbose flag from `aevix run`,
@@ -528,6 +538,10 @@ func parseRunFlags(args []string) (src string, verbose bool, runArgs []string) {
 	for i := 0; i < len(args); i++ {
 		if args[i] == "-v" {
 			verbose = true
+			continue
+		}
+		if args[i] == "--sos" {
+			os.Setenv("AEVIX_SOS", "1")
 			continue
 		}
 		if src == "" {

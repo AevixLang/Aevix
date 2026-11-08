@@ -15,6 +15,7 @@
 #include "llvm/TargetParser/Host.h"
 #include "llvm/TargetParser/Triple.h"
 #include <algorithm>
+#include <cstdlib>
 #include <iostream>
 #include <map>
 #include <stack>
@@ -57,6 +58,7 @@ CodeGenerator::CodeGenerator()
     build_io_runtime();
     build_conv_runtime();
 
+    if (const char* e = std::getenv("AEVIX_SOS"); e && *e) sos_mode_ = true;
     named_values.emplace_back();
     named_types.emplace_back();
     var_type_names_.emplace_back();
@@ -956,6 +958,18 @@ std::string CodeGenerator::expr_type_name(const std::shared_ptr<Expr>& e) {
     if (auto call = std::dynamic_pointer_cast<Call>(e)) {
         auto it = return_type_names_.find(call->callee);
         if (it != return_type_names_.end()) return it->second;
+        static const std::map<std::string, std::string> builtin_returns = {
+            {"len", "int"}, {"argc", "int"}, {"arg", "string"}, {"read", "string"},
+            {"input", "string"}, {"trim", "string"}, {"contains", "bool"},
+            {"startswith", "bool"}, {"endswith", "bool"}, {"char_at", "string"},
+            {"str_hash", "int"}, {"join", "string"}, {"rand", "int"},
+            {"sqrt", "float"}, {"sin", "float"}, {"cos", "float"}, {"tan", "float"},
+            {"log", "float"}, {"exp", "float"}, {"floor", "float"}, {"ceil", "float"},
+            {"to_str", "string"}, {"to_int", "int"}, {"to_float", "float"},
+            {"substr", "string"}, {"split", "string[]"},
+        };
+        auto bit = builtin_returns.find(call->callee);
+        if (bit != builtin_returns.end()) return bit->second;
         return "";
     }
     if (auto neg = std::dynamic_pointer_cast<Neg>(e)) return expr_type_name(neg->value);
@@ -1326,23 +1340,39 @@ llvm::Value* CodeGenerator::gen_index_ptr(const Index& top, llvm::Type*& elem_ty
         if (!idx->getType()->isIntegerTy(32)) error("Array index must be an integer");
         int dim = is_open ? -1 : (int)cur_arr->getArrayNumElements();
 
-        llvm::Value* neg = builder->CreateICmpSLT(idx, builder->getInt32(0));
-        llvm::Value* huge;
-        if (dim >= 0) {
-            huge = builder->CreateICmpSGE(idx, builder->getInt32(dim));
-        } else {
-            huge = builder->CreateICmpSGE(idx, open_len);
+        // SOS / proof-carrying safety: when the index (and, for open arrays, the
+        // length) is a compile-time constant inside bounds, the runtime OOB
+        // check is provably redundant and dropped; the optimizer still emits
+        // an in-bounds GEP.
+        bool safe_const = false;
+        if (auto cidx = llvm::dyn_cast<llvm::ConstantInt>(idx)) {
+            long long v = cidx->getSExtValue();
+            if (dim >= 0) {
+                safe_const = v >= 0 && v < dim;
+            } else if (auto clen = llvm::dyn_cast<llvm::ConstantInt>(open_len)) {
+                safe_const = v >= 0 && v < clen->getSExtValue();
+            }
         }
-        llvm::Value* oob = builder->CreateOr(neg, huge, "oob");
 
-        auto ok = llvm::BasicBlock::Create(*context, "idxok", builder->GetInsertBlock()->getParent());
-        auto fail = llvm::BasicBlock::Create(*context, "idxfail", builder->GetInsertBlock()->getParent());
-        builder->CreateCondBr(oob, fail, ok);
-        builder->SetInsertPoint(fail);
-        builder->CreateCall(oob_func, {idx, dim >= 0 ? builder->getInt32(dim) : open_len});
-        builder->CreateUnreachable();
+        if (!safe_const) {
+            llvm::Value* neg = builder->CreateICmpSLT(idx, builder->getInt32(0));
+            llvm::Value* huge;
+            if (dim >= 0) {
+                huge = builder->CreateICmpSGE(idx, builder->getInt32(dim));
+            } else {
+                huge = builder->CreateICmpSGE(idx, open_len);
+            }
+            llvm::Value* oob = builder->CreateOr(neg, huge, "oob");
 
-        builder->SetInsertPoint(ok);
+            auto ok = llvm::BasicBlock::Create(*context, "idxok", builder->GetInsertBlock()->getParent());
+            auto fail = llvm::BasicBlock::Create(*context, "idxfail", builder->GetInsertBlock()->getParent());
+            builder->CreateCondBr(oob, fail, ok);
+            builder->SetInsertPoint(fail);
+            builder->CreateCall(oob_func, {idx, dim >= 0 ? builder->getInt32(dim) : open_len});
+            builder->CreateUnreachable();
+
+            builder->SetInsertPoint(ok);
+        }
         if (is_open) {
             ptr = builder->CreateInBoundsGEP(open_elem, ptr, {idx}, "idx");
         } else {
@@ -1386,6 +1416,36 @@ llvm::Value* CodeGenerator::gen_new(const New& n) {
     llvm::Value* sz64 = builder->CreateSExt(size, builder->getInt64Ty(), "sz64");
     llvm::Value* bytes64 = builder->CreateMul(sz64, builder->getInt64(elem_bytes), "bytes");
     llvm::Value* bytes32 = builder->CreateTrunc(bytes64, builder->getInt32Ty(), "bytes32");
+
+    // SOS (Self-Organizing Semantics): stack promote fixed-size scalar arrays
+    // whose storage obviously fits on the stack. A compile-time constant size
+    // (and integer/scalar elements) is enough to turn the arena allocation
+    // into a stack frame allocation: the data never outlives its scope in a
+    // way the allocator needs to track, and bounds safety is preserved.
+    if (auto c = llvm::dyn_cast<llvm::ConstantInt>(size)) {
+        uint64_t nval = (uint64_t)c->getZExtValue();
+        const uint64_t SOS_STACK_PROMOTE_BYTES = 1024;
+        // Only promote inside an epoch so storage cannot outlive the enclosing
+        // scope, and only when the enclosing function does not return a slice
+        // (otherwise the promoted stack storage could escape the frame).
+        bool returns_slice = !return_name_stack.empty() &&
+                             return_name_stack.back().find('[') != std::string::npos;
+        bool promote = (epoch_depth > 0) && !returns_slice && n.base != "string" &&
+                       elem->isIntegerTy() && nval > 0 &&
+                       nval * elem_bytes <= SOS_STACK_PROMOTE_BYTES;
+        if (promote) {
+            llvm::ArrayType* aty = llvm::ArrayType::get(elem, nval);
+            llvm::Value* ptr = builder->CreateAlloca(aty, nullptr, "sos.stack");
+            llvm::Function* memset_fn = llvm::Intrinsic::getOrInsertDeclaration(
+                module.get(), llvm::Intrinsic::memset, llvm::Type::getVoidTy(*context),
+                {llvm::PointerType::getUnqual(*context), builder->getInt8Ty(),
+                 builder->getInt64Ty(), builder->getInt1Ty()});
+            builder->CreateCall(memset_fn, {ptr, builder->getInt8(0), bytes64, builder->getInt1(false)});
+            emit_prefetch(ptr);
+            return make_slice(ptr, n.base == "string" ? "string[]" : n.base, elem, size);
+        }
+    }
+
     llvm::Value* ptr = builder->CreateCall(alloc_func, {bytes32}, "new.ptr");
 
     llvm::Function* memset_fn = llvm::Intrinsic::getOrInsertDeclaration(
@@ -1800,16 +1860,22 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
             return builder->CreateCall(str_hash_func, {sp, sl}, "strhash");
         }
 
-        // join(sep, arr) -> string: join string array with separator
+        // join(arr, sep) -> string: docs order
         if (call->callee == "join" && call->args.size() == 2) {
-            auto sv = generate_expr(call->args[0]);
-            auto av = generate_expr(call->args[1]);
-            if (!sv || !av) return nullptr;
-            if (!is_string_slice(sv->getType())) error("join() arg1 must be a string (separator)");
-            auto sp = builder->CreateExtractValue(sv, 0, "j.sp");
-            auto sl = builder->CreateExtractValue(sv, 1, "j.sl");
+            auto av = coerce_expr_to(call->args[0], "string[]");
+            auto sv = coerce_expr_to(call->args[1], "string");
+            if (!av || !sv) return nullptr;
+            bool is_str_arr_slice = false;
+            if (av->getType()->isStructTy()) {
+                auto bit = slice_bases.find(llvm::cast<llvm::StructType>(av->getType()));
+                is_str_arr_slice = (bit != slice_bases.end() && bit->second == "string[]");
+            }
+            if (!is_str_arr_slice) error("join() arg1 must be a string array");
+            if (!is_string_slice(sv->getType())) error("join() arg2 must be a string (separator)");
             auto ap = builder->CreateExtractValue(av, 0, "j.ap");
             auto al = builder->CreateExtractValue(av, 1, "j.al");
+            auto sp = builder->CreateExtractValue(sv, 0, "j.sp");
+            auto sl = builder->CreateExtractValue(sv, 1, "j.sl");
             auto p_out = create_alloca(llvm::PointerType::getUnqual(*context), nullptr, "j.p");
             auto l_out = create_alloca(builder->getInt32Ty(), nullptr, "j.l");
             builder->CreateCall(join_func, {sp, sl, ap, al, p_out, l_out});
@@ -2643,8 +2709,8 @@ llvm::Value* CodeGenerator::let_slot(llvm::Type* ty, const llvm::Twine& name) {
     return hot_alloca(ty, nullptr, name);
 }
 
-void CodeGenerator::attach_hot_loop_metadata(llvm::Instruction* br) {
-    if (hot_depth_ == 0 || !br) return;
+void CodeGenerator::attach_hot_loop_metadata(llvm::Instruction* br, bool force) {
+    if ((!force && hot_depth_ == 0) || !br) return;
     // Build !llvm.loop metadata that enables vectorization and unrolling.
     auto* ctx = &*context;
     llvm::Metadata* loop_id_args[] = {
@@ -3126,7 +3192,7 @@ void CodeGenerator::generate_while(const While& w) {
     loop_ctx.pop_back();
     if (!block_has_terminator(builder->GetInsertBlock())) {
         auto* br = builder->CreateBr(cond_block);
-        attach_hot_loop_metadata(br);
+        attach_hot_loop_metadata(br, sos_mode_);
     }
 
     func->insert(func->end(), merge_block);
@@ -3166,7 +3232,7 @@ void CodeGenerator::generate_for(const For& f) {
     if (f.step) generate_stmt(f.step);
     if (!block_has_terminator(builder->GetInsertBlock())) {
         auto* br = builder->CreateBr(cond_block);
-        attach_hot_loop_metadata(br);
+        attach_hot_loop_metadata(br, sos_mode_);
     }
 
     func->insert(func->end(), merge_block);
@@ -3244,7 +3310,7 @@ void CodeGenerator::generate_for_in(const ForIn& fi) {
     builder->CreateStore(inext, i);
     {
         auto* br = builder->CreateBr(cond_block);
-        attach_hot_loop_metadata(br);
+        attach_hot_loop_metadata(br, sos_mode_);
     }
 
     func->insert(func->end(), merge_block);
