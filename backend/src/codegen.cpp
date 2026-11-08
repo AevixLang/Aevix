@@ -956,6 +956,18 @@ std::string CodeGenerator::expr_type_name(const std::shared_ptr<Expr>& e) {
     if (auto call = std::dynamic_pointer_cast<Call>(e)) {
         auto it = return_type_names_.find(call->callee);
         if (it != return_type_names_.end()) return it->second;
+        static const std::map<std::string, std::string> builtin_returns = {
+            {"len", "int"}, {"argc", "int"}, {"arg", "string"}, {"read", "string"},
+            {"input", "string"}, {"trim", "string"}, {"contains", "bool"},
+            {"startswith", "bool"}, {"endswith", "bool"}, {"char_at", "string"},
+            {"str_hash", "int"}, {"join", "string"}, {"rand", "int"},
+            {"sqrt", "float"}, {"sin", "float"}, {"cos", "float"}, {"tan", "float"},
+            {"log", "float"}, {"exp", "float"}, {"floor", "float"}, {"ceil", "float"},
+            {"to_str", "string"}, {"to_int", "int"}, {"to_float", "float"},
+            {"substr", "string"}, {"split", "string[]"},
+        };
+        auto bit = builtin_returns.find(call->callee);
+        if (bit != builtin_returns.end()) return bit->second;
         return "";
     }
     if (auto neg = std::dynamic_pointer_cast<Neg>(e)) return expr_type_name(neg->value);
@@ -1800,16 +1812,22 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
             return builder->CreateCall(str_hash_func, {sp, sl}, "strhash");
         }
 
-        // join(sep, arr) -> string: join string array with separator
+        // join(arr, sep) -> string: docs order
         if (call->callee == "join" && call->args.size() == 2) {
-            auto sv = generate_expr(call->args[0]);
-            auto av = generate_expr(call->args[1]);
-            if (!sv || !av) return nullptr;
-            if (!is_string_slice(sv->getType())) error("join() arg1 must be a string (separator)");
-            auto sp = builder->CreateExtractValue(sv, 0, "j.sp");
-            auto sl = builder->CreateExtractValue(sv, 1, "j.sl");
+            auto av = coerce_expr_to(call->args[0], "string[]");
+            auto sv = coerce_expr_to(call->args[1], "string");
+            if (!av || !sv) return nullptr;
+            bool is_str_arr_slice = false;
+            if (av->getType()->isStructTy()) {
+                auto bit = slice_bases.find(llvm::cast<llvm::StructType>(av->getType()));
+                is_str_arr_slice = (bit != slice_bases.end() && bit->second == "string[]");
+            }
+            if (!is_str_arr_slice) error("join() arg1 must be a string array");
+            if (!is_string_slice(sv->getType())) error("join() arg2 must be a string (separator)");
             auto ap = builder->CreateExtractValue(av, 0, "j.ap");
             auto al = builder->CreateExtractValue(av, 1, "j.al");
+            auto sp = builder->CreateExtractValue(sv, 0, "j.sp");
+            auto sl = builder->CreateExtractValue(sv, 1, "j.sl");
             auto p_out = create_alloca(llvm::PointerType::getUnqual(*context), nullptr, "j.p");
             auto l_out = create_alloca(builder->getInt32Ty(), nullptr, "j.l");
             builder->CreateCall(join_func, {sp, sl, ap, al, p_out, l_out});

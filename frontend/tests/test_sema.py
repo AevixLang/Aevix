@@ -470,8 +470,8 @@ def test_sema_rejects_conversion_constant_overflow():
 
 
 def test_sema_rejects_conversion_of_non_numeric():
-    err = sema_rejected('func main() { let x = to_int("42"); }')
-    assert "requires a numeric argument" in err
+    err = sema_rejected('func main() { let x = to_int(true); }')
+    assert "conversion requires" in err
 
 
 def test_sema_rejects_mixed_signedness_arith():

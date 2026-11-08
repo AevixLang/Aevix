@@ -835,10 +835,18 @@ std::string Checker::check_call(Call* c) {
             error("conversion function expects one argument", c->line, c->col);
         else {
             std::string t = infer(c->args[0].get());
-            if (!is_numeric(t))
-                error("conversion requires a numeric argument", c->line, c->col);
-            else
-                constant_fits(conversion_target(c->callee), c->args[0].get());
+            bool is_parse = (c->callee == "to_int" || c->callee == "to_float");
+            if (is_parse) {
+                if (t != "string" && !is_numeric(t))
+                    error("conversion requires a numeric or string argument", c->line, c->col);
+                if (t != "string")
+                    constant_fits(conversion_target(c->callee), c->args[0].get());
+            } else {
+                if (!is_numeric(t))
+                    error("conversion requires a numeric argument", c->line, c->col);
+                else
+                    constant_fits(conversion_target(c->callee), c->args[0].get());
+            }
         }
         return conversion_target(c->callee);
     }

@@ -1,6 +1,6 @@
 # Aevix Language Syntax
 
-This document provides the complete specification for the Aevix language (v0.3.9).
+This document provides the complete specification for the Aevix language (v0.4.1).
 
 ## ⚡ Quick Start
 ```aev

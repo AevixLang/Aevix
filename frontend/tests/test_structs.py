@@ -402,7 +402,7 @@ def test_std_io_import():
         f.write(
             'import "std:io";\n'
             'func main() {\n'
-            '    print write_file("/tmp/aevtest/io_out.txt", "hello");\n'
+            '    print write_file("/tmp/scratchpad/io_out.txt", "hello");\n'
             '}\n'
             'main();\n'
         )
@@ -412,8 +412,8 @@ def test_std_io_import():
         ec, out, err = run_and_capture(open(src).read())
         assert ec == 0, err
         assert out == ["true"]
-        assert os.path.exists("/tmp/aevtest/io_out.txt")
-        with open("/tmp/aevtest/io_out.txt") as r:
+        assert os.path.exists("/tmp/scratchpad/io_out.txt")
+        with open("/tmp/scratchpad/io_out.txt") as r:
             assert r.read() == "hello"
     finally:
         os.unlink(src)
