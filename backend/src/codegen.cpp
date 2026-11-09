@@ -1428,9 +1428,11 @@ llvm::Value* CodeGenerator::gen_new(const New& n) {
         // Only promote inside an epoch so storage cannot outlive the enclosing
         // scope, and only when the enclosing function does not return a slice
         // (otherwise the promoted stack storage could escape the frame).
-        bool returns_slice = !return_name_stack.empty() &&
-                             return_name_stack.back().find('[') != std::string::npos;
-        bool promote = (epoch_depth > 0) && !returns_slice && n.base != "string" &&
+        // Wider, escape-aware promotion: a compile-time-sized scalar array
+        // may be stack-allocated whenever the enclosing function does not return
+        // a slice and has no ref/out slice parameter. Sema forbids the resulting
+        // pointer from escaping its function, so stack storage is safe.
+        bool promote = !function_may_escape_ && n.base != "string" &&
                        elem->isIntegerTy() && nval > 0 &&
                        nval * elem_bytes <= SOS_STACK_PROMOTE_BYTES;
         if (promote) {
@@ -3428,6 +3430,10 @@ void CodeGenerator::generate_func_decl(const FuncDecl& fd) {
     push_scope();
     return_type_stack.push_back(func->getReturnType()->isVoidTy() ? nullptr : func->getReturnType());
     return_name_stack.push_back(fd.return_type);
+    function_may_escape_ = fd.return_type.find('[') != std::string::npos;
+    for (auto& p : fd.params)
+        if (p.is_ref && p.var_type.find('[') != std::string::npos)
+            function_may_escape_ = true;
 
     auto arg_it = func->arg_begin();
     for (auto& p : fd.params) {
@@ -3482,6 +3488,7 @@ void CodeGenerator::generate_func_decl(const FuncDecl& fd) {
 
     return_type_stack.pop_back();
     return_name_stack.pop_back();
+    function_may_escape_ = false;
     pop_scope();
 }
 
