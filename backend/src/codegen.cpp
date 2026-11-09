@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <stack>
 
 namespace {
@@ -1461,6 +1462,64 @@ llvm::Value* CodeGenerator::gen_new(const New& n) {
     return make_slice(ptr, n.base == "string" ? "string[]" : n.base, elem, size);
 }
 
+
+static std::optional<bool> sos_const_bool(const std::shared_ptr<Expr>& e) {
+    using Opt = std::optional<bool>;
+    if (!e) return std::nullopt;
+    if (auto b = std::dynamic_pointer_cast<Bool>(e)) return b->value;
+    if (auto n = std::dynamic_pointer_cast<Number>(e)) return n->value != 0;
+    if (auto f = std::dynamic_pointer_cast<Float>(e)) return f->value != 0.0;
+    if (auto n = std::dynamic_pointer_cast<Not>(e)) {
+        auto v = sos_const_bool(n->value);
+        if (!v) return std::nullopt;
+        return !*v;
+    }
+    if (auto a = std::dynamic_pointer_cast<And>(e)) {
+        auto l = sos_const_bool(a->left), r = sos_const_bool(a->right);
+        if (!l || !r) return std::nullopt;
+        return *l && *r;
+    }
+    if (auto o = std::dynamic_pointer_cast<Or>(e)) {
+        auto l = sos_const_bool(o->left), r = sos_const_bool(o->right);
+        if (!l || !r) return std::nullopt;
+        return *l || *r;
+    }
+    if (auto c = std::dynamic_pointer_cast<CmpOp>(e)) {
+        auto l = sos_const_bool(c->left), r = sos_const_bool(c->right);
+        // For comparisons we need actual constant integral/float values, not
+        // just truthiness. Re-extract the raw values when both are numbers.
+        auto nl = std::dynamic_pointer_cast<Number>(c->left);
+        auto nr = std::dynamic_pointer_cast<Number>(c->right);
+        auto fl = std::dynamic_pointer_cast<Float>(c->left);
+        auto fr = std::dynamic_pointer_cast<Float>(c->right);
+        if (nl && nr) {
+            long long a = nl->value, b = nr->value;
+            if (c->op == "==") return a == b;
+            if (c->op == "!=") return a != b;
+            if (c->op == "<")  return a < b;
+            if (c->op == "<=") return a <= b;
+            if (c->op == ">")  return a > b;
+            if (c->op == ">=") return a >= b;
+        }
+        if (fl && fr) {
+            double a = fl->value, b = fr->value;
+            if (c->op == "==") return a == b;
+            if (c->op == "!=") return a != b;
+            if (c->op == "<")  return a < b;
+            if (c->op == "<=") return a <= b;
+            if (c->op == ">")  return a > b;
+            if (c->op == ">=") return a >= b;
+        }
+        if (l && r) {
+            if (c->op == "==" || c->op == "!=") {
+                if (c->op == "==") return *l == *r;
+                return *l != *r;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
 // Copies a stack array value into fresh arena memory, returning a slice.
 // Used when an int[] function returns a fixed (stack) array literal/value.
 llvm::Value* CodeGenerator::copy_array_to_slice(llvm::Value* arr_val, llvm::StructType* slice_ty) {
@@ -1689,8 +1748,14 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
             return merged;
         }
 
-        // assert(cond): if false, print error and exit(1)
+        // assert(cond): if false, print error and exit(1). When the condition
+        // is a compile-time constant, the check is discharged by the compiler:
+        // a false literal becomes an error, a true literal is dropped.
         if (call->callee == "assert" && call->args.size() == 1) {
+            if (auto val = sos_const_bool(call->args[0])) {
+                if (!*val) error("assertion failed at compile time");
+                return nullptr;
+            }
             auto v = generate_expr(call->args[0]);
             if (!v) return nullptr;
             llvm::Value* cond = v;
