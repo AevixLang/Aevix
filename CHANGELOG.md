@@ -6,15 +6,21 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-- Add the experimental `aevix-family` source bridge for typed calls to native Aevix modules.
+## [0.8.0] — 2026-12-03
 
-- Add `aevix check` to validate syntax, types, and lifetime rules without generating an executable.
+### Added
 
-- Release arena chunks opened after the checkpoint when an epoch rolls back.
+- `aevix check` validates syntax, imports, types, and lifetime rules before code generation.
+- The experimental `aevix-family` bridge validates a versioned interface, copies fixed-width integers, booleans, and flat records into a native Aevix call, and can recover the call from canonical generated source.
+- Family profiles support idempotent formatting and versioned JSON diagnostics. An executable corpus covers generating, editing, and repairing typed calls.
+- A reproducible compiler check script verifies the complete native pipeline, requires a complete test run, and supports the macOS ARM64 GitHub Actions workflow.
 
-- Reject invalid and overflowing `new` array lengths before narrowing or allocating.
+### Fixed
 
-- Allow compound assignments between the equivalent `int` and `i32` scalar types.
+- Arena rollback releases chunks opened after the checkpoint.
+- `new` checks array lengths and byte sizes before narrowing or allocating.
+- Compound assignment accepts the equivalent `int` and `i32` scalar types.
+- Test pipelines use the configured LLVM tool paths and link the runtime math library on Linux.
 
 ## [0.7.0] — 2026-12-03
 
