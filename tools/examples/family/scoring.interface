@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "records": [
+    {
+      "name": "Score",
+      "fields": [
+        { "name": "points", "type": "i32" },
+        { "name": "accepted", "type": "bool" }
+      ]
+    }
+  ],
+  "function": {
+    "name": "adjust",
+    "parameters": [
+      { "name": "score", "type": "Score" },
+      { "name": "amount", "type": "i32" }
+    ],
+    "result": "Score"
+  }
+}

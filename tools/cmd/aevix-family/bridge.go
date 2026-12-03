@@ -1,0 +1,204 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+)
+
+const moduleAlias = "family_native"
+
+type nativeField struct {
+	Name  string `json:"name"`
+	Type  string `json:"var_type"`
+	IsRef bool   `json:"is_ref"`
+}
+
+type nativeDeclaration struct {
+	Kind       string          `json:"type"`
+	Name       string          `json:"name"`
+	Line       int             `json:"line"`
+	Column     int             `json:"col"`
+	Fields     []nativeField   `json:"fields"`
+	Parameters []nativeField   `json:"params"`
+	Result     string          `json:"return_type"`
+	Value      json.RawMessage `json:"value"`
+}
+
+func readNativeAST(frontend, module, astFile string) ([]nativeDeclaration, error) {
+	cmd := exec.Command(frontend, module, "-o", astFile, "--parse-only")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return nil, issue("E_NATIVE_PARSE", module, "", fmt.Sprintf("%v: %s", err, strings.TrimSpace(string(out))))
+	}
+	data, err := os.ReadFile(astFile)
+	if err != nil {
+		return nil, issue("E_TOOLCHAIN", module, "", err.Error())
+	}
+	var ast struct {
+		Version int                 `json:"schemaVersion"`
+		Body    []nativeDeclaration `json:"body"`
+	}
+	if err := json.Unmarshal(data, &ast); err != nil || ast.Version != 6 {
+		return nil, issue("E_TOOLCHAIN", module, "", "expected a native frontend emitting AST schema 6")
+	}
+	return ast.Body, nil
+}
+
+func verifyNative(frontend, module, astFile string, c contract) error {
+	body, err := readNativeAST(frontend, module, astFile)
+	if err != nil {
+		return err
+	}
+	records := make(map[string]nativeDeclaration)
+	functions := make(map[string]nativeDeclaration)
+	for _, decl := range body {
+		switch decl.Kind {
+		case "StructDecl":
+			if _, exists := records[decl.Name]; exists {
+				return declarationIssue(module, decl, "duplicate native struct")
+			}
+			records[decl.Name] = decl
+		case "FuncDecl":
+			if _, exists := functions[decl.Name]; exists {
+				return declarationIssue(module, decl, "duplicate native function")
+			}
+			functions[decl.Name] = decl
+		}
+	}
+	for _, r := range c.Records {
+		decl, ok := records[r.Name]
+		if !ok {
+			return issue("E_NATIVE_CONTRACT", module, "", "missing struct "+r.Name)
+		}
+		if !sameBindings(decl.Fields, r.Fields) {
+			return declarationIssue(module, decl, "struct "+r.Name+" differs from the interface")
+		}
+	}
+	decl, ok := functions[c.Function.Name]
+	if !ok {
+		return issue("E_NATIVE_CONTRACT", module, "", "missing function "+c.Function.Name)
+	}
+	if decl.Result != c.Function.Result || !sameBindings(decl.Parameters, c.Function.Parameters) {
+		return declarationIssue(module, decl, "function "+decl.Name+" differs from the interface")
+	}
+	return nil
+}
+
+func declarationIssue(file string, decl nativeDeclaration, message string) error {
+	return issue("E_NATIVE_CONTRACT", file, fmt.Sprintf(":%d:%d", decl.Line, decl.Column), message)
+}
+
+func sameBindings(native []nativeField, declared []binding) bool {
+	if len(native) != len(declared) {
+		return false
+	}
+	for i, field := range native {
+		if field.Name != declared[i].Name || field.Type != declared[i].Type || field.IsRef {
+			return false
+		}
+	}
+	return true
+}
+
+func qualified(name string) string {
+	if scalar(name) {
+		return name
+	}
+	return moduleAlias + "." + name
+}
+
+func renderScalar(value json.RawMessage, kind, file, path string) (string, error) {
+	source := strings.TrimSpace(string(value))
+	if kind == "bool" {
+		if source == "true" || source == "false" {
+			return source, nil
+		}
+		return "", issue("E_TYPE", file, path, "expected a JSON boolean")
+	}
+	width, signed := integerWidth(kind)
+	if signed {
+		n, err := strconv.ParseInt(source, 10, width)
+		if err == nil {
+			return strconv.FormatInt(n, 10), nil
+		}
+	} else {
+		n, err := strconv.ParseUint(source, 10, width)
+		if err == nil {
+			return strconv.FormatUint(n, 10), nil
+		}
+	}
+	return "", issue("E_TYPE", file, path, "expected an integer in the range of "+kind)
+}
+
+func renderValue(value json.RawMessage, kind, file, path string, records map[string]record) (string, error) {
+	if scalar(kind) {
+		return renderScalar(value, kind, file, path)
+	}
+	var values map[string]json.RawMessage
+	if err := json.Unmarshal(value, &values); err != nil || values == nil {
+		return "", issue("E_TYPE", file, path, "expected a JSON object for "+kind)
+	}
+	record := records[kind]
+	fields := make([]string, 0, len(record.Fields))
+	for _, field := range record.Fields {
+		v, ok := values[field.Name]
+		if !ok {
+			return "", issue("E_TYPE", file, path+"/"+field.Name, "missing field")
+		}
+		init, err := renderScalar(v, field.Type, file, path+"/"+field.Name)
+		if err != nil {
+			return "", err
+		}
+		fields = append(fields, field.Name+": "+init)
+	}
+	if len(values) != len(fields) {
+		return "", issue("E_TYPE", file, path, "unexpected record fields")
+	}
+	return qualified(kind) + " { " + strings.Join(fields, ", ") + " }", nil
+}
+
+func translate(c contract, input call, file, module string, records map[string]record) (string, error) {
+	if input.Version != c.Version {
+		return "", issue("E_VERSION", file, "#/interface_version", "call and interface versions differ")
+	}
+	if input.Arguments == nil || len(input.Arguments) != len(c.Function.Parameters) {
+		return "", issue("E_TYPE", file, "#/arguments", "argument count differs from the interface")
+	}
+	// Import paths use the Aevix string lexer and forward slashes on every host.
+	module = filepath.ToSlash(module)
+	module = strings.NewReplacer("\\", "\\\\", "\"", "\\\"", "\n", "\\n", "\r", "\\r", "\t", "\\t").Replace(module)
+	var source strings.Builder
+	fmt.Fprintf(&source, "import \"%s\" as %s;\n\n", module, moduleAlias)
+	args := make([]string, len(input.Arguments))
+	for i, parameter := range c.Function.Parameters {
+		value, err := renderValue(input.Arguments[i], parameter.Type, file, fmt.Sprintf("#/arguments/%d", i), records)
+		if err != nil {
+			return "", err
+		}
+		args[i] = fmt.Sprintf("argument_%d", i)
+		fmt.Fprintf(&source, "let %s: %s = %s;\n", args[i], qualified(parameter.Type), value)
+	}
+	fmt.Fprintf(&source, "let result: %s = %s.%s(%s);\n",
+		qualified(c.Function.Result), moduleAlias, c.Function.Name, strings.Join(args, ", "))
+	if scalar(c.Function.Result) {
+		source.WriteString("print result;\n")
+	} else {
+		for _, field := range records[c.Function.Result].Fields {
+			fmt.Fprintf(&source, "print result.%s;\n", field.Name)
+		}
+	}
+	return source.String(), nil
+}
+
+func frontendFor(cli string) string {
+	frontend := "aevix-frontend"
+	if runtime.GOOS == "windows" {
+		frontend += ".exe"
+	}
+	return filepath.Join(filepath.Dir(cli), "backend", "build", frontend)
+}

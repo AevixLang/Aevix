@@ -1,0 +1,5 @@
+struct Score { points: i32, accepted: bool }
+
+func adjust(score: Score, amount: i32) : Score {
+    return Score { points: score.points + amount, accepted: score.accepted };
+}
