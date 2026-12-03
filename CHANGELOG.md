@@ -8,8 +8,6 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [0.7.0] — 2026-12-03
 
-Local release candidate.
-
 ### Added
 
 - Half-open integer loops use `for i in start..<end { ... }`. The bounds are evaluated once, left to right, and the upper bound is excluded.
@@ -24,8 +22,6 @@ Local release candidate.
 - `break`, `continue` and `return` roll back the epochs they leave, including nested epochs.
 
 ## [0.6.0] — 2026-12-03
-
-Local release candidate.
 
 ### Changed
 
