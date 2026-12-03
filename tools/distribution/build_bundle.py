@@ -137,6 +137,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--llvm-prefix", type=Path, required=True)
     p.add_argument("--license", action="append", metavar="NAME=PATH", default=[])
+    p.add_argument("--license-for", action="append", metavar="SONAME=PATH", default=[],
+                   help="license attribution for a bundled dependency from an unpacked toolchain")
     p.add_argument("--version", required=True)
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--stage-only", action="store_true", help="create output directory rather than archive")
@@ -204,20 +206,35 @@ def main():
             "\n".join(sorted(lib.name for lib in libs)) + "\n")
         if "LLVM.txt" not in {p.name for p in notices.iterdir()}:
             p.error("supply LLVM notices via --license LLVM.txt=PATH")
-        if system == "linux":
+        overrides = {}
+        for entry in a.license_for:
+            name, eq, path = entry.partition("=")
+            if (not eq or name in overrides or name not in {library.name for library in libs}
+                    or not re.fullmatch(r"[A-Za-z0-9_.-]+", name)):
+                p.error(f"invalid or unused dependency notice override {entry}")
+            overrides[name] = Path(path)
+        for dest_lib, original in sorted(libs.items()):
+            if dest_lib.name in overrides:
+                copy(overrides[dest_lib.name], notices / (dest_lib.name + ".copyright"))
+                continue
+            if system != "linux":
+                continue
             # Capture the distro copyright files for every packaged ELF library.
-            for original in sorted(set(libs.values())):
-                try:
-                    package, _, _ = output("dpkg-query", "-S", str(original)).partition(": ")
-                except subprocess.CalledProcessError as error:
-                    raise RuntimeError(f"cannot attribute bundled ELF dependency {original}") from error
-                package = package.split(":")[0]
-                copyright_file = Path("/usr/share/doc") / package / "copyright"
-                if not copyright_file.is_file():
-                    raise RuntimeError(f"missing copyright notice for {package}: {copyright_file}")
-                dest = notices / (package + ".copyright")
-                if not dest.exists():
-                    copy(copyright_file,dest)
+            package = ""
+            for spelling in dict.fromkeys((str(original), str(original).removeprefix("/usr"))):
+                query = subprocess.run(("dpkg-query", "-S", spelling), check=False,
+                                       capture_output=True, text=True)
+                if query.returncode == 0:
+                    package = query.stdout.partition(": ")[0].split(":")[0]
+                    break
+            if not re.fullmatch(r"[a-z0-9][a-z0-9+.-]+", package):
+                raise RuntimeError(f"cannot attribute {original}; supply --license-for {dest_lib.name}=PATH")
+            copyright_file = Path("/usr/share/doc") / package / "copyright"
+            if not copyright_file.is_file():
+                raise RuntimeError(f"missing copyright notice for {package}: {copyright_file}")
+            dest = notices / (package + ".copyright")
+            if not dest.exists():
+                copy(copyright_file, dest)
 
         if a.stage_only:
             stage.rename(out)
