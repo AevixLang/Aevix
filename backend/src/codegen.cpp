@@ -962,6 +962,9 @@ std::string CodeGenerator::expr_type_name(const std::shared_ptr<Expr>& e) {
         if (it != return_type_names_.end()) return it->second;
         static const std::map<std::string, std::string> builtin_returns = {
             {"len", "int"}, {"argc", "int"}, {"arg", "string"}, {"read", "string"},
+            {"file_open", "int"}, {"file_create", "int"}, {"file_next", "string"},
+            {"file_status", "int"}, {"file_close", "bool"}, {"file_put", "bool"},
+            {"stderr_line", "bool"},
             {"input", "string"}, {"trim", "string"}, {"contains", "bool"},
             {"startswith", "bool"}, {"endswith", "bool"}, {"char_at", "string"},
             {"str_hash", "int"}, {"join", "string"}, {"rand", "int"},
@@ -1956,6 +1959,45 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
             if (ev->getType()->isFloatTy()) ev = builder->CreateFPExt(ev, builder->getDoubleTy(), "promote");
             auto f = llvm::Intrinsic::getOrInsertDeclaration(module.get(), llvm::Intrinsic::pow, {builder->getDoubleTy()});
             return builder->CreateCall(f, {bv, ev}, "pow");
+        }
+
+        // Stream I/O. Sema validates arity and the exact operand types.
+        if (call->callee == "file_open" || call->callee == "file_create" ||
+            call->callee == "file_next" || call->callee == "file_status" ||
+            call->callee == "file_close" || call->callee == "file_put" ||
+            call->callee == "stderr_line") {
+            auto* pty = llvm::PointerType::getUnqual(*context);
+            auto* i32 = builder->getInt32Ty();
+            auto* first = generate_expr(call->args[0]);
+            if (!first) return nullptr;
+
+            auto runtime_call = [&](llvm::Type* result_type, std::vector<llvm::Value*> args) {
+                std::vector<llvm::Type*> types;
+                for (auto* arg : args) types.push_back(arg->getType());
+                auto callee = module->getOrInsertFunction("__aevix_" + call->callee,
+                    llvm::FunctionType::get(result_type, types, false));
+                return builder->CreateCall(callee, args);
+            };
+            auto str_ptr = [&](llvm::Value* s) { return builder->CreateExtractValue(s, 0); };
+            auto str_len = [&](llvm::Value* s) { return builder->CreateExtractValue(s, 1); };
+            auto as_bool = [&](llvm::Value* v) { return builder->CreateICmpNE(v, builder->getInt32(0)); };
+
+            if (call->callee == "file_open" || call->callee == "file_create")
+                return runtime_call(i32, {str_ptr(first), str_len(first)});
+            if (call->callee == "stderr_line")
+                return as_bool(runtime_call(i32, {str_ptr(first), str_len(first)}));
+            if (call->callee == "file_status") return runtime_call(i32, {first});
+            if (call->callee == "file_close") return as_bool(runtime_call(i32, {first}));
+
+            auto* second = generate_expr(call->args[1]);
+            if (!second) return nullptr;
+            if (call->callee == "file_put")
+                return as_bool(runtime_call(i32, {first, str_ptr(second), str_len(second)}));
+
+            auto* out_ptr = create_alloca(pty, nullptr, "file.next.ptr");
+            auto* out_len = create_alloca(i32, nullptr, "file.next.len");
+            runtime_call(builder->getVoidTy(), {first, second, out_ptr, out_len});
+            return make_string_slice(builder->CreateLoad(pty, out_ptr), builder->CreateLoad(i32, out_len));
         }
 
         // read(fn) -> string: whole file as an arena-backed string.

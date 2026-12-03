@@ -261,6 +261,9 @@ private:
             {"read",   "string"},
             {"write",  "bool"},
             {"input",  "string"},
+            {"file_open", "int"}, {"file_create", "int"}, {"file_next", "string"},
+            {"file_status", "int"}, {"file_close", "bool"}, {"file_put", "bool"},
+            {"stderr_line", "bool"},
             {"to_str", "string"},
             {"substr", "string"},
             {"split",  "string[]"},
@@ -855,6 +858,25 @@ std::string Checker::check_call(Call* c) {
     if (bi != builtins().end()) {
         // Validate argument counts and types for builtins.
         const std::string& name = c->callee;
+        if (name == "file_open" || name == "file_create" || name == "file_next" ||
+            name == "file_status" || name == "file_close" || name == "file_put" ||
+            name == "stderr_line") {
+            bool first_string = name == "file_open" || name == "file_create" || name == "stderr_line";
+            bool two_args = name == "file_next" || name == "file_put";
+            if (c->args.size() != (two_args ? 2 : 1)) {
+                error(name + "() expects " + (two_args ? "two arguments" : "one argument"), c->line, c->col);
+                return bi->second;
+            }
+            auto check_arg = [&](size_t i, bool string_arg) {
+                auto ty = infer(c->args[i].get());
+                if (string_arg ? ty != "string" : (ty != "int" && ty != "i32"))
+                    error(name + "() argument " + std::to_string(i + 1) +
+                          (string_arg ? " must be a string" : " must be int"), c->line, c->col);
+            };
+            check_arg(0, first_string);
+            if (two_args) check_arg(1, name == "file_put");
+            return bi->second;
+        }
         if (name == "len" && c->args.size() != 1)
             error("len() expects one argument", c->line, c->col);
         else if ((name == "argc" || name == "input") && c->args.size() != 0)

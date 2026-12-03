@@ -154,19 +154,18 @@ void __aevix_read_file(const uint8_t* path, uint8_t** out_ptr, int32_t* out_len)
         return;
     }
     long sz = ftell(f);
-    if (sz < 0) {
+    if (sz < 0 || (uintmax_t)sz > INT32_MAX || fseek(f, 0, SEEK_SET) != 0) {
         fclose(f);
         *out_ptr = NULL;
         *out_len = 0;
         return;
     }
-    fseek(f, 0, SEEK_SET);
     uint8_t* buf = sz > 0 ? (uint8_t*)__aevix_alloc((int32_t)sz) : NULL;
-    size_t got = 0;
-    if (sz > 0) got = fread(buf, 1, (size_t)sz, f);
-    fclose(f);
-    *out_ptr = buf;
-    *out_len = (int32_t)got;
+    size_t got = sz > 0 ? fread(buf, 1, (size_t)sz, f) : 0;
+    int read_failed = ferror(f) || got != (size_t)sz;
+    int close_failed = fclose(f) != 0;
+    *out_ptr = read_failed || close_failed ? NULL : buf;
+    *out_len = read_failed || close_failed ? 0 : (int32_t)got;
 }
 
 /* Writes a byte buffer to a file, truncating it first. Returns 1 on success,
@@ -193,11 +192,152 @@ void __aevix_read_line(uint8_t** out_ptr, int32_t* out_len) {
         return;
     }
     if (n > 0 && line[n - 1] == '\n') --n;
+    if ((uintmax_t)n > INT32_MAX) {
+        free(line);
+        *out_ptr = NULL;
+        *out_len = 0;
+        return;
+    }
     uint8_t* buf = n > 0 ? (uint8_t*)__aevix_alloc((int32_t)n) : NULL;
     if (n > 0) memcpy(buf, line, (size_t)n);
     free(line);
     *out_ptr = buf;
     *out_len = (int32_t)n;
+}
+
+/* Streams own FILE objects, not arena data; close explicitly. A handle is
+ * never reused during a process, so stale handles cannot target a new file.
+ * The current runtime (including the arena) is single-threaded. */
+enum { FILE_OK, FILE_EOF, FILE_ERROR, FILE_LIMIT };
+enum { FILE_READ = 1, FILE_WRITE = 2, FILE_SLOT_COUNT = 64 };
+struct aevix_file_stream {
+    FILE* file;
+    int32_t handle;
+    int status;
+    int mode;
+};
+static struct aevix_file_stream file_slots[FILE_SLOT_COUNT];
+static uint32_t next_file_handle = 1;
+
+static struct aevix_file_stream* stream_by_handle(int32_t handle) {
+    if (handle <= 0) return NULL;
+    for (size_t i = 0; i < FILE_SLOT_COUNT; ++i) {
+        if (file_slots[i].handle == handle) return &file_slots[i];
+    }
+    return NULL;
+}
+
+static int32_t open_stream(const uint8_t* path, int32_t len, int mode) {
+    if (!path || len <= 0 || memchr(path, 0, (size_t)len)) return 0;
+    size_t slot = 0;
+    while (slot < FILE_SLOT_COUNT && file_slots[slot].file) ++slot;
+    if (slot == FILE_SLOT_COUNT || next_file_handle > INT32_MAX) return 0;
+    char* name = malloc((size_t)len + 1);
+    if (!name) return 0;
+    memcpy(name, path, (size_t)len);
+    name[len] = '\0';
+    FILE* f = fopen(name, mode == FILE_READ ? "rb" : "wb");
+    free(name);
+    if (!f) return 0;
+    int32_t handle = (int32_t)next_file_handle++;
+    file_slots[slot] = (struct aevix_file_stream){f, handle, FILE_OK, mode};
+    return handle;
+}
+
+int32_t __aevix_file_open(const uint8_t* path, int32_t len) {
+    return open_stream(path, len, FILE_READ);
+}
+
+int32_t __aevix_file_create(const uint8_t* path, int32_t len) {
+    return open_stream(path, len, FILE_WRITE);
+}
+
+int32_t __aevix_file_close(int32_t handle) {
+    struct aevix_file_stream* slot = stream_by_handle(handle);
+    if (!slot) return 0;
+    FILE* f = slot->file;
+    *slot = (struct aevix_file_stream){0};
+    return fclose(f) == 0;
+}
+
+int32_t __aevix_file_status(int32_t handle) {
+    struct aevix_file_stream* slot = stream_by_handle(handle);
+    return slot ? slot->status : FILE_ERROR;
+}
+
+static int write_bytes(FILE* sink, const uint8_t* data, int32_t len) {
+    if (len < 0 || (len > 0 && !data)) return 0;
+    return len == 0 || fwrite(data, 1, (size_t)len, sink) == (size_t)len;
+}
+
+int32_t __aevix_file_put(int32_t handle, const uint8_t* data, int32_t len) {
+    struct aevix_file_stream* slot = stream_by_handle(handle);
+    if (!slot) return 0;
+    if (slot->mode != FILE_WRITE || slot->status != FILE_OK ||
+        !write_bytes(slot->file, data, len)) {
+        slot->status = FILE_ERROR;
+        return 0;
+    }
+    return 1;
+}
+
+int32_t __aevix_stderr_line(const uint8_t* data, int32_t len) {
+    return write_bytes(stderr, data, len) && fputc('\n', stderr) != EOF
+        && fflush(stderr) == 0;
+}
+
+/* Return at most limit data bytes, excluding LF and CRLF terminators.
+ * Once the limit is exceeded, stop immediately and leave a terminal
+ * status; do not drain an unbounded line. Private buffering grows on
+ * demand and each successful result is copied into the current epoch. */
+void __aevix_file_next(int32_t handle, int32_t limit, uint8_t** out_ptr, int32_t* out_len) {
+    *out_ptr = NULL;
+    *out_len = 0;
+    struct aevix_file_stream* slot = stream_by_handle(handle);
+    if (!slot || slot->status != FILE_OK) return;
+    if (slot->mode != FILE_READ || limit <= 0) {
+        slot->status = FILE_ERROR;
+        return;
+    }
+    FILE* f = slot->file;
+    uint8_t* bytes = NULL;
+    size_t len = 0, cap = 0;
+    int ch = fgetc(f);
+    if (ch == EOF) {
+        slot->status = ferror(f) ? FILE_ERROR : FILE_EOF;
+        return;
+    }
+    while (ch != EOF && ch != '\n') {
+        int next = (ch == '\r') ? fgetc(f) : EOF;
+        if (ch == '\r' && next == '\n') {
+            ch = '\n';
+            break;
+        }
+        if (len == (size_t)limit) {
+            slot->status = FILE_LIMIT;
+            break;
+        }
+        if (len == cap) {
+            size_t grown = cap ? cap + cap / 2 + 1 : 64;
+            if (grown > (size_t)limit) grown = (size_t)limit;
+            uint8_t* larger = realloc(bytes, grown);
+            if (!larger) {
+                slot->status = FILE_ERROR;
+                break;
+            }
+            bytes = larger;
+            cap = grown;
+        }
+        bytes[len++] = (uint8_t)ch;
+        ch = (ch == '\r') ? next : fgetc(f);
+    }
+    if (ferror(f)) slot->status = FILE_ERROR;
+    if (slot->status == FILE_OK && len > 0) {
+        *out_ptr = __aevix_alloc((int32_t)len);
+        memcpy(*out_ptr, bytes, len);
+        *out_len = (int32_t)len;
+    }
+    free(bytes);
 }
 
 /* to_int(s): parses the leading decimal integer of a slice. Leading whitespace
