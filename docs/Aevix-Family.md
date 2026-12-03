@@ -60,3 +60,18 @@ added to generated source, and edited code are outside the recovery format.
 
 Independently compiled ABI, borrowed values and general source translation
 remain separate work.
+
+## Format a call profile
+
+From `tools/`, validate a call against its interface and print canonical JSON:
+
+```sh
+go run ./cmd/aevix-family -contract examples/family/scoring.interface \
+  -input examples/family/scoring.call -format
+```
+
+The formatter preserves argument order and typed values, sorts record keys by
+name, normalizes signed negative zero to zero, and writes two-space-indented JSON
+with a final newline. Applying it twice produces identical bytes. It needs
+only the interface and call files. Use `-emit` with the native module to check
+that its declarations match and to see the generated caller.

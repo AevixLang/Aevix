@@ -73,13 +73,13 @@ func TestRenderRecordRejectsUnknownAndMissingFields(t *testing.T) {
 		`{"points":40,"accepted":false,"extra":0}`,
 		`{"points":"40","accepted":false}`,
 	} {
-		if _, err := renderValue(json.RawMessage(value), "Score", "call", "#/arguments/0", records); err == nil {
+		if _, err := prepareValue(json.RawMessage(value), "Score", "call", "#/arguments/0", records); err == nil {
 			t.Fatalf("accepted %s", value)
 		}
 	}
 	value := json.RawMessage(`{"accepted":true,"points":40}`)
-	got, err := renderValue(value, "Score", "call", "#/arguments/0", records)
-	if err != nil || got != "family_native.Score { points: 40, accepted: true }" {
+	got, err := prepareValue(value, "Score", "call", "#/arguments/0", records)
+	if err != nil || got.source != "family_native.Score { points: 40, accepted: true }" {
 		t.Fatalf("got %q, %v", got, err)
 	}
 }

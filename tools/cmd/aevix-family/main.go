@@ -25,6 +25,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	moduleFile := flags.String("module", "", "Native Aevix module")
 	aevix := flags.String("aevix", "aevix", "Path or command name of the Aevix CLI")
 	recoverFile := flags.String("recover", "", "Recover a call from exact generated Aevix source")
+	format := flags.Bool("format", false, "Validate and print canonical call JSON")
 	emit := flags.Bool("emit", false, "Print generated Aevix source")
 	if err := flags.Parse(args); err != nil {
 		if err == flag.ErrHelp {
@@ -32,9 +33,10 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}
 		return err
 	}
-	if flags.NArg() != 0 || *contractFile == "" || *moduleFile == "" ||
-		(*inputFile == "") == (*recoverFile == "") || (*emit && *recoverFile != "") {
-		return fmt.Errorf("E_USAGE: provide -contract, -module and either -input (optionally -emit) or -recover")
+	if flags.NArg() != 0 || *contractFile == "" || (!*format && *moduleFile == "") ||
+		(*inputFile == "") == (*recoverFile == "") ||
+		(*emit && (*recoverFile != "" || *format)) || (*format && *recoverFile != "") {
+		return fmt.Errorf("E_USAGE: provide -contract and either -input -format, -module -input (optionally -emit), or -module -recover")
 	}
 
 	var c contract
@@ -44,6 +46,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 	records, err := c.validate(*contractFile)
 	if err != nil {
 		return err
+	}
+	if *format {
+		return formatProfile(stdout, *inputFile, c, records)
 	}
 	module, err := filepath.Abs(*moduleFile)
 	if err != nil {

@@ -135,39 +135,63 @@ func renderScalar(value json.RawMessage, kind, file, path string) (string, error
 	return "", issue("E_TYPE", file, path, "expected an integer in the range of "+kind)
 }
 
-func renderValue(value json.RawMessage, kind, file, path string, records map[string]record) (string, error) {
+type argumentValue struct {
+	source string
+	json   json.RawMessage
+}
+
+func prepareValue(value json.RawMessage, kind, file, path string, records map[string]record) (argumentValue, error) {
 	if scalar(kind) {
-		return renderScalar(value, kind, file, path)
+		source, err := renderScalar(value, kind, file, path)
+		return argumentValue{source, json.RawMessage(source)}, err
 	}
 	var values map[string]json.RawMessage
 	if err := json.Unmarshal(value, &values); err != nil || values == nil {
-		return "", issue("E_TYPE", file, path, "expected a JSON object for "+kind)
+		return argumentValue{}, issue("E_TYPE", file, path, "expected a JSON object for "+kind)
 	}
 	record := records[kind]
 	fields := make([]string, 0, len(record.Fields))
 	for _, field := range record.Fields {
 		v, ok := values[field.Name]
 		if !ok {
-			return "", issue("E_TYPE", file, path+"/"+field.Name, "missing field")
+			return argumentValue{}, issue("E_TYPE", file, path+"/"+field.Name, "missing field")
 		}
 		init, err := renderScalar(v, field.Type, file, path+"/"+field.Name)
 		if err != nil {
-			return "", err
+			return argumentValue{}, err
 		}
+		values[field.Name] = json.RawMessage(init)
 		fields = append(fields, field.Name+": "+init)
 	}
 	if len(values) != len(fields) {
-		return "", issue("E_TYPE", file, path, "unexpected record fields")
+		return argumentValue{}, issue("E_TYPE", file, path, "unexpected record fields")
 	}
-	return qualified(kind) + " { " + strings.Join(fields, ", ") + " }", nil
+	canonical, err := json.Marshal(values)
+	return argumentValue{qualified(kind) + " { " + strings.Join(fields, ", ") + " }", canonical}, err
+}
+
+func prepareCall(c contract, input call, file string, records map[string]record) ([]argumentValue, error) {
+	if input.Version != c.Version {
+		return nil, issue("E_VERSION", file, "#/interface_version", "call and interface versions differ")
+	}
+	if len(input.Arguments) != len(c.Function.Parameters) {
+		return nil, issue("E_TYPE", file, "#/arguments", "argument count differs from the interface")
+	}
+	values := make([]argumentValue, len(input.Arguments))
+	for i, parameter := range c.Function.Parameters {
+		value, err := prepareValue(input.Arguments[i], parameter.Type, file, fmt.Sprintf("#/arguments/%d", i), records)
+		if err != nil {
+			return nil, err
+		}
+		values[i] = value
+	}
+	return values, nil
 }
 
 func translate(c contract, input call, file, module string, records map[string]record) (string, error) {
-	if input.Version != c.Version {
-		return "", issue("E_VERSION", file, "#/interface_version", "call and interface versions differ")
-	}
-	if input.Arguments == nil || len(input.Arguments) != len(c.Function.Parameters) {
-		return "", issue("E_TYPE", file, "#/arguments", "argument count differs from the interface")
+	values, err := prepareCall(c, input, file, records)
+	if err != nil {
+		return "", err
 	}
 	// Import paths use the Aevix string lexer and forward slashes on every host.
 	module = filepath.ToSlash(module)
@@ -176,12 +200,8 @@ func translate(c contract, input call, file, module string, records map[string]r
 	fmt.Fprintf(&source, "import \"%s\" as %s;\n\n", module, moduleAlias)
 	args := make([]string, len(input.Arguments))
 	for i, parameter := range c.Function.Parameters {
-		value, err := renderValue(input.Arguments[i], parameter.Type, file, fmt.Sprintf("#/arguments/%d", i), records)
-		if err != nil {
-			return "", err
-		}
 		args[i] = fmt.Sprintf("argument_%d", i)
-		fmt.Fprintf(&source, "let %s: %s = %s;\n", args[i], qualified(parameter.Type), value)
+		fmt.Fprintf(&source, "let %s: %s = %s;\n", args[i], qualified(parameter.Type), values[i].source)
 	}
 	fmt.Fprintf(&source, "let result: %s = %s.%s(%s);\n",
 		qualified(c.Function.Result), moduleAlias, c.Function.Name, strings.Join(args, ", "))

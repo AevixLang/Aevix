@@ -117,3 +117,49 @@ def test_family_rejects_native_signature_drift(family_cli, tmp_path, edit):
     assert result.stdout == ""
     assert "E_NATIVE_CONTRACT" in result.stderr
     assert "incompatible.aev:" in result.stderr
+
+
+def test_family_formats_call_idempotently_without_native_compiler(family_cli, tmp_path):
+    profile = tmp_path / "input.call"
+    profile.write_text(
+        '{"arguments":[{"points":40,"accepted":true},-0],"interface_version":1}',
+        encoding="utf-8",
+    )
+
+    def format_input(path):
+        return subprocess.run(
+            [
+                family_cli,
+                "-contract",
+                EXAMPLES / "scoring.interface",
+                "-input",
+                path,
+                "-format",
+                "-aevix",
+                tmp_path / "missing-compiler",
+            ],
+            capture_output=True,
+            text=True,
+        )
+
+    formatted = format_input(profile)
+    assert formatted.returncode == 0, formatted.stderr
+    assert formatted.stdout == (
+        '{\n  "interface_version": 1,\n  "arguments": [\n'
+        '    {\n      "accepted": true,\n      "points": 40\n    },\n'
+        "    0\n  ]\n}\n"
+    )
+    profile.write_text(formatted.stdout, encoding="utf-8")
+    again = format_input(profile)
+    assert again.returncode == 0, again.stderr
+    assert again.stdout == formatted.stdout
+
+    original = invoke(family_cli, profile=profile, options=("-emit",))
+    assert original.returncode == 0, original.stderr
+    assert "let argument_1: i32 = 0;" in original.stdout
+
+    profile.write_text('{"interface_version":2,"arguments":[]}', encoding="utf-8")
+    invalid = format_input(profile)
+    assert invalid.returncode != 0
+    assert invalid.stdout == ""
+    assert "E_VERSION" in invalid.stderr
