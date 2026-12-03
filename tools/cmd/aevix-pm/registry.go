@@ -101,6 +101,9 @@ func checksumDir(dir string) (string, error) {
 		if info.IsDir() {
 			return nil
 		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("not a regular package file: %s", p)
+		}
 		rel, _ := filepath.Rel(dir, p)
 		h.Write([]byte(rel + ":"))
 		data, err := os.ReadFile(p)
@@ -141,12 +144,8 @@ func installRegistryPackage(target, checksum string, stage func(string) error) e
 		return err
 	}
 	if checksum != "" {
-		got, err := checksumDir(next)
-		if err != nil {
-			return fmt.Errorf("verify package checksum: %w", err)
-		}
-		if got != checksum {
-			return fmt.Errorf("checksum mismatch (want %s got %s)", checksum, got)
+		if err := checkInstalledChecksum(next, checksum); err != nil {
+			return err
 		}
 	}
 
