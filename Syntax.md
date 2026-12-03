@@ -285,7 +285,7 @@ aevix-pm why calc                            # explain why a package is present
 directory of `.aev` files; `import "calc:"` (empty module) loads its entry
 point `lib.aev`, while `import "calc:num"` loads `num.aev` inside it.
 
-Two dependency sources are supported:
+Supported dependency sources:
 
 - **`path`** — a local directory, relative to the project root. Useful for
   monorepos; no copy is made.
@@ -296,8 +296,12 @@ Two dependency sources are supported:
   `vendor` copies every dependency into `lib/vendor/<name>/` for a fully
   offline checkout.
 
-A central HTTP registry is **not** part of the 0.3 line; git tags are the
-supported remote version source. Registry publish/fetch is planned for 0.4.
+- **`registry`** — a directory or HTTP URL. Publish a version with
+  `aevix-pm publish --registry <directory-or-url>` and add it to a consumer
+  with `aevix-pm add <name> --registry <directory-or-url>`.
+  To try HTTP locally, start `aevix-pm serve --root ./registry --addr 127.0.0.1:8080`
+  and use `http://127.0.0.1:8080` as the URL. The server accepts uploads without
+  authentication, so bind it to loopback for local development.
 
 ---
 
