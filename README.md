@@ -16,7 +16,7 @@ Aevix aims to push beyond existing languages by combining:
 
 ### Implemented (v0.5.0)
 - **Static type system** — int, float, bool, string, fixed-width types (i8–u64, f32/f64), structs, enums
-- **Arena-based memory (Epochs)** — O(1) rollback, no GC, no borrow checker
+- **Arena-based memory (Epochs)** — checkpoint rollback, no GC, no borrow checker
 - **Reference parameters** — `ref` with aliasing and escape safety checks
 - **Arrays & slices** — fixed-size arrays (by value) and open slices (arena-allocated)
 - **String builtins** — split, join, trim, upper, lower, contains, replace, startswith, endswith, char_at, str_hash
@@ -198,7 +198,7 @@ Contributions are welcome! Please feel free to submit a Pull Request.
 - `import` is top-level only. Without `as`, imported declarations merge globally; `import "mod" as mod;` scopes them behind the alias (`mod.fn()`, `mod.Type`, `mod.Color.red`).
 - Package imports (`name:module`) resolve against a project `aevix.lock` authored by `aevix-pm`. Local `path`, remote `git` and HTTP registry dependencies are supported.
 - Collections are monomorphic (`int`/`string` variants); generics are not in 0.3.
-- The arena grows on demand but is never freed individually; epoch blocks roll the allocation point back.
+- The arena grows on demand. An epoch restores the saved allocation point and releases mappings opened after it.
 - `hot` accelerates loops (cache-line aligned slots, vectorize/unroll
   metadata consumed by the pipeline's `opt -O2` stage, allocation prefetch)
   but register allocation inside it is still left to LLVM.
