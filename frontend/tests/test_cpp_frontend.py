@@ -268,5 +268,6 @@ def test_cli_parse_stage_runs_without_python_environment(tmp_path):
         capture_output=True, text=True,
     )
     assert result.returncode != 0
-    assert "cannot use native frontend" in result.stdout
-    assert "bootstrap.py" in result.stdout
+    assert not result.stdout
+    assert "cannot use native frontend" in result.stderr
+    assert "bootstrap.py" in result.stderr
