@@ -78,7 +78,8 @@ that its declarations match and to see the generated caller.
 
 ## Machine-readable diagnostics
 
-Pass `-diagnostics=json` before the other options. On failure the command
+Build the binary from `tools/` with `go build -o ../backend/build/aevix-family ./cmd/aevix-family`.
+Invoke that binary with `-diagnostics=json` before the other options. The `go run` wrapper can append its own exit-status text to standard error. On failure the command
 writes one JSON object to standard error. Schema version 1 requires
 `schema_version`, `code` and `message`. When known, `file` names the input,
 `pointer` identifies a value using a JSON Pointer fragment such as

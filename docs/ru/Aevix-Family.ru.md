@@ -80,7 +80,10 @@ go run ./cmd/aevix-family -contract examples/family/scoring.interface \
 
 ## Машиночитаемая диагностика
 
-Передай `-diagnostics=json` перед другими опциями. При ошибке команда пишет
+Собери бинарник из `tools/` командой
+`go build -o ../backend/build/aevix-family ./cmd/aevix-family`. Запусти бинарник
+с `-diagnostics=json` перед остальными параметрами. Обёртка `go run` может
+дописать в stderr собственное сообщение о выходе. При ошибке команда пишет
 один JSON-объект в стандартный поток ошибок. Обязательные поля схемы версии 1
 — `schema_version`, `code` и `message`. Когда позиция известна, `file`
 указывает входной файл, `pointer` задаёт фрагмент JSON Pointer, например
