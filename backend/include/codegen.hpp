@@ -45,10 +45,12 @@ private:
     std::map<std::string, std::string> open_array_elem_type_names;
     std::vector<std::size_t> scope_open_arrays_count;
 
-    // Active loop context for break/continue: each entry is {break BB, continue BB}.
-    // continue for a for() loop points at the step block; for while/for-in it is
-    // the condition block. Empty when not inside a loop -> break/continue errors.
-    std::vector<std::pair<llvm::BasicBlock*, llvm::BasicBlock*>> loop_ctx;
+    struct LoopContext {
+        llvm::BasicBlock* break_target;
+        llvm::BasicBlock* continue_target;
+        std::size_t kept_epochs;
+    };
+    std::vector<LoopContext> loop_ctx;
 
     // Hot region depth: > 0 when inside a hot {} block. Drives LLVM function
     // attributes and loop optimization metadata.
@@ -112,7 +114,9 @@ private:
     // Escape-checking for epochs: every open-array variable remembers the
     // epoch depth it was created at. Assigning a slice to a variable defined
     // at a smaller depth would survive the arena rollback and dangle.
-    int epoch_depth = 0;
+    std::vector<llvm::Value*> epoch_tokens;
+    int epoch_depth() const { return static_cast<int>(epoch_tokens.size()); }
+    void leave_epochs(std::size_t kept);
     std::map<std::string, int> open_epochs;
 
     // Struct handling

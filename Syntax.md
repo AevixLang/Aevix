@@ -102,16 +102,19 @@ if (condition) {
 ### Pattern match (`match`)
 ```aev
 match (expr) {
-    case value: { /* body */ }
-    case value: { /* body */ }
-    default:    { /* body */ }
+    case value => { /* body */ },
+    case value => { /* body */ },
+    default => { /* body */ }
 }
 ```
 
-`match` compares the scrutinee by equality and runs the first matching
-branch's body; `default` is optional. Each branch must wrap its body in
-braces. Values may be literals, variables, or enum-qualified names
-(`Color.red`).
+The statement compares the scrutinee by equality and runs the first
+matching branch. Each body is a block. Commas after branches, including the
+last branch, are optional. The legacy `:` delimiter is also accepted.
+Case values may be literals, variables, or qualified enum variants such as
+`Color.red`. Use at most one `default`. An enum match without `default`
+must cover every variant. For other types, a statement without `default`
+does nothing if all cases fail.
 
 `match` also has an expression form that yields a value:
 
@@ -126,6 +129,8 @@ let y = match (x) {
 Each arm uses `=>` and yields a single expression; all branches must
 have the same type. `default` is required for non-enum scrutinees and
 may be omitted when all enum variants are covered.
+
+### Loop (`while`)
 
 ```aev
 while (condition) {
@@ -151,6 +156,26 @@ for x in nums {
     print x;
 }
 ```
+
+### Half-open ranges
+
+`for i in start..<end { body }` iterates upwards from `start` up to but
+excluding `end`. The two expressions are evaluated once, left to right, before
+the first iteration, using the same conversions as an `int` initializer.
+If `start >= end`, the body runs zero times.
+
+The loop body gets a fresh `int` variable each iteration. It is visible only in
+that body. Assigning to it leaves the internal counter unchanged.
+`continue` advances the counter and `break` exits the loop.
+
+```aev
+for i in -2..<1 {
+    print i; // -2, -1, 0
+}
+```
+
+The operator `..<` is part of the range loop header. It separates two full
+bound expressions and can be surrounded by spaces.
 
 ### `break` / `continue`
 `break` exits the innermost loop; `continue` jumps to the next iteration
@@ -421,7 +446,7 @@ Enum values are `i32` under the hood. They can be compared, printed (prints the 
 
 ## 11. Epochs (arena rollback)
 
-`epoch { ... }` saves the arena position on entry and restores it on exit, logically freeing everything allocated inside. Variables defined before the epoch survive; slices cannot escape an epoch.
+`epoch { ... }` saves the arena position on entry and restores it on exit, logically freeing everything allocated inside. Variables defined before the epoch survive, and slices cannot escape an epoch. `break`, `continue` and `return` roll back the epochs they leave. An epoch surrounding the destination remains active.
 
 ```aev
 let keep = new int[2];

@@ -1422,7 +1422,7 @@ llvm::Value* CodeGenerator::gen_new(const New& n) {
         const uint64_t SOS_STACK_PROMOTE_BYTES = 1024;
         // Outside an epoch a slice can be stored in a global and outlive the caller.
         // Inside a loop each execution needs fresh storage without growing the stack.
-        const bool promote = epoch_depth > 0 && loop_depth_ == 0 &&
+        const bool promote = epoch_depth() > 0 && loop_depth_ == 0 &&
                              !function_may_escape_ && elem->isIntegerTy() &&
                              nval * elem_bytes <= SOS_STACK_PROMOTE_BYTES;
         if (promote) {
@@ -2407,7 +2407,7 @@ void CodeGenerator::generate_let(const Let& let) {
             // A plain "string" stores i8 chars; a "string[]" slice stores strings.
             std::string sb_ = base == "string" ? "i8" : base;
             open_array_elem_type_names[let.name] = sb_;
-            open_epochs[let.name] = epoch_depth;
+            open_epochs[let.name] = epoch_depth();
             return;
         }
 
@@ -2449,7 +2449,7 @@ void CodeGenerator::generate_let(const Let& let) {
             sbase == "string" ? "i8" : (sbase == "string[]" ? "string" : sbase);
         open_array_elem_type_names[let.name] = elem_name;
         register_open_array(let.name, slice_elem_type(st));
-        open_epochs[let.name] = epoch_depth;
+        open_epochs[let.name] = epoch_depth();
         return;
     }
 
@@ -2511,7 +2511,7 @@ llvm::Value* CodeGenerator::apply_compound(llvm::Value* old, llvm::Value* rhs,
  * array literals, concat, calls) allocates right now, at the current depth.
  */
 int CodeGenerator::slice_value_origin(const std::shared_ptr<Expr>& e) {
-    if (!e) return epoch_depth;
+    if (!e) return epoch_depth();
     if (dynamic_cast<String*>(e.get())) return -1;
     const Expr* root = e.get();
     while (true) {
@@ -2523,7 +2523,7 @@ int CodeGenerator::slice_value_origin(const std::shared_ptr<Expr>& e) {
         if (auto* ma = dynamic_cast<const MemberAccess*>(root)) { root = ma->object.get(); continue; }
         break;
     }
-    return epoch_depth;
+    return epoch_depth();
 }
 
 void CodeGenerator::generate_assign(const Assign& a) {
@@ -2746,16 +2746,23 @@ void CodeGenerator::generate_hot(const Hot& hot) {
     hot_depth_--;
 }
 
+void CodeGenerator::leave_epochs(std::size_t kept) {
+    // The runtime restores the first exited checkpoint and discards all inner ones.
+    if (kept < epoch_tokens.size()) {
+        builder->CreateCall(epoch_end_func, {epoch_tokens[kept]});
+    }
+}
+
 void CodeGenerator::generate_epoch(const Epoch& ep) {
     auto save = builder->CreateCall(epoch_begin_func, {}, "epoch.save");
-    epoch_depth++;
+    epoch_tokens.push_back(save);
     push_scope();
     for (const auto& stmt : ep.body) generate_stmt(stmt);
     if (!block_has_terminator(builder->GetInsertBlock())) {
-        builder->CreateCall(epoch_end_func, {save});
+        leave_epochs(epoch_tokens.size() - 1);
     }
     pop_scope();
-    epoch_depth--;
+    epoch_tokens.pop_back();
 }
 
 void CodeGenerator::generate_print(const Print& print) {
@@ -3191,7 +3198,7 @@ void CodeGenerator::generate_while(const While& w) {
     builder->CreateCondBr(cond, body_block, merge_block);
 
     builder->SetInsertPoint(body_block);
-    loop_ctx.push_back({merge_block, cond_block});
+    loop_ctx.push_back({merge_block, cond_block, epoch_tokens.size()});
     generate_block(w.body);
     loop_ctx.pop_back();
     if (!block_has_terminator(builder->GetInsertBlock())) {
@@ -3227,7 +3234,7 @@ void CodeGenerator::generate_for(const For& f) {
     }
 
     builder->SetInsertPoint(body_block);
-    loop_ctx.push_back({merge_block, step_block});
+    loop_ctx.push_back({merge_block, step_block, epoch_tokens.size()});
     generate_block(f.body);
     loop_ctx.pop_back();
     if (!block_has_terminator(builder->GetInsertBlock())) builder->CreateBr(step_block);
@@ -3304,7 +3311,7 @@ void CodeGenerator::generate_for_in(const ForIn& fi) {
     }
     auto ev = builder->CreateLoad(elem, eptr, "forin.val");
     builder->CreateStore(ev, xalloc);
-    loop_ctx.push_back({merge_block, step_block});
+    loop_ctx.push_back({merge_block, step_block, epoch_tokens.size()});
     generate_block(fi.body);
     loop_ctx.pop_back();
     if (!block_has_terminator(builder->GetInsertBlock())) builder->CreateBr(step_block);
@@ -3326,18 +3333,22 @@ void CodeGenerator::generate_break(const Break& b) {
     if (loop_ctx.empty()) {
         error("Cannot use 'break' outside a loop");
     }
-    builder->CreateBr(loop_ctx.back().first);
+    const auto& loop = loop_ctx.back();
+    leave_epochs(loop.kept_epochs);
+    builder->CreateBr(loop.break_target);
 }
 
 void CodeGenerator::generate_continue(const Continue& c) {
     if (loop_ctx.empty()) {
         error("Cannot use 'continue' outside a loop");
     }
-    builder->CreateBr(loop_ctx.back().second);
+    const auto& loop = loop_ctx.back();
+    leave_epochs(loop.kept_epochs);
+    builder->CreateBr(loop.continue_target);
 }
 
 void CodeGenerator::generate_return(const Return& r) {
-    if (epoch_depth > 0 && r.value) {
+    if (epoch_depth() > 0 && r.value) {
         // Only arena-linked values (slices, arrays, strings) cannot be returned.
         // Primitives (int, float, bool) live in registers and are safe.
         llvm::Type* check_ty = nullptr;
@@ -3374,8 +3385,10 @@ void CodeGenerator::generate_return(const Return& r) {
         } else if (ret_ty && ret_ty->isDoubleTy() && val->getType()->isIntegerTy(32)) {
             val = builder->CreateSIToFP(val, builder->getDoubleTy());
         }
+        leave_epochs(0);
         builder->CreateRet(val);
     } else {
+        leave_epochs(0);
         if (ret_ty && !ret_ty->isVoidTy()) {
             if (ret_ty->isIntegerTy(32)) builder->CreateRet(builder->getInt32(0));
             else if (ret_ty->isDoubleTy()) builder->CreateRet(llvm::ConstantFP::get(builder->getDoubleTy(), 0.0));
@@ -3465,7 +3478,7 @@ void CodeGenerator::generate_func_decl(const FuncDecl& fd) {
             named_types.back()[p.name] = st;
             var_type_names_.back()[p.name] = p.var_type;
             register_open_array(p.name, llvm_type_from_name(pbase));
-            open_epochs[p.name] = epoch_depth;
+            open_epochs[p.name] = epoch_depth();
         } else {
             llvm::Argument& arg = *arg_it++;
             llvm::Type* pt = signature_type_for(p.var_type, "parameter '" + p.name + "'");

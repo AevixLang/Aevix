@@ -1,0 +1,7 @@
+for i in -1..<2 {
+    match (i) {
+        case -1 => { print "below zero"; }
+        case 0 => { print "zero"; }
+        default => { print "above zero"; }
+    }
+}

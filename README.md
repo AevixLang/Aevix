@@ -122,6 +122,17 @@ Once bootstrapped, you can use the `aevix` CLI to build and run your programs:
 ```
 *On Windows, use `aevix.exe` instead of `./aevix`.*
 
+### Profile-guided optimization
+
+Use `./aevix build example.aev --profile-generate` to build an instrumented
+program. Run the executable at the path printed by the build with
+`LLVM_PROFILE_FILE="$PWD/example.profraw"`. Then run
+`llvm-profdata merge example.profraw -o example.profdata` and rebuild with
+`./aevix build example.aev --profile example.profdata`. Use the same compiler,
+LLVM toolchain and source for both builds. Instrumentation requires Clang with
+its profiling runtime next to `opt`. This workflow was verified with LLVM
+23.1.0 on macOS ARM64. `--sos` independently enables SOS hints.
+
 ### Global install
 On Unix, run `python3 bootstrap.py --install-cli` to create CLI links in
 `~/.local/bin`. Add that directory to `PATH` if needed. The CLI locates the

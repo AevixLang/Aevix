@@ -33,7 +33,7 @@ enum class TokType {
     PLUS, MINUS, STAR, SLASH, MOD,
     EQ, PLUS_EQ, MINUS_EQ, STAR_EQ, SLASH_EQ, MOD_EQ,
     EQ_EQ, BANG_EQ, LT, GT, LT_EQ, GT_EQ,
-    AMP_AMP, PIPE_PIPE, BANG, ARROW,
+    AMP_AMP, PIPE_PIPE, BANG, ARROW, RANGE_EXCLUSIVE,
     // Delimiters
     LPAREN, RPAREN, LBRACE, RBRACE, LBRACKET, RBRACKET,
     SEMI, COMMA, DOT, COLON,
@@ -270,7 +270,13 @@ private:
             case ']': return {TokType::RBRACKET, "]", sl, sc};
             case ';': return {TokType::SEMI, ";", sl, sc};
             case ',': return {TokType::COMMA, ",", sl, sc};
-            case '.': return {TokType::DOT, ".", sl, sc};
+            case '.':
+                if (peek() == '.' && peek2() == '<') {
+                    advance();
+                    advance();
+                    return {TokType::RANGE_EXCLUSIVE, "..<", sl, sc};
+                }
+                return {TokType::DOT, ".", sl, sc};
             case ':': return {TokType::COLON, ":", sl, sc};
         }
         throw SourceError(std::string("Unexpected character '") + c + "'", sl, sc);

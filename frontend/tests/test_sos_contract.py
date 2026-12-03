@@ -93,3 +93,58 @@ def test_dynamic_assert_accepts_wide_integers(tmp_path):
     )
     assert result.returncode != 0
     assert "assertion failed" in result.stderr.lower()
+
+
+@pytest.mark.parametrize("flags", [[], ["--sos"]])
+def test_range_continue_and_break_restore_epoch_frames(tmp_path, flags):
+    result = run_program(
+        tmp_path,
+        """
+        let total = 0;
+        for i in 0..<5000 {
+            epoch {
+                let outer = new int[1];
+                outer[0] = 2;
+                for inner in 0..<2 {
+                    epoch { break; }
+                }
+                let after = new int[1];
+                after[0] = 9;
+                total += outer[0];
+                epoch { continue; }
+            }
+        }
+        print total;
+        """,
+        flags,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines()[-1] == "10000"
+
+
+@pytest.mark.parametrize("flags", [[], ["--sos"]])
+def test_return_restores_nested_epochs_and_keeps_caller_epoch(tmp_path, flags):
+    result = run_program(
+        tmp_path,
+        """
+        func measure(n: int): int {
+            epoch {
+                epoch {
+                    return n + 1;
+                }
+            }
+        }
+        let total = 0;
+        epoch {
+            let outer = new int[1];
+            outer[0] = 2;
+            for i in 0..<5000 {
+                total += measure(outer[0]);
+            }
+        }
+        print total;
+        """,
+        flags,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines()[-1] == "15000"
