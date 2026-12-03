@@ -1,0 +1,63 @@
+// Strict two-column TSV with ASCII category slugs and signed i32 cents.
+struct ReportNumber { ok: bool, value: int }
+struct ReportRow { ok: bool, category: string, amount: int }
+
+func report_category_byte(b: int): bool {
+    return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) ||
+        (b >= 48 && b <= 57) || b == 45 || b == 95;
+}
+
+func report_category_valid(s: string): bool {
+    if (len(s) == 0 || len(s) > 48) { return false; }
+    let i = 0;
+    while (i < len(s)) {
+        if (!report_category_byte(byte_at(s, i))) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+func report_parse_cents(s: string): ReportNumber {
+    if (len(s) == 0) { return ReportNumber { false, 0 }; }
+    let negative = byte_at(s, 0) == 45;
+    let i = 0;
+    let limit_digit = 7;
+    if (negative) { i = 1; limit_digit = 8; }
+    if (i == len(s)) { return ReportNumber { false, 0 }; }
+    // Accumulate negatively so the smallest signed value remains representable.
+    let result = 0;
+    while (i < len(s)) {
+        let digit = byte_at(s, i) - 48;
+        if (digit < 0 || digit > 9 || result < -214748364 ||
+            (result == -214748364 && digit > limit_digit)) {
+            return ReportNumber { false, 0 };
+        }
+        result = result * 10 - digit;
+        i += 1;
+    }
+    if (negative) { return ReportNumber { true, result }; }
+    return ReportNumber { true, -result };
+}
+
+func report_parse_row(s: string, amount_first: bool): ReportRow {
+    let i = 0;
+    let tab = -1;
+    while (i < len(s)) {
+        if (byte_at(s, i) == 9) {
+            if (tab != -1) { return ReportRow { false, "", 0 }; }
+            tab = i;
+        }
+        i += 1;
+    }
+    if (tab <= 0 || tab == len(s) - 1) { return ReportRow { false, "", 0 }; }
+    let name = substr(s, 0, tab);
+    let value = substr(s, tab + 1, len(s) - tab - 1);
+    if (amount_first) {
+        let previous = name;
+        name = value;
+        value = previous;
+    }
+    let cents = report_parse_cents(value);
+    if (!report_category_valid(name) || !cents.ok) { return ReportRow { false, "", 0 }; }
+    return ReportRow { true, name, cents.value };
+}

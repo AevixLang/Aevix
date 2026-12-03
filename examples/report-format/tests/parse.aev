@@ -1,0 +1,12 @@
+import "../parse.aev" as tsv;
+let min = tsv.report_parse_row("food\t-2147483648", false);
+let max = tsv.report_parse_row("2147483647\tFOOD_1", true);
+let overflow = tsv.report_parse_row("food\t2147483648", false);
+let extra = tsv.report_parse_row("food\t1\t2", false);
+let invalid = tsv.report_parse_row("еда\t5", false);
+let sign = tsv.report_parse_row("food\t+1", false);
+if (!min.ok || min.category != "food" || min.amount != (-2147483647 - 1) ||
+    !max.ok || max.category != "FOOD_1" || max.amount != 2147483647 ||
+    overflow.ok || extra.ok || invalid.ok || sign.ok) {
+    exit(1);
+}
