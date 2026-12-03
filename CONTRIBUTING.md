@@ -19,6 +19,8 @@ the project healthy.
 - **`aevix selftest` must be green before every merge.** No exceptions,
   including hotfixes.
 
+Language tests and golden generation use the native frontend built by `python3 bootstrap.py`.
+
 ## How we work
 
 ### Branches
@@ -94,7 +96,7 @@ venv/bin/python tools/gen_golden.py
 
 ## Benchmarks
 
-`aevix bench` builds a small (`examples/test.aev`) and a synthetic large
+`aevix bench` builds a small (`examples/quick_start.aev`) and a synthetic large
 (2000-variable chain) source through the pipeline, prints per-stage
 timings, and appends a dated baseline row to `notes/benchmarks.md`
 (local, Git-ignored). It is run manually when evaluating parser/codegen

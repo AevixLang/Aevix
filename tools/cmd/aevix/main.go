@@ -116,11 +116,6 @@ func joinStrings(s []string, sep string) string {
 // All intermediate artifacts are written under buildDirFor(src); the repo
 // root is never touched. `only` re-runs a single pipeline stage.
 func buildProject(srcFile string, verbose bool, only string, sos bool, profile string) (string, error) {
-	python := venvPython()
-	if _, err := os.Stat(python); err != nil {
-		return "", fmt.Errorf("venv not found. Please run `python bootstrap.py` first")
-	}
-
 	backendExe := filepath.Join(rootDir, "backend", "build", "aevix-backend")
 	semaExe := filepath.Join(rootDir, "backend", "build", "aevix-sema")
 	if runtime.GOOS == "windows" {
@@ -150,7 +145,7 @@ func buildProject(srcFile string, verbose bool, only string, sos bool, profile s
 		progOut += ".exe"
 	}
 
-	stages := makeStages(absSrc, astPath, irPath, objPath, progOut, python, backendExe, semaExe, false, sos, profile)
+	stages := makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe, false, sos, profile)
 
 	if _, err := runStages(stages, verbose, only); err != nil {
 		return "", err
@@ -162,7 +157,7 @@ func buildProject(srcFile string, verbose bool, only string, sos bool, profile s
 
 // benchSource runs the whole pipeline for `src` silently and returns the
 // per-stage timings. Used by `aevix bench`.
-func benchSource(src, python, backendExe, semaExe string) ([]stageResult, error) {
+func benchSource(src, backendExe, semaExe string) ([]stageResult, error) {
 	absSrc := src
 	if !filepath.IsAbs(absSrc) {
 		absSrc = filepath.Join(workDir, src)
@@ -175,7 +170,7 @@ func benchSource(src, python, backendExe, semaExe string) ([]stageResult, error)
 	irPath := filepath.Join(buildDir, "output.ll")
 	objPath := filepath.Join(buildDir, "output.o")
 	progOut := filepath.Join(buildDir, "bench-program")
-	stages := makeStages(absSrc, astPath, irPath, objPath, progOut, python, backendExe, semaExe, true, false, "")
+	stages := makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe, true, false, "")
 	return runStages(stages, false, "")
 }
 
@@ -235,11 +230,6 @@ func saveBenchRow(src string, res []stageResult) {
 // bench runs the pipeline on a small and a large source, prints per-stage
 // timings and records them in notes/benchmarks.md (Git-ignored, local).
 func bench() {
-	python := venvPython()
-	if _, err := os.Stat(python); err != nil {
-		fmt.Println("❌ bench failed: venv not found. Run `python bootstrap.py` first")
-		os.Exit(1)
-	}
 	backendExe := filepath.Join(rootDir, "backend", "build", "aevix-backend")
 	semaExe := filepath.Join(rootDir, "backend", "build", "aevix-sema")
 	if runtime.GOOS == "windows" {
@@ -247,9 +237,9 @@ func bench() {
 		semaExe += ".exe"
 	}
 
-	smallSrc := filepath.Join(rootDir, "examples", "test.aev")
+	smallSrc := filepath.Join(rootDir, "examples", "quick_start.aev")
 	if _, err := os.Stat(smallSrc); err != nil {
-		fmt.Println("❌ bench failed: examples/test.aev not found")
+		fmt.Println("❌ bench failed: examples/quick_start.aev not found")
 		os.Exit(1)
 	}
 	synth := filepath.Join(buildRoot(), "_bench_synthetic.aev")
@@ -263,10 +253,10 @@ func bench() {
 	}
 
 	for _, spec := range []struct{ label, src string }{
-		{"examples/test.aev", smallSrc},
+		{"examples/quick_start.aev", smallSrc},
 		{"synthetic (2000 vars)", synth},
 	} {
-		res, err := benchSource(spec.src, python, backendExe, semaExe)
+		res, err := benchSource(spec.src, backendExe, semaExe)
 		if err != nil {
 			fmt.Println("❌ bench failed:", err)
 			os.Exit(1)
@@ -279,14 +269,14 @@ func bench() {
 
 // makeStages returns the build pipeline stages for a source file.
 // `quiet` silences chatty stage output (used by bench).
-func makeStages(absSrc, astPath, irPath, objPath, progOut, python, backendExe, semaExe string, quiet, sos bool, profile string) []stage {
+func makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe string, quiet, sos bool, profile string) []stage {
 	// Optimized IR sits next to the backend output so `aevix clean` removes it.
 	optPath := filepath.Join(filepath.Dir(irPath),
 		strings.TrimSuffix(filepath.Base(irPath), ".ll")+".opt.ll")
 	return []stage{
 		{"parse", func() error {
-			// Python: .aev -> ast.json (written straight into the build dir)
-			return runFrontend(python, absSrc, astPath, quiet)
+			// The frontend writes ast.json into the build directory.
+			return runFrontend(absSrc, astPath, quiet)
 		}},
 		{"sema", func() error {
 			// Sema: ast.json -> type/scope/escape diagnostics (validates in place)
@@ -324,25 +314,16 @@ func venvPython() string {
 	return filepath.Join(rootDir, "venv", "bin", "python")
 }
 
-func runFrontend(python, src, out string, quiet bool) error {
+func runFrontend(src, out string, quiet bool) error {
 	feExe := filepath.Join(rootDir, "backend", "build", "aevix-frontend")
 	if runtime.GOOS == "windows" {
 		feExe += ".exe"
 	}
-	if _, err := os.Stat(feExe); err == nil {
-		cmd := exec.Command(feExe, src, "-o", out)
-		cmd.Dir = workDir
-		if quiet {
-			cmd.Stdout = io.Discard
-		} else {
-			cmd.Stdout = os.Stdout
-		}
-		cmd.Stderr = os.Stderr
-		return cmd.Run()
+	if _, err := os.Stat(feExe); err != nil {
+		return fmt.Errorf("cannot use native frontend %s: %w (run python3 bootstrap.py)", feExe, err)
 	}
-	// fallback to Python frontend
-	cmd := exec.Command(python, "-m", "src.main", src, "-o", out)
-	cmd.Dir = filepath.Join(rootDir, "frontend")
+	cmd := exec.Command(feExe, src, "-o", out)
+	cmd.Dir = workDir
 	if quiet {
 		cmd.Stdout = io.Discard
 	} else {
@@ -487,9 +468,15 @@ func main() {
 		}
 		runner := filepath.Join(rootDir, "tools", "test_runner.py")
 		args := []string{runner}
+		if len(cmdArgs) == 0 {
+			cmdArgs = []string{filepath.Join(rootDir, "frontend", "tests")}
+		}
 		args = append(args, cmdArgs...)
 		if err := runTool(python, args...); err != nil {
-			fmt.Println("❌ Tests failed:", err)
+			if exitErr, ok := err.(*exec.ExitError); ok {
+				os.Exit(exitErr.ExitCode())
+			}
+			fmt.Fprintln(os.Stderr, "❌ Tests failed:", err)
 			os.Exit(1)
 		}
 	case "bench":

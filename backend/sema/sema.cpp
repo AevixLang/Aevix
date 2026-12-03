@@ -1014,7 +1014,7 @@ void Checker::check_stmt(Stmt& s) {
     }
     case Stmt::Kind::Epoch:
         if (hot_depth_ > 0)
-            error("epoch inside hot region defeats L1 cache pinning", s.line, s.col);
+            error("epoch inside hot region is not allowed", s.line, s.col);
         check_epoch(s.epoch);
         break;
     case Stmt::Kind::Hot:

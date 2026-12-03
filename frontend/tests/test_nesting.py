@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
-VENV_PYTHON = os.path.join(ROOT, "venv", "bin", "python")
+NATIVE_FRONTEND = os.path.join(ROOT, "backend", "build", "aevix-frontend" + (".exe" if os.name == "nt" else ""))
 FRONTEND_DIR = os.path.join(ROOT, "frontend")
 SEMA_BIN = os.path.join(ROOT, "backend", "build", "aevix-sema")
 
@@ -23,9 +23,9 @@ def _sema(code):
         f.flush()
         src = f.name
     try:
-        ast_json = os.path.join(FRONTEND_DIR, "ast.json")
+        ast_json = src + ".ast.json"
         fe = subprocess.run(
-            [VENV_PYTHON, "-m", "src.main", src],
+            [NATIVE_FRONTEND, src, "-o", ast_json],
             cwd=FRONTEND_DIR, capture_output=True, text=True,
         )
         if fe.returncode != 0:
@@ -37,6 +37,8 @@ def _sema(code):
         return sm.returncode, sm.stderr
     finally:
         os.unlink(src)
+        if os.path.exists(ast_json):
+            os.unlink(ast_json)
 
 
 def test_nested_func_inside_func_rejected():

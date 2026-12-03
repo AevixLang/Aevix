@@ -20,7 +20,7 @@ import subprocess
 import tempfile
 
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
-VENV_PYTHON = os.path.join(ROOT, "venv", "bin", "python")
+NATIVE_FRONTEND = os.path.join(ROOT, "backend", "build", "aevix-frontend" + (".exe" if os.name == "nt" else ""))
 FRONTEND_DIR = os.path.join(ROOT, "frontend")
 BACKEND_BIN = os.path.join(ROOT, "backend", "build", "aevix-backend")
 RUNTIME_OBJ = os.path.join(ROOT, "backend", "build", "runtime.o")
@@ -38,7 +38,7 @@ def _parse(code):
         with open(src, "w") as f:
             f.write(code)
         fe = subprocess.run(
-            [VENV_PYTHON, "-m", "src.main", src, "-o", ast_json],
+            [NATIVE_FRONTEND, src, "-o", ast_json],
             cwd=FRONTEND_DIR, capture_output=True, text=True,
         )
         return fe.returncode, ast_json, fe.stderr

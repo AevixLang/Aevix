@@ -17,7 +17,7 @@ import subprocess
 import tempfile
 
 from test_arrays import (
-    VENV_PYTHON, FRONTEND_DIR, BACKEND_BIN, OPT, run_and_capture,
+    NATIVE_FRONTEND, FRONTEND_DIR, BACKEND_BIN, OPT, run_and_capture,
 )
 
 
@@ -33,7 +33,7 @@ def emit_ir(code):
     ast = os.path.join(workdir, "ast.json")
     try:
         fe = subprocess.run(
-            [VENV_PYTHON, "-m", "src.main", src, "-o", ast],
+            [NATIVE_FRONTEND, src, "-o", ast],
             cwd=FRONTEND_DIR, capture_output=True, text=True,
         )
         assert fe.returncode == 0, fe.stderr

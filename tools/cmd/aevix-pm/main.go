@@ -875,8 +875,6 @@ func cmdInstall(args []string) error {
 			continue
 		}
 		return fmt.Errorf("unsupported source for %s: %s", name, dep.Source)
-
-		installed++
 	}
 	if installed == 0 {
 		fmt.Println("no remote dependencies to install")

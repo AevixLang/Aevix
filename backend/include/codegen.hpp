@@ -54,6 +54,7 @@ private:
     // attributes and loop optimization metadata.
     int hot_depth_ = 0;
     bool sos_mode_ = false;
+    bool function_may_escape_ = false;
 
     // Open loop bodies (for/while/for-in) while statements are generated.
     // Software prefetch emission is suppressed inside them: the call would

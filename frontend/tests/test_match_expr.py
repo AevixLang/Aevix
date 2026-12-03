@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
-VENV_PYTHON = os.path.join(ROOT, "venv", "bin", "python")
+NATIVE_FRONTEND = os.path.join(ROOT, "backend", "build", "aevix-frontend" + (".exe" if os.name == "nt" else ""))
 FRONTEND_DIR = os.path.join(ROOT, "frontend")
 BACKEND_BIN = os.path.join(ROOT, "backend", "build", "aevix-backend")
 SEMA_BIN = os.path.join(ROOT, "backend", "build", "aevix-sema")
@@ -27,10 +27,10 @@ def compile_only(code):
         f.write(code)
         f.flush()
         src = f.name
-    ast_json = os.path.join(FRONTEND_DIR, "ast.json")
+    ast_json = src + ".ast.json"
     try:
         fe = subprocess.run(
-            [VENV_PYTHON, "-m", "src.main", src],
+            [NATIVE_FRONTEND, src, "-o", ast_json],
             cwd=FRONTEND_DIR, capture_output=True, text=True,
         )
         if fe.returncode != 0:
@@ -48,6 +48,8 @@ def compile_only(code):
         return be.returncode, be.stderr
     finally:
         os.unlink(src)
+        if os.path.exists(ast_json):
+            os.unlink(ast_json)
 
 
 def run_and_capture(code):
@@ -58,15 +60,16 @@ def run_and_capture(code):
         f.flush()
         src = f.name
     workdir = tempfile.mkdtemp()
+    ast_json = os.path.join(workdir, "ast.json")
     try:
         fe = subprocess.run(
-            [VENV_PYTHON, "-m", "src.main", src],
+            [NATIVE_FRONTEND, src, "-o", ast_json],
             cwd=FRONTEND_DIR, capture_output=True, text=True,
         )
         if fe.returncode != 0:
             return fe.returncode, [], fe.stderr
         be = subprocess.run(
-            [BACKEND_BIN, os.path.join(FRONTEND_DIR, "ast.json")],
+            [BACKEND_BIN, ast_json],
             cwd=workdir, capture_output=True, text=True,
         )
         if be.returncode != 0:

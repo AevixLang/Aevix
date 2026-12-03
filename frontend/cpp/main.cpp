@@ -29,11 +29,15 @@ int main(int argc, char** argv) {
     std::string out_path = "ast.json";
     std::string src_path;
 
+    bool parse_only = false;
+
     // Parse args
     for (int i = 1; i < argc; i++) {
         std::string arg = argv[i];
         if (arg == "-o" && i + 1 < argc) {
             out_path = argv[++i];
+        } else if (arg == "--parse-only") {
+            parse_only = true;
         } else if (arg.starts_with("-")) {
             std::cerr << "Unknown flag: " << arg << "\n";
             return 1;
@@ -43,19 +47,25 @@ int main(int argc, char** argv) {
     }
 
     if (src_path.empty()) {
-        std::cerr << "Usage: aevix-frontend <file.aev> [-o <output.json>]\n";
+        std::cerr << "Usage: aevix-frontend <file.aev> [-o <output.json>] [--parse-only]\n";
         return 1;
     }
 
     try {
-        aevix::ImportResolver resolver;
-        resolver.stdlib_dir_ = find_stdlib(argv[0]);
-        aevix::Program prog = resolver.load(src_path);
+        aevix::Program prog;
+        if (parse_only) {
+            prog = aevix::ImportResolver::parse_file(src_path);
+        } else {
+            aevix::ImportResolver resolver;
+            resolver.stdlib_dir_ = find_stdlib(argv[0]);
+            prog = resolver.load(src_path);
+        }
         std::string json = aevix::JsonWriter::to_json(prog);
 
         std::ofstream out(out_path);
         out << json;
         out.close();
+        if (!out) throw std::runtime_error("Cannot write AST: " + out_path);
 
         std::cout << "AST saved to " << out_path << "\n";
     } catch (const aevix::ImportError& e) {

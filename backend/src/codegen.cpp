@@ -1417,22 +1417,14 @@ llvm::Value* CodeGenerator::gen_new(const New& n) {
     llvm::Value* bytes64 = builder->CreateMul(sz64, builder->getInt64(elem_bytes), "bytes");
     llvm::Value* bytes32 = builder->CreateTrunc(bytes64, builder->getInt32Ty(), "bytes32");
 
-    // SOS (Self-Organizing Semantics): stack promote fixed-size scalar arrays
-    // whose storage obviously fits on the stack. A compile-time constant size
-    // (and integer/scalar elements) is enough to turn the arena allocation
-    // into a stack frame allocation: the data never outlives its scope in a
-    // way the allocator needs to track, and bounds safety is preserved.
     if (auto c = llvm::dyn_cast<llvm::ConstantInt>(size)) {
-        uint64_t nval = (uint64_t)c->getZExtValue();
+        const uint64_t nval = c->getZExtValue();
         const uint64_t SOS_STACK_PROMOTE_BYTES = 1024;
-        // Only promote inside an epoch so storage cannot outlive the enclosing
-        // scope, and only when the enclosing function does not return a slice
-        // (otherwise the promoted stack storage could escape the frame).
-        bool returns_slice = !return_name_stack.empty() &&
-                             return_name_stack.back().find('[') != std::string::npos;
-        bool promote = (epoch_depth > 0) && !returns_slice && n.base != "string" &&
-                       elem->isIntegerTy() && nval > 0 &&
-                       nval * elem_bytes <= SOS_STACK_PROMOTE_BYTES;
+        // Outside an epoch a slice can be stored in a global and outlive the caller.
+        // Inside a loop each execution needs fresh storage without growing the stack.
+        const bool promote = epoch_depth > 0 && loop_depth_ == 0 &&
+                             !function_may_escape_ && elem->isIntegerTy() &&
+                             nval * elem_bytes <= SOS_STACK_PROMOTE_BYTES;
         if (promote) {
             llvm::ArrayType* aty = llvm::ArrayType::get(elem, nval);
             llvm::Value* ptr = builder->CreateAlloca(aty, nullptr, "sos.stack");
@@ -1687,15 +1679,27 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
             return merged;
         }
 
-        // assert(cond): if false, print error and exit(1)
+        // assert(cond): if false, print error and exit(1). When the condition
+        // is a compile-time constant, the check is discharged by the compiler:
+        // a false literal becomes an error, a true literal is dropped.
         if (call->callee == "assert" && call->args.size() == 1) {
-            auto v = generate_expr(call->args[0]);
-            if (!v) return nullptr;
-            llvm::Value* cond = v;
-            if (cond->getType()->isIntegerTy(1))
-                cond = builder->CreateZExt(cond, builder->getInt32Ty(), "assert.ext");
-            else if (!cond->getType()->isIntegerTy(32))
+            auto cond = generate_expr(call->args[0]);
+            if (!cond) return nullptr;
+            // Reuse LLVM's folded value so comparisons use the same coercions
+            // and predicates as every other expression.
+            if (auto value = llvm::dyn_cast<llvm::ConstantInt>(cond)) {
+                if (value->isZero()) error("assertion failed at compile time");
+                return nullptr;
+            }
+            if (!cond->getType()->isIntegerTy())
                 error("assert() requires an integer or bool condition");
+            if (!cond->getType()->isIntegerTy(32)) {
+                if (!cond->getType()->isIntegerTy(1)) {
+                    cond = builder->CreateICmpNE(
+                        cond, llvm::ConstantInt::get(cond->getType(), 0), "assert.nonzero");
+                }
+                cond = builder->CreateZExt(cond, builder->getInt32Ty(), "assert.ext");
+            }
             builder->CreateCall(assert_func, {cond});
             return nullptr;
         }
@@ -3428,6 +3432,10 @@ void CodeGenerator::generate_func_decl(const FuncDecl& fd) {
     push_scope();
     return_type_stack.push_back(func->getReturnType()->isVoidTy() ? nullptr : func->getReturnType());
     return_name_stack.push_back(fd.return_type);
+    function_may_escape_ = fd.return_type.find('[') != std::string::npos;
+    for (auto& p : fd.params)
+        if (p.is_ref && p.var_type.find('[') != std::string::npos)
+            function_may_escape_ = true;
 
     auto arg_it = func->arg_begin();
     for (auto& p : fd.params) {
@@ -3482,6 +3490,7 @@ void CodeGenerator::generate_func_decl(const FuncDecl& fd) {
 
     return_type_stack.pop_back();
     return_name_stack.pop_back();
+    function_may_escape_ = false;
     pop_scope();
 }
 

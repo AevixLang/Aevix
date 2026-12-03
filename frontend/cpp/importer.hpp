@@ -180,6 +180,36 @@ public:
     // layout; leaving it empty means only $AEVIX_STDLIB is consulted.
     std::string stdlib_dir_;
 
+    static Program parse_file(const std::string& path) {
+        std::ifstream file(path);
+        if (!file) throw ImportError("Cannot open file: " + path);
+
+        std::ostringstream input;
+        input << file.rdbuf();
+        const std::string code = input.str();
+        try {
+            Lexer lexer(code);
+            Parser parser(lexer.tokenize());
+            return parser.parse();
+        } catch (const SourceError& e) {
+            std::istringstream lines(code);
+            std::string line;
+            for (int i = 0; i < e.line; ++i) {
+                if (!std::getline(lines, line)) {
+                    line.clear();
+                    break;
+                }
+            }
+            std::string caret;
+            for (int i = 0; i + 1 < e.col; ++i) {
+                caret += i < static_cast<int>(line.size()) && line[i] == '\t' ? '\t' : ' ';
+            }
+            throw std::runtime_error(path + ": " + e.what() + " at line " +
+                                     std::to_string(e.line) + ", column " +
+                                     std::to_string(e.col) + "\n  " + line + "\n  " + caret + "^");
+        }
+    }
+
     Program load(const std::string& path) {
         if (!std::filesystem::exists(path)) {
             throw ImportError("file not found: " + path);
@@ -295,20 +325,6 @@ private:
         rewrite_qualified(own, nsmap);
         return own;
     }
-    Program parse_file(const std::string& path) {
-        std::ifstream file(path);
-        if (!file.is_open()) {
-            throw ImportError("Cannot open file: " + path);
-        }
-        std::ostringstream ss;
-        ss << file.rdbuf();
-        std::string code = ss.str();
-
-        Lexer lexer(code, path);
-        auto tokens = lexer.tokenize();
-        Parser parser(tokens, path);
-        return parser.parse();
-    }
 
     void check_name_conflict(const StmtPtr& s, const std::string& file,
                              std::unordered_map<std::string, std::pair<std::string, std::string>>& origins,
@@ -370,6 +386,13 @@ private:
 
         if (trimmed.substr(0, 4) == "std:") {
             return resolve_std(trimmed.substr(4), importer);
+        }
+
+        if (std::filesystem::path(trimmed).is_absolute()) {
+            std::string cand = candidate("", trimmed);
+            if (!cand.empty()) return cand;
+            throw ImportError("module '" + trimmed + "' not found (imported from " +
+                              displayName(importer) + "; searched " + trimmed + ")");
         }
 
         if (trimmed.find(':') != std::string::npos) {
@@ -496,12 +519,17 @@ private:
             if (!cand.empty()) return cand;
         }
 
+        std::string searched;
+        for (const auto& base : bases) {
+            if (!searched.empty()) searched += ", ";
+            searched += base;
+        }
         throw ImportError("module '" + spec + "' not found (imported from " +
-            std::filesystem::path(importer).filename().string() + ")");
+            std::filesystem::path(importer).filename().string() + "; searched " + searched + ")");
     }
 
     std::string candidate(const std::string& base, const std::string& spec) {
-        std::string p = base + "/" + spec;
+        std::string p = base.empty() ? spec : base + "/" + spec;
         if (std::filesystem::is_regular_file(p)) return std::filesystem::canonical(p).string();
         if (!spec.ends_with(".aev") && std::filesystem::is_regular_file(p + ".aev"))
             return std::filesystem::canonical(p + ".aev").string();

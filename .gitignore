@@ -42,7 +42,8 @@ AGENTS.md
 # JSON
 *.json
 ast.json
-examples/
+/examples/*
+!/examples/quick_start.aev
 
 # Runtime artifacts written by example programs (write("out.txt", ...))
 out.txt

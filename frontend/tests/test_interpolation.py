@@ -2,11 +2,8 @@
 String interpolation (f-string) contract tests.
 
 `f"...{expr}..."` is desugared at parse time into a `+` chain of string
-literals and to_str() calls, in both the C++ and the Python frontend, so sema
-and codegen need no interpolation-specific logic. These tests drive the C++
-(primary) frontend through the full native pipeline and check the printed
-output, then assert the Python fallback desugars to the same shape so the two
-frontends never diverge.
+literals and to_str() calls. The tests verify both the AST and the native
+pipeline output.
 """
 import os
 import subprocess
@@ -15,7 +12,6 @@ import tempfile
 import pytest
 
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
-VENV_PYTHON = os.path.join(ROOT, "venv", "bin", "python")
 FRONTEND_DIR = os.path.join(ROOT, "frontend")
 CPP_FE = os.path.join(ROOT, "backend", "build", "aevix-frontend")
 BACKEND_BIN = os.path.join(ROOT, "backend", "build", "aevix-backend")
@@ -158,30 +154,25 @@ def test_empty_braces_are_a_parse_error():
     assert ec != 0
 
 
-# --- Python fallback parity (parse-time desugaring) ---
+# Parse-time desugaring is part of the native AST contract.
 
 def _desugar(code):
-    """Parses `code` with the Python frontend and returns the first Print's
-    expression AST node."""
-    from frontend.src.parser import parse
-    prog = parse(code)
-    for stmt in prog.body:
-        if getattr(stmt, "type", None) == "Print":
-            return stmt.args[0]
-    raise AssertionError("no print statement found")
+    from test_parser import parse_dict
+
+    program = parse_dict(code)
+    return next(stmt["args"][0] for stmt in program["body"] if stmt["type"] == "Print")
 
 
-def test_python_fallback_desugars_to_concat_of_to_str():
+def test_interpolation_desugars_to_concat_of_to_str():
     node = _desugar('let a = 1;\nprint f"n={a}";\n')
-    # Add( String("n="), Call(to_str, Variable a) )
-    assert node.type == "Add"
-    assert node.left.type == "String" and node.left.value == "n="
-    call = node.right
-    assert call.type == "Call" and call.callee == "to_str"
-    assert call.args[0].type == "Variable" and call.args[0].value == "a"
+    assert node["type"] == "Add"
+    assert node["left"]["type"] == "String" and node["left"]["value"] == "n="
+    call = node["right"]
+    assert call["type"] == "Call" and call["callee"] == "to_str"
+    assert call["args"][0]["type"] == "Variable" and call["args"][0]["value"] == "a"
 
 
-def test_python_fallback_escapes_braces():
+def test_interpolation_desugaring_escapes_braces():
     node = _desugar('print f"a {{b}} c";\n')
-    assert node.type == "String"
-    assert node.value == "a {b} c"
+    assert node["type"] == "String"
+    assert node["value"] == "a {b} c"

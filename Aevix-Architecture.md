@@ -15,20 +15,16 @@ Aevix employs a multi-stage, multi-language pipeline to balance rapid prototypin
 
 ## Component Breakdown
 
-### 1. The Frontend (C++ with Python fallback)
+### 1. The Frontend (C++20)
 
 The frontend transforms human-readable source into a typed JSON AST.
 
-- **Lexer**: Hand-written tokenizer (`frontend/cpp/src/lexer.hpp`) supporting all keywords, operators, and literals.
-- **Parser**: Recursive descent parser (`frontend/cpp/src/parser.hpp`) producing a variant-based AST (`ast.hpp`).
+- **Lexer**: Hand-written tokenizer (`frontend/cpp/lexer.hpp`) supporting all keywords, operators, and literals.
+- **Parser**: Recursive descent parser (`frontend/cpp/parser.hpp`) producing a variant-based AST (`ast.hpp`).
 - **Import resolver**: Recursive module loading with cycle detection, `AEVIX_PATH` support, and `aevix.lock` package resolution (`importer.hpp`).
 - **JSON serializer**: Outputs `ast.json` with `SCHEMA_VERSION = 6` (`json_out.hpp`).
 
-**Rationale for C++:**
-20x faster than the Python frontend. Eliminates the Python dependency for the common build path.
-
-**Python fallback:**
-The legacy Python+Lark frontend (`frontend/src/`) is still available as a fallback if the C++ binary is not built. It uses the Lark EBNF grammar (`frontend/grammar/aevix.lark`) and produces identical JSON output.
+The Go CLI invokes the native frontend directly. Python is used by bootstrap and tests. The standalone frontend accepts `--parse-only` for inspecting unresolved syntax trees.
 
 ### 2. Static Analysis (Sema)
 
@@ -95,8 +91,7 @@ When adding a new language feature:
 
 | Component | Technology | Role |
 | :--- | :--- | :--- |
-| Grammar | Lark (EBNF) | Syntax reference |
-| Frontend | C++17 (primary), Python (fallback) | Lexing, parsing, AST generation |
+| Frontend | C++20 | Lexing, parsing, AST generation |
 | Intermediate | JSON (schema v6) | Frontend ↔ Backend bridge |
 | Static Analysis | C++17 | Type/scope/escape validation |
 | Code Generation | C++17 + LLVM | IR generation |
