@@ -104,7 +104,13 @@ func findNestedPackageLock(root string) error {
 			return filepath.SkipDir
 		}
 		if d.Name() == lockName {
-			return fmt.Errorf("package has its own %s; distribute source without a nested package lock", lockName)
+			lock, err := readLock(filepath.Dir(path))
+			if err != nil {
+				return fmt.Errorf("package has invalid nested %s: %w", lockName, err)
+			}
+			if len(lock.Dependencies) != 0 {
+				return fmt.Errorf("package has its own %s with dependency pins; distribute source without a nested package lock", lockName)
+			}
 		}
 		return nil
 	})

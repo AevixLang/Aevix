@@ -2,7 +2,6 @@ package main
 
 import (
 	"archive/tar"
-	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
@@ -62,7 +61,11 @@ func registryAddVersion(dir, version string) error {
 		Versions []string `json:"versions"`
 	}
 	if b, err := os.ReadFile(idxPath); err == nil {
-		_ = json.Unmarshal(b, &out)
+		if err := json.Unmarshal(b, &out); err != nil {
+			return fmt.Errorf("parse index: %w", err)
+		}
+	} else if !os.IsNotExist(err) {
+		return err
 	}
 	if out.Name == "" {
 		out.Name = filepath.Base(dir)
@@ -83,11 +86,23 @@ func registryAddVersion(dir, version string) error {
 		return err
 	}
 	// write atomically
-	tmp := idxPath + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+	tmp, err := os.CreateTemp(dir, ".aevix-index-")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, idxPath)
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(b); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), idxPath)
 }
 
 // checksumDir produces sha256:<hex> over a directory's file contents. Used for
@@ -385,108 +400,65 @@ func cleanpath(s string) string {
 	return strings.TrimSpace(s)
 }
 
-// packDir packs src (package root) into dst (versioned package dir) by copyTree.
-func packDir(src, dst string) error {
-	if err := os.RemoveAll(dst); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
-	}
-	return copyTree(src, dst)
-}
-
 func cmdPublish(args []string) error {
 	root, err := findProjectRoot()
 	if err != nil {
 		return err
 	}
-	m, err := readManifest(root)
+	m, err := readFrozenManifest(root)
 	if err != nil {
 		return err
 	}
-	if m.Version == "" {
-		return fmt.Errorf("manifest has no version; set version in aevix.toml")
+	if !validDepName(m.Name) || m.Name == "std" {
+		return fmt.Errorf("invalid package name %q", m.Name)
+	}
+	if !validRegistryVersion(m.Version) {
+		return fmt.Errorf("invalid package version %q", m.Version)
+	}
+	v, err := parseVersion(m.Version)
+	if err != nil || m.Version != v.String() {
+		return fmt.Errorf("package version must be canonical, e.g. 1.2.3")
 	}
 	registry := ""
-	for i := 0; i < len(args); i++ {
-		if args[i] == "--registry" && i+1 < len(args) {
-			registry = args[i+1]
-			i++
-		}
-	}
-	if registry == "" {
+	switch {
+	case len(args) == 0:
 		registry = defaultRegistryDir()
+	case len(args) == 2 && args[0] == "--registry":
+		registry = args[1]
+	default:
+		return fmt.Errorf("usage: aevix-pm publish [--registry <dir or URL>]")
 	}
 	if registry == "" {
-		return fmt.Errorf("no registry specified (--registry) and home dir unavailable")
+		return fmt.Errorf("no registry specified")
+	}
+	tmp, err := os.MkdirTemp("", "aevix-publish-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	content := filepath.Join(tmp, "package")
+	if err := stagePublishTree(root, content); err != nil {
+		return fmt.Errorf("pack: %w", err)
 	}
 	if isHTTPUrl(registry) {
-		// pack to temp then POST
-		tmp, err := os.CreateTemp("", "publish-*.tar.gz")
-		if err != nil {
-			return err
-		}
-		tmpn := tmp.Name()
-		tmp.Close()
-		if err := packTarball(root, tmpn); err != nil {
-			os.Remove(tmpn)
+		archive := filepath.Join(tmp, "package.tar.gz")
+		if err := packTarball(content, archive); err != nil {
 			return fmt.Errorf("pack: %w", err)
 		}
-		data, err := os.ReadFile(tmpn)
-		os.Remove(tmpn)
+		file, err := os.Open(archive)
 		if err != nil {
 			return err
 		}
+		defer file.Close()
 		u := strings.TrimRight(registry, "/") + "/packages/" + m.Name + "/versions/" + m.Version
-		req, err := http.NewRequest("POST", u, bytes.NewReader(data))
-		if err != nil {
-			return err
-		}
-		req.Header.Set("Content-Type", "application/gzip")
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := http.Post(u, "application/gzip", file)
 		if err != nil {
 			return err
 		}
 		defer resp.Body.Close()
-		b, _ := io.ReadAll(resp.Body)
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			return fmt.Errorf("http %d: %s", resp.StatusCode, string(b))
-		}
-		fmt.Printf("%s", string(b))
-		return nil
-	}
-	if strings.HasPrefix(registry, "http://") || strings.HasPrefix(registry, "https://") {
-		// Pack to temp tarball and POST it to the registry server.
-		tmp, err := os.CreateTemp("", "publish-*.tar.gz")
-		if err != nil {
-			return err
-		}
-		tmpn := tmp.Name()
-		tmp.Close()
-		if err := packTarball(root, tmpn); err != nil {
-			os.Remove(tmpn)
-			return fmt.Errorf("publish %s@%s pack: %w", m.Name, m.Version, err)
-		}
-		data, err := os.ReadFile(tmpn)
-		os.Remove(tmpn)
-		if err != nil {
-			return err
-		}
-		u := strings.TrimRight(registry, "/") + "/packages/" + m.Name + "/versions/" + m.Version
-		req, err := http.NewRequest("POST", u, bytes.NewReader(data))
-		if err != nil {
-			return err
-		}
-		req.Header.Set("Content-Type", "application/gzip")
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			return err
-		}
-		defer resp.Body.Close()
-		b, _ := io.ReadAll(resp.Body)
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return fmt.Errorf("publish %s@%s: http %d: %s", m.Name, m.Version, resp.StatusCode, string(b))
 		}
 		fmt.Printf("%s", string(b))
 		return nil
@@ -495,13 +467,9 @@ func cmdPublish(args []string) error {
 	if err != nil {
 		return err
 	}
-	pkgDir := filepath.Join(absReg, m.Name, "versions", m.Version)
-	// src is the project root (whole package)
-	if err := packDir(root, pkgDir); err != nil {
+	pkgDir, err := publishToDirectory(absReg, content, m.Name, m.Version)
+	if err != nil {
 		return fmt.Errorf("publish %s@%s: %w", m.Name, m.Version, err)
-	}
-	if err := registryAddVersion(filepath.Join(absReg, m.Name), m.Version); err != nil {
-		return fmt.Errorf("publish index: %w", err)
 	}
 	fmt.Printf("published %s@%s -> %s\n", m.Name, m.Version, pkgDir)
 	return nil
