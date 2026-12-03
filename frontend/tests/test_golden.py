@@ -9,6 +9,7 @@ with no arguments and empty stdin) must produce stdout identical to the
 Regenerating goldens (only after an intentional, verified output change):
     venv/bin/python tools/gen_golden.py
 """
+from llvm_support import llc_object_args
 import glob
 import os
 import shutil
@@ -78,7 +79,7 @@ def _assert_matches(src, name, expected, workdir):
                         capture_output=True, text=True)
     assert oc.returncode == 0, f"{name}: opt failed: {oc.stderr}"
     obj = os.path.join(workdir, "out.o")
-    lc = subprocess.run([LLC, "-filetype=obj", opt_ll, "-o", obj],
+    lc = subprocess.run(llc_object_args(LLC, opt_ll, obj),
                         capture_output=True, text=True)
     assert lc.returncode == 0, f"{name}: llc failed: {lc.stderr}"
     exe = os.path.join(workdir, "prog")

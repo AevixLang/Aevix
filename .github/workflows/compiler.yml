@@ -48,3 +48,52 @@ jobs:
           name: compiler-checks-macos-arm64
           path: ${{ runner.temp }}/aevix-checks/
           if-no-files-found: ignore
+
+  linux:
+    name: Native pipeline (Linux x64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: tools/go.mod
+          cache: false
+      - name: Check release history
+        run: python3 tools/check-changelog.py
+      - name: Install compiler dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y build-essential ca-certificates cmake curl gnupg nlohmann-json3-dev
+          key="$RUNNER_TEMP/llvm-archive-key.asc"
+          curl --fail --silent --show-error --location https://apt.llvm.org/llvm-snapshot.gpg.key --output "$key"
+          expected=6084F3CF814B57C1CF12EFD515CF4D18AF4F7421
+          actual="$(gpg --batch --show-keys --with-colons "$key" | awk -F: '$1 == "pub" { primary = 1; next } $1 == "fpr" && primary { print $10; primary = 0 }')"
+          test "$actual" = "$expected"
+          sudo install -m 0644 "$key" /usr/share/keyrings/aevix-llvm-archive.asc
+          echo 'deb [signed-by=/usr/share/keyrings/aevix-llvm-archive.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-23 main' | sudo tee /etc/apt/sources.list.d/aevix-llvm.list >/dev/null
+          sudo apt-get update
+          sudo apt-get install -y clang-23 llvm-23-dev libclang-rt-23-dev
+          echo "AEVIX_LLVM_BIN=/usr/lib/llvm-23/bin" >> "$GITHUB_ENV"
+      - name: Build and test
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$AEVIX_LLVM_BIN:$PATH"
+          test "$(llvm-config --version | cut -d. -f1)" = 23
+          mkdir -p "$RUNNER_TEMP/aevix-checks"
+          tools/check-compiler.sh "$RUNNER_TEMP/aevix-checks" 2>&1 | tee "$RUNNER_TEMP/aevix-checks/compiler.log"
+      - name: Upload compiler logs
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: compiler-checks-linux-x64
+          path: ${{ runner.temp }}/aevix-checks/
+          if-no-files-found: ignore
