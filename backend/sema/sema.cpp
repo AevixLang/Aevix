@@ -159,6 +159,7 @@ private:
     std::map<std::string, SemaStruct> structs_;
     // Enum name -> variant names (program order).
     std::map<std::string, std::vector<std::string>> enums_;
+    std::set<const Match*> exhaustive_matches_;
 
     // Scope stack. Top-level statements live at depth 0; every block,
     // function body, epoch, loop and if enters a new scope.
@@ -351,6 +352,8 @@ private:
     int scope_depth_target(Expr* e);
     void check_escapes_target(Expr* target, Expr* value);
 
+    bool block_terminates(const std::vector<std::shared_ptr<Stmt>>& body) const;
+    bool stmt_terminates(const Stmt& s) const;
     void check_stmt(Stmt& s);
     void check_block(const std::vector<std::shared_ptr<Stmt>>& body);
     void check_epoch(Epoch& e);
@@ -1030,6 +1033,48 @@ void Checker::check_block(const std::vector<std::shared_ptr<Stmt>>& body) {
     scope_depth_--;
 }
 
+// A non-void function may not fall through. A loop alone cannot prove this:
+// its body might not execute, and break/continue do not terminate a function.
+bool Checker::block_terminates(const std::vector<std::shared_ptr<Stmt>>& body) const {
+    for (const auto& s : body) {
+        if (!s) continue;
+        if (s->kind == Stmt::Kind::Break || s->kind == Stmt::Kind::Continue) return false;
+        if (stmt_terminates(*s)) return true;
+    }
+    return false;
+}
+
+bool Checker::stmt_terminates(const Stmt& s) const {
+    auto terminates = [this](const std::shared_ptr<Block>& block) {
+        return block && block_terminates(block->body);
+    };
+    switch (s.kind) {
+    case Stmt::Kind::Return:
+        return true;
+    case Stmt::Kind::CallStmt:
+        return s.call_stmt && s.call_stmt->callee == "exit" && s.call_stmt->args.size() == 1;
+    case Stmt::Kind::If: {
+        const auto& stmt = *s.if_stmt;
+        if (const auto* literal = dynamic_cast<Bool*>(stmt.condition.get()))
+            return terminates(literal->value ? stmt.then_block : stmt.else_block);
+        return terminates(stmt.then_block) && terminates(stmt.else_block);
+    }
+    case Stmt::Kind::Match: {
+        const auto& stmt = *s.match_stmt;
+        if (!exhaustive_matches_.count(&stmt)) return false;
+        if (stmt.default_body && !terminates(stmt.default_body)) return false;
+        return std::all_of(stmt.cases.begin(), stmt.cases.end(),
+                           [&](const MatchCase& c) { return terminates(c.body); });
+    }
+    case Stmt::Kind::Hot:
+        return block_terminates(s.hot.body);
+    case Stmt::Kind::Epoch:
+        return block_terminates(s.epoch.body);
+    default:
+        return false;
+    }
+}
+
 void Checker::check_stmt(Stmt& s) {
     switch (s.kind) {
     case Stmt::Kind::Let: {
@@ -1093,18 +1138,20 @@ void Checker::check_stmt(Stmt& s) {
                 }
             }
             if (s.match_stmt->default_body) check_block(s.match_stmt->default_body->body);
-            // Exhaustiveness check for enums: every variant covered, or default.
+            // Retain exhaustiveness for return analysis while local enum names
+            // and types are still available to this semantic pass.
+            bool exhaustive = has_default;
             if (is_enum && !has_default) {
-                auto it = enums_.find(scrut_type);
-                if (it != enums_.end()) {
-                    for (const auto& v : it->second) {
-                        if (std::find(covered.begin(), covered.end(), v) == covered.end()) {
-                            error("non-exhaustive match on " + scrut_type + ": missing variant '" + v + "'", s.line, s.col);
-                            break;
-                        }
+                exhaustive = true;
+                for (const auto& v : enums_.at(scrut_type)) {
+                    if (std::find(covered.begin(), covered.end(), v) == covered.end()) {
+                        error("non-exhaustive match on " + scrut_type + ": missing variant '" + v + "'", s.line, s.col);
+                        exhaustive = false;
+                        break;
                     }
                 }
             }
+            if (exhaustive) exhaustive_matches_.insert(s.match_stmt.get());
             // Reject duplicate cases for enum scrutinees.
             if (is_enum) {
                 std::set<std::string> seen;
@@ -1150,8 +1197,13 @@ void Checker::check_stmt(Stmt& s) {
         if (!current_fn_) break; // top-level return not produced by the parser
         Expr* rv = s.return_stmt->value.get();
         auto it = funcs_.find(*current_fn_);
-        if (it != funcs_.end() && !assignable_expr(it->second.return_type, rv))
-            error("return value does not match function return type", s.line, s.col);
+        if (it != funcs_.end()) {
+            const auto& type = it->second.return_type;
+            if (!rv && !type.empty())
+                error("return requires a value of type " + type, s.line, s.col);
+            else if (!assignable_expr(type, rv))
+                error("return value does not match function return type", s.line, s.col);
+        }
         if (epoch_depth_ > 0 && rv) {
             // Only arena-linked values (slices, arrays, strings, structs with
             // such fields) are forbidden. Primitives (int, float, bool) live
@@ -1202,7 +1254,10 @@ void Checker::check_stmt(Stmt& s) {
         }
         current_fn_ = &s.func_decl->name;
         // Check body directly (not via check_block) to keep params at same scope depth.
-        for (auto& s : s.func_decl->body->body) check_stmt(*s);
+        for (auto& stmt : s.func_decl->body->body) check_stmt(*stmt);
+        if (!fn.return_type.empty() && !block_terminates(s.func_decl->body->body))
+            error("function '" + s.func_decl->name + "' may reach the end without returning " + fn.return_type,
+                  s.line, s.col);
         current_fn_ = nullptr;
         scopes_.pop_back();
         scope_depth_--;
