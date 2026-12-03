@@ -20,6 +20,7 @@
 #include <windows.h>
 #else
 #include <sys/mman.h>
+#include <unistd.h>
 #endif
 
 #define ARENA_ALIGN 64u  /* cache-line alignment for L1 hot path */
@@ -262,12 +263,25 @@ int32_t __aevix_file_create(const uint8_t* path, int32_t len) {
     return open_stream(path, len, FILE_WRITE);
 }
 
+/* Borrow stdio's buffered stream so bytes buffered by input() are not lost. */
+int32_t __aevix_file_stdin(void) {
+    size_t free_slot = FILE_SLOT_COUNT;
+    for (size_t i = 0; i < FILE_SLOT_COUNT; ++i) {
+        if (file_slots[i].file == stdin) return 0;
+        if (!file_slots[i].file && free_slot == FILE_SLOT_COUNT) free_slot = i;
+    }
+    if (free_slot == FILE_SLOT_COUNT || next_file_handle > INT32_MAX) return 0;
+    int32_t handle = (int32_t)next_file_handle++;
+    file_slots[free_slot] = (struct aevix_file_stream){stdin, handle, FILE_OK, FILE_READ};
+    return handle;
+}
+
 int32_t __aevix_file_close(int32_t handle) {
     struct aevix_file_stream* slot = stream_by_handle(handle);
     if (!slot) return 0;
     FILE* f = slot->file;
     *slot = (struct aevix_file_stream){0};
-    return fclose(f) == 0;
+    return f == stdin || fclose(f) == 0;
 }
 
 int32_t __aevix_file_status(int32_t handle) {
@@ -289,6 +303,52 @@ int32_t __aevix_file_put(int32_t handle, const uint8_t* data, int32_t len) {
         return 0;
     }
     return 1;
+}
+
+int32_t __aevix_stdout_put(const uint8_t* data, int32_t len) {
+    return write_bytes(stdout, data, len) && fflush(stdout) == 0;
+}
+
+int32_t __aevix_file_replace(const uint8_t* path, int32_t plen,
+                             const uint8_t* data, int32_t len) {
+#if defined(_WIN32)
+    (void)path; (void)plen; (void)data; (void)len;
+    return 0;
+#else
+    if (!path || plen <= 0 || memchr(path, 0, (size_t)plen)) return 0;
+    static const char suffix[] = ".aevix-output.XXXXXX";
+    size_t parent = (size_t)plen;
+    while (parent && path[parent - 1] != '/') --parent;
+    if (parent == (size_t)plen) return 0;
+    char* target = malloc((size_t)plen + 1);
+    char* staging = malloc(parent + sizeof(suffix));
+    if (!target || !staging) {
+        free(target);
+        free(staging);
+        return 0;
+    }
+    memcpy(target, path, (size_t)plen);
+    target[plen] = '\0';
+    if (parent) memcpy(staging, path, parent);
+    memcpy(staging + parent, suffix, sizeof(suffix));
+
+    int changed = 0;
+    int fd = mkstemp(staging);
+    if (fd >= 0) {
+        FILE* file = fdopen(fd, "wb");
+        if (file) {
+            int wrote = write_bytes(file, data, len);
+            int closed = fclose(file) == 0;
+            if (wrote && closed) changed = rename(staging, target) == 0;
+        } else {
+            close(fd);
+        }
+        if (!changed) unlink(staging);
+    }
+    free(staging);
+    free(target);
+    return changed;
+#endif
 }
 
 int32_t __aevix_stderr_line(const uint8_t* data, int32_t len) {
@@ -343,6 +403,52 @@ void __aevix_file_next(int32_t handle, int32_t limit, uint8_t** out_ptr, int32_t
     }
     if (ferror(f)) slot->status = FILE_ERROR;
     if (slot->status == FILE_OK && len > 0) {
+        *out_ptr = __aevix_alloc((int32_t)len);
+        memcpy(*out_ptr, bytes, len);
+        *out_len = (int32_t)len;
+    }
+    free(bytes);
+}
+
+/* Read the remainder as exact bytes. Do not retain a partial result on
+ * limit/IO error; a successful empty input is distinct via FILE_OK. */
+void __aevix_file_contents(int32_t handle, int32_t limit, uint8_t** out_ptr, int32_t* out_len) {
+    *out_ptr = NULL;
+    *out_len = 0;
+    struct aevix_file_stream* slot = stream_by_handle(handle);
+    if (!slot || slot->status != FILE_OK) return;
+    if (slot->mode != FILE_READ || limit < 0) {
+        slot->status = FILE_ERROR;
+        return;
+    }
+    FILE* f = slot->file;
+    uint8_t* bytes = NULL;
+    size_t len = 0, cap = 0;
+    const size_t max = (size_t)limit;
+    while (len < max) {
+        if (len == cap) {
+            size_t grown = cap ? cap + cap / 2 + 1 : 4096;
+            if (grown > max) grown = max;
+            uint8_t* larger = realloc(bytes, grown);
+            if (!larger) {
+                slot->status = FILE_ERROR;
+                break;
+            }
+            bytes = larger;
+            cap = grown;
+        }
+        size_t got = fread(bytes + len, 1, cap - len, f);
+        len += got;
+        if (ferror(f) || feof(f)) break;
+        if (!got) {
+            slot->status = FILE_ERROR;
+            break;
+        }
+    }
+    if (slot->status == FILE_OK && len == max && fgetc(f) != EOF)
+        slot->status = FILE_LIMIT;
+    if (ferror(f)) slot->status = FILE_ERROR;
+    if (slot->status == FILE_OK && len) {
         *out_ptr = __aevix_alloc((int32_t)len);
         memcpy(*out_ptr, bytes, len);
         *out_len = (int32_t)len;
