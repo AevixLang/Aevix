@@ -16,6 +16,7 @@ import (
 
 var rootDir string
 var workDir string
+var installedBuildDir string
 
 func repoRootDir() string {
 	// Locate the compiler repo from this executable's own location so that a
@@ -30,11 +31,8 @@ func repoRootDir() string {
 // buildRoot returns the directory holding all per-source build artifacts.
 // Every artifact of a build lives under here, never in the repo root.
 func buildRoot() string {
-	if installed() {
-		if dir, err := os.UserCacheDir(); err == nil {
-			return filepath.Join(dir, "aevix", "build", releaseVersion)
-		}
-		return filepath.Join(os.TempDir(), fmt.Sprintf("aevix-build-%d", os.Getuid()), releaseVersion)
+	if installedBuildDir != "" {
+		return installedBuildDir
 	}
 	return filepath.Join(os.TempDir(), "aevix-build")
 }
@@ -492,6 +490,12 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
+		cache, err := os.UserCacheDir()
+		if err != nil || !filepath.IsAbs(cache) {
+			fmt.Fprintln(os.Stderr, "Aevix needs an absolute user cache directory; set HOME (or XDG_CACHE_HOME on Linux)")
+			os.Exit(1)
+		}
+		installedBuildDir = filepath.Join(cache, "aevix", "build", releaseVersion)
 	}
 
 	switch cmd {
