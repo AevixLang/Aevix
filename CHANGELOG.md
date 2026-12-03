@@ -8,6 +8,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Add `aevix check` to validate syntax, types, and lifetime rules without generating an executable.
 
+- Release arena chunks opened after the checkpoint when an epoch rolls back.
+
 ## [0.7.0] — 2026-12-03
 
 ### Added

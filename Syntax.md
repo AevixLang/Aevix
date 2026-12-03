@@ -450,7 +450,7 @@ Enum values are `i32` under the hood. They can be compared, printed (prints the 
 
 ## 11. Epochs (arena rollback)
 
-`epoch { ... }` saves the arena position on entry and restores it on exit, logically freeing everything allocated inside. Variables defined before the epoch survive, and slices cannot escape an epoch. `break`, `continue` and `return` roll back the epochs they leave. An epoch surrounding the destination remains active.
+`epoch { ... }` saves the arena position on entry and restores it on exit, logically freeing everything allocated inside. Variables defined before the epoch survive, and slices cannot escape an epoch. `break`, `continue` and `return` roll back the epochs they leave. An epoch surrounding the destination remains active. Rollback releases chunks opened inside the epoch and makes the saved chunk available for reuse.
 
 ```aev
 let keep = new int[2];
