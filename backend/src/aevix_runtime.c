@@ -604,6 +604,17 @@ void __aevix_char_at(const uint8_t* s, int32_t slen, int32_t idx, uint8_t** out_
 }
 
 /* Return an unsigned byte without allocating a temporary string. */
+void __aevix_string_from_bytes(const uint8_t* bytes, int32_t length, int32_t count,
+                               uint8_t** out, int32_t* out_length) {
+    *out = NULL;
+    *out_length = 0;
+    if (!bytes || count <= 0 || count > length) return;
+    uint8_t* dest = __aevix_alloc(count);
+    memcpy(dest, bytes, (size_t)count);
+    *out = dest;
+    *out_length = count;
+}
+
 int32_t __aevix_byte_at(const uint8_t* s, int32_t len, int32_t index) {
     return index < 0 || index >= len ? -1 : (int32_t)s[index];
 }

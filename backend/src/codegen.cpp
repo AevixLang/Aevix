@@ -1011,10 +1011,11 @@ std::string CodeGenerator::expr_type_name(const std::shared_ptr<Expr>& e) {
             {"stderr_line", "bool"},
             {"input", "string"}, {"trim", "string"}, {"contains", "bool"},
             {"startswith", "bool"}, {"endswith", "bool"}, {"char_at", "string"},
-            {"byte_at", "int"}, {"str_hash", "int"}, {"join", "string"}, {"rand", "int"},
+            {"byte_at", "int"}, {"string_from_bytes", "string"}, {"str_hash", "int"}, {"join", "string"}, {"rand", "int"},
             {"sqrt", "float"}, {"sin", "float"}, {"cos", "float"}, {"tan", "float"},
             {"log", "float"}, {"exp", "float"}, {"floor", "float"}, {"ceil", "float"},
             {"to_str", "string"}, {"to_int", "int"}, {"to_float", "float"},
+            {"to_u8", "u8"}, {"to_i64", "i64"},
             {"substr", "string"}, {"split", "string[]"},
         };
         auto bit = builtin_returns.find(call->callee);
@@ -1937,6 +1938,33 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
             auto ptr = builder->CreateExtractValue(sv, 0, "byte_at.ptr");
             auto len = builder->CreateExtractValue(sv, 1, "byte_at.len");
             return builder->CreateCall(byte_at_func, {ptr, len, iv}, "byte_at");
+        }
+
+        if ((call->callee == "to_u8" || call->callee == "to_i64") && call->args.size() == 1) {
+            auto* number = generate_expr(call->args[0]);
+            if (!number) return nullptr;
+            if (!number->getType()->isIntegerTy()) error(call->callee + "() requires an integer");
+            auto* target = call->callee == "to_u8" ? builder->getInt8Ty() : builder->getInt64Ty();
+            return builder->CreateIntCast(number, target,
+                !type_is_unsigned(expr_type_name(call->args[0])), "int.cast");
+        }
+
+        // Copy exactly count bytes into a fresh arena string.
+        if (call->callee == "string_from_bytes" && call->args.size() == 2) {
+            auto* pty = llvm::PointerType::getUnqual(*context);
+            auto* i32 = builder->getInt32Ty();
+            auto* bytes = generate_expr(call->args[0]);
+            auto* count = generate_expr(call->args[1]);
+            if (!bytes || !count) return nullptr;
+            if (bytes->getType() != slice_type_for("u8") || !count->getType()->isIntegerTy(32))
+                error("string_from_bytes() requires a u8[] and an int");
+            auto* out_ptr = create_alloca(pty, nullptr, "bytes.str.ptr");
+            auto* out_len = create_alloca(i32, nullptr, "bytes.str.len");
+            auto copy = module->getOrInsertFunction("__aevix_string_from_bytes",
+                llvm::FunctionType::get(builder->getVoidTy(), {pty, i32, i32, pty, pty}, false));
+            builder->CreateCall(copy, {builder->CreateExtractValue(bytes, 0),
+                builder->CreateExtractValue(bytes, 1), count, out_ptr, out_len});
+            return make_string_slice(builder->CreateLoad(pty, out_ptr), builder->CreateLoad(i32, out_len));
         }
 
         // str_hash(s) -> int: stable FNV-1a hash for stdlib map/set keys
