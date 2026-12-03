@@ -279,6 +279,7 @@ private:
             {"startswith", "bool"},
             {"endswith", "bool"},
             {"char_at", "string"},
+            {"byte_at", "int"},
             {"str_hash", "int"},
             {"join",   "string"},
             {"assert", ""},
@@ -899,6 +900,19 @@ std::string Checker::check_call(Call* c) {
             error("lower() expects one argument", c->line, c->col);
         else if (name == "char_at" && c->args.size() != 2)
             error("char_at() expects two arguments", c->line, c->col);
+        else if (name == "byte_at") {
+            if (c->args.size() != 2) {
+                error("byte_at() expects two arguments", c->line, c->col);
+            } else {
+                if (infer(c->args[0].get()) != "string")
+                    error("byte_at() first argument must be a string", c->line, c->col);
+                std::string index = infer(c->args[1].get());
+                if (index != "int" && index != "i32")
+                    error("byte_at() second argument must be an int", c->line, c->col);
+                else
+                    constant_fits("int", c->args[1].get());
+            }
+        }
         else if (name == "str_hash" && c->args.size() != 1)
             error("str_hash() expects one argument", c->line, c->col);
         else if ((name == "min" || name == "max") && c->args.size() != 2)

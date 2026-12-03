@@ -593,6 +593,11 @@ void __aevix_char_at(const uint8_t* s, int32_t slen, int32_t idx, uint8_t** out_
     *out_len = 1;
 }
 
+/* Return an unsigned byte without allocating a temporary string. */
+int32_t __aevix_byte_at(const uint8_t* s, int32_t len, int32_t index) {
+    return index < 0 || index >= len ? -1 : (int32_t)s[index];
+}
+
 /* str_hash(s, len): stable FNV-1a hash, masked to a non-negative i32 */
 int32_t __aevix_str_hash(const uint8_t* s, int32_t slen) {
     uint32_t h = 2166136261u;
