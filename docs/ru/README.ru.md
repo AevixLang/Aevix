@@ -123,6 +123,17 @@ python3 bootstrap.py
 ```
 *В Windows используйте `aevix.exe` вместо `./aevix`.*
 
+### Оптимизация по профилю
+
+Соберите программу со счётчиками командой
+`./aevix build example.aev --profile-generate`. Запустите исполняемый файл
+по пути из вывода сборки с `LLVM_PROFILE_FILE="$PWD/example.profraw"`. Затем
+выполните `llvm-profdata merge example.profraw -o example.profdata` и повторите
+сборку с `./aevix build example.aev --profile example.profdata`. В обеих
+сборках используйте одни и те же исходники, компилятор и LLVM. Для профилирования
+нужен Clang с профильным рантаймом рядом с `opt`. Процедура проверена с LLVM
+23.1.0 на macOS ARM64. Флаг `--sos` независимо включает подсказки SOS.
+
 ### Глобальная установка
 
 В Unix команда `python3 bootstrap.py --install-cli` создаёт символические

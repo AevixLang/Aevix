@@ -6,6 +6,21 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-03
+
+### Added
+
+- Half-open integer loops use `for i in start..<end { ... }`. The bounds are evaluated once, left to right, and the upper bound is excluded.
+- Profile-guided optimization supports an instrumented build with `--profile-generate` and a rebuild with `--profile` after merging counters using `llvm-profdata`.
+
+### Changed
+
+- Statement `match` accepts `=>` before each block, matching the expression form. Existing `:` branches still work. Both forms reject repeated `default` branches.
+
+### Fixed
+
+- `break`, `continue` and `return` roll back the epochs they leave, including nested epochs.
+
 ## [0.6.0] — 2026-12-03
 
 ### Changed

@@ -115,7 +115,7 @@ func joinStrings(s []string, sep string) string {
 // buildProject compiles srcFile into an executable and returns its path.
 // All intermediate artifacts are written under buildDirFor(src); the repo
 // root is never touched. `only` re-runs a single pipeline stage.
-func buildProject(srcFile string, verbose bool, only string, sos bool, profile string) (string, error) {
+func buildProject(srcFile string, verbose bool, only string, sos bool, profile profileOptions) (string, error) {
 	backendExe := filepath.Join(rootDir, "backend", "build", "aevix-backend")
 	semaExe := filepath.Join(rootDir, "backend", "build", "aevix-sema")
 	if runtime.GOOS == "windows" {
@@ -130,7 +130,9 @@ func buildProject(srcFile string, verbose bool, only string, sos bool, profile s
 		absSrc = filepath.Join(workDir, srcFile)
 	}
 
-	if sos { os.Setenv("AEVIX_SOS", "1") }
+	if sos {
+		os.Setenv("AEVIX_SOS", "1")
+	}
 
 	buildDir := buildDirFor(absSrc)
 	if err := os.MkdirAll(buildDir, 0o755); err != nil {
@@ -145,7 +147,7 @@ func buildProject(srcFile string, verbose bool, only string, sos bool, profile s
 		progOut += ".exe"
 	}
 
-	stages := makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe, false, sos, profile)
+	stages := makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe, false, profile)
 
 	if _, err := runStages(stages, verbose, only); err != nil {
 		return "", err
@@ -170,7 +172,7 @@ func benchSource(src, backendExe, semaExe string) ([]stageResult, error) {
 	irPath := filepath.Join(buildDir, "output.ll")
 	objPath := filepath.Join(buildDir, "output.o")
 	progOut := filepath.Join(buildDir, "bench-program")
-	stages := makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe, true, false, "")
+	stages := makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe, true, profileOptions{})
 	return runStages(stages, false, "")
 }
 
@@ -269,7 +271,7 @@ func bench() {
 
 // makeStages returns the build pipeline stages for a source file.
 // `quiet` silences chatty stage output (used by bench).
-func makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe string, quiet, sos bool, profile string) []stage {
+func makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe string, quiet bool, profile profileOptions) []stage {
 	// Optimized IR sits next to the backend output so `aevix clean` removes it.
 	optPath := filepath.Join(filepath.Dir(irPath),
 		strings.TrimSuffix(filepath.Base(irPath), ".ll")+".opt.ll")
@@ -289,8 +291,7 @@ func makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe s
 		}},
 		{"opt", func() error {
 			args := []string{"-passes=default<O2>", "-S", irPath, "-o", optPath}
-			if profile != "" { args = append(args, "-profile-use="+profile) }
-			return runLLVMTool("opt", args...)
+			return runLLVMTool("opt", profile.optimizeArgs(args)...)
 		}},
 		{"llc", func() error {
 			// llc: optimized IR -> object file
@@ -299,10 +300,10 @@ func makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe s
 		{"link", func() error {
 			runtimeObj := filepath.Join(rootDir, "backend", "build", "runtime.o")
 			args := []string{objPath, runtimeObj, "-lm", "-o", progOut}
-			if profile != "" { args = append([]string{"-fprofile-use=" + profile}, args...) }
-			if sos && profile == "" { args = append([]string{"-fprofile-instr-generate"}, args...) }
-			args = append([]string{"clang"}, args...)
-			return runTool(args[0], args[1:]...)
+			if !profile.generate {
+				return runTool("clang", args...)
+			}
+			return linkInstrumented(args)
 		}},
 	}
 }
@@ -352,20 +353,27 @@ func runBackend(backendExe, astPath, irPath, src string) error {
 }
 
 func runLLVMTool(name string, args ...string) error {
-	// Try to find the tool in PATH first (most portable)
-	if _, err := exec.LookPath(name); err == nil {
-		return runTool(name, args...)
+	path, err := findLLVMTool(name)
+	if err != nil {
+		return err
+	}
+	return runTool(path, args...)
+}
+
+func findLLVMTool(name string) (string, error) {
+	if path, err := exec.LookPath(name); err == nil {
+		return path, nil
 	}
 
 	// Fallback to common LLVM paths for macOS Homebrew
 	if runtime.GOOS == "darwin" {
 		homebrewPath := filepath.Join("/opt/homebrew/opt/llvm/bin", name)
 		if _, err := os.Stat(homebrewPath); err == nil {
-			return runTool(homebrewPath, args...)
+			return homebrewPath, nil
 		}
 	}
 
-	return fmt.Errorf("llvm tool %s not found in PATH", name)
+	return "", fmt.Errorf("llvm tool %s not found in PATH", name)
 }
 
 func runTool(name string, args ...string) error {
@@ -434,11 +442,15 @@ func main() {
 	switch cmd {
 	case "build":
 		if len(cmdArgs) < 1 {
-			fmt.Fprintln(os.Stderr, "Usage: aevix build <file.aev> [-v] [--stage <name>] [--sos]")
+			fmt.Fprintln(os.Stderr, "Usage: aevix build <file.aev> [-v] [--stage <name>] [--sos] [--profile-generate | --profile <file>]")
 			os.Exit(1)
 		}
-		src, verbose, only, profile := parseBuildFlags(cmdArgs)
-		if _, err := buildProject(src, verbose, only, profile != "", profile); err != nil {
+		options, err := parseBuildFlags(cmdArgs)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if _, err := buildProject(options.source, options.verbose, options.stage, options.sos, options.profile); err != nil {
 			fmt.Println("❌ Build failed:", err)
 			os.Exit(1)
 		}
@@ -448,7 +460,7 @@ func main() {
 			os.Exit(1)
 		}
 		src, verbose, runArgs := parseRunFlags(cmdArgs)
-		prog, err := buildProject(src, verbose, "", false, "")
+		prog, err := buildProject(src, verbose, "", false, profileOptions{})
 		if err != nil {
 			fmt.Println("❌ Build failed:", err)
 			os.Exit(1)
@@ -491,32 +503,52 @@ func main() {
 	}
 }
 
-// parseBuildFlags extracts the source file, verbose flag and optional
-// --stage name from `aevix build` arguments.
-func parseBuildFlags(args []string) (src string, verbose bool, only string, profile string) {
+type buildOptions struct {
+	source  string
+	stage   string
+	verbose bool
+	sos     bool
+	profile profileOptions
+}
+
+func parseBuildFlags(args []string) (buildOptions, error) {
+	var options buildOptions
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "-v":
-			verbose = true
+			options.verbose = true
 		case "--sos":
-			os.Setenv("AEVIX_SOS", "1")
-		case "--profile":
-			if i+1 < len(args) {
-				profile = args[i+1]
-				i++
+			options.sos = true
+		case "--profile-generate":
+			options.profile.generate = true
+		case "--profile", "--stage":
+			flag := args[i]
+			if i+1 == len(args) || strings.HasPrefix(args[i+1], "-") {
+				return options, fmt.Errorf("%s requires a value", flag)
 			}
-		case "--stage":
-			if i+1 < len(args) {
-				only = args[i+1]
-				i++
+			i++
+			if flag == "--stage" {
+				options.stage = args[i]
+			} else {
+				path, err := filepath.Abs(args[i])
+				if err != nil {
+					return options, fmt.Errorf("resolve profile path: %w", err)
+				}
+				options.profile.use = path
 			}
 		default:
-			if src == "" {
-				src = args[i]
+			if options.source == "" {
+				options.source = args[i]
 			}
 		}
 	}
-	return src, verbose, only, profile
+	if options.profile.generate && options.profile.use != "" {
+		return options, fmt.Errorf("--profile-generate and --profile cannot be used together")
+	}
+	if options.source == "" {
+		return options, fmt.Errorf("build requires a source file")
+	}
+	return options, nil
 }
 
 // parseRunFlags extracts the source file and verbose flag from `aevix run`,
@@ -544,7 +576,7 @@ func printUsage() {
 	fmt.Fprintln(os.Stderr, "Usage: aevix <command> [arguments]")
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "Commands:")
-	fmt.Fprintln(os.Stderr, "  build <file.aev> [-v] [--stage <name>]  Compile a .aev file into an executable")
+	fmt.Fprintln(os.Stderr, "  build <file.aev> [-v] [--stage <name>] [--sos] [--profile-generate | --profile <file>]")
 	fmt.Fprintln(os.Stderr, "  run <file.aev> [-v] [args...]    Build, then run with the given program arguments")
 	fmt.Fprintln(os.Stderr, "  selftest [pytest args]  Run the compiler internal test suite")
 	fmt.Fprintln(os.Stderr, "  bench                   Time parse/backend/llc/link and save a baseline to notes/benchmarks.md")

@@ -214,17 +214,26 @@ private:
         while (!check(TokType::RBRACE)) {
             if (match(TokType::KW_CASE)) {
                 ExprPtr val = parse_expr();
-                expect(TokType::COLON, "expected ':' after case value");
+                if (!match(TokType::COLON)) {
+                    expect(TokType::ARROW, "expected '=>' after case value");
+                }
                 expect(TokType::LBRACE, "expected '{'");
                 auto body = parse_block();
                 cases.push_back(MatchCase{val, body});
-            } else if (match(TokType::KW_DEFAULT)) {
-                expect(TokType::COLON, "expected ':' after default");
+            } else if (check(TokType::KW_DEFAULT)) {
+                Token branch = advance();
+                if (default_body) {
+                    throw SourceError("duplicate default branch", branch.line, branch.col);
+                }
+                if (!match(TokType::COLON)) {
+                    expect(TokType::ARROW, "expected '=>' after default");
+                }
                 expect(TokType::LBRACE, "expected '{'");
                 default_body = parse_block();
             } else {
                 throw SourceError("expected 'case' or 'default' in match", peek().line, peek().col);
             }
+            match(TokType::COMMA);
         }
         expect(TokType::RBRACE, "expected '}' after match");
         return std::make_shared<Stmt>(Match{scrutinee, cases, default_body});
@@ -244,7 +253,11 @@ private:
                 expect(TokType::ARROW, "expected '=>' after case value");
                 ExprPtr body = parse_expr();
                 cases.push_back(MatchExprCase{val, body});
-            } else if (match(TokType::KW_DEFAULT)) {
+            } else if (check(TokType::KW_DEFAULT)) {
+                Token branch = advance();
+                if (default_body) {
+                    throw SourceError("duplicate default branch", branch.line, branch.col);
+                }
                 expect(TokType::ARROW, "expected '=>' after default");
                 default_body = parse_expr();
             } else {
@@ -273,6 +286,9 @@ private:
             Token var = advance(); // name
             advance(); // in
             ExprPtr iterable = parse_expr_no_brace();
+            if (match(TokType::RANGE_EXCLUSIVE)) {
+                return parse_range_for(var, iterable);
+            }
             expect(TokType::LBRACE, "expected '{'");
             auto body = parse_block();
             return std::make_shared<Stmt>(ForIn{var.value, iterable, body});
@@ -324,6 +340,35 @@ private:
         expect(TokType::LBRACE, "expected '{'");
         auto body = parse_block();
         return std::make_shared<Stmt>(For{init, cond, step, body});
+    }
+
+    StmtPtr parse_range_for(const Token& var, const ExprPtr& start) {
+        auto end = parse_expr_no_brace();
+        expect(TokType::LBRACE, "expected '{' after range");
+        auto body = parse_block();
+
+        // The wrapper scopes the cached bounds. Source identifiers cannot
+        // contain '$', and the user variable is initialized in each iteration
+        // so assignments to it cannot affect the loop counter.
+        const std::string index_name = "$range_index";
+        const std::string end_name = "$range_end";
+        auto index = std::make_shared<Expr>(Expr{Variable{index_name}, var.line, var.col});
+        auto end_ref = std::make_shared<Expr>(Expr{Variable{end_name}, end->line, end->col});
+        auto index_init = std::make_shared<Stmt>(Stmt{
+            Let{index_name, start, "int"}, start->line, start->col});
+        auto end_init = std::make_shared<Stmt>(Stmt{
+            Let{end_name, end, "int"}, end->line, end->col});
+        auto binding = std::make_shared<Stmt>(Stmt{
+            Let{var.value, index, "int"}, var.line, var.col});
+
+        body.insert(body.begin(), binding);
+        auto condition = std::make_shared<Expr>(Expr{CmpOp{"<", index, end_ref}, var.line, var.col});
+        auto one = std::make_shared<Expr>(Expr{Number{1}, var.line, var.col});
+        auto step = std::make_shared<Stmt>(Stmt{Assign{index, "+=", one}, var.line, var.col});
+        auto loop = std::make_shared<Stmt>(Stmt{
+            For{std::nullopt, condition, step, std::move(body)}, var.line, var.col});
+        auto enter = std::make_shared<Expr>(Expr{BoolLit{true}, var.line, var.col});
+        return std::make_shared<Stmt>(If{enter, {index_init, end_init, loop}, std::nullopt});
     }
 
     StmtPtr parse_return() {
@@ -439,6 +484,9 @@ private:
     std::vector<StmtPtr> parse_block() {
         std::vector<StmtPtr> stmts;
         while (!check(TokType::RBRACE) && !check(TokType::EOF_TOKEN)) {
+            if (check(TokType::KW_IMPORT)) {
+                throw SourceError("import is only allowed at the top level", peek().line, peek().col);
+            }
             stmts.push_back(parse_stmt());
         }
         expect(TokType::RBRACE, "expected '}'");
