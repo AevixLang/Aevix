@@ -871,11 +871,11 @@ func cmdInstall(args []string) error {
 	if err != nil {
 		return err
 	}
-	l, err := readLock(root)
-	if err != nil {
-		return fmt.Errorf("cannot read %s: %w", lockName, err)
-	}
 	if locked || offline {
+		l, err := readFrozenLock(root)
+		if err != nil {
+			return fmt.Errorf("cannot read %s: %w", lockName, err)
+		}
 		m, err := readFrozenManifest(root)
 		if err != nil {
 			return err
@@ -884,6 +884,10 @@ func cmdInstall(args []string) error {
 			return err
 		}
 		return installFrozen(root, m, l, offline)
+	}
+	l, err := readLock(root)
+	if err != nil {
+		return fmt.Errorf("cannot read %s: %w", lockName, err)
 	}
 	installed := 0
 	for _, name := range sortedLockKeys(l.Dependencies) {
@@ -903,7 +907,7 @@ func cmdInstall(args []string) error {
 				return fmt.Errorf("install %s: missing vendored package", name)
 			}
 			if dep.Checksum != "" {
-				if err := verifyRegistryChecksum(abs, dep.Checksum); err != nil {
+				if err := checkInstalledChecksum(abs, dep.Checksum); err != nil {
 					return fmt.Errorf("install %s: %w", name, err)
 				}
 			}
