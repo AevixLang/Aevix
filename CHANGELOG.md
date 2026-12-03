@@ -12,6 +12,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Reject invalid and overflowing `new` array lengths before narrowing or allocating.
 
+- Allow compound assignments between the equivalent `int` and `i32` scalar types.
+
 ## [0.7.0] — 2026-12-03
 
 ### Added

@@ -536,6 +536,7 @@ bool CodeGenerator::type_is_unsigned(const std::string& tn) {
 // cross-type assignment require an explicit to_* / sema check.
 bool CodeGenerator::can_implicit_coerce(const std::string& src, const std::string& dest) {
     if (src == dest) return true;
+    if ((src == "int" && dest == "i32") || (src == "i32" && dest == "int")) return true;
     if (!is_numeric_type_name(src) || !is_numeric_type_name(dest)) return false;
     if (is_int_type_name(src) && is_int_type_name(dest))
         return type_width_bits(dest) > type_width_bits(src);
