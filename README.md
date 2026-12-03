@@ -90,7 +90,7 @@ main.aev ──► [frontend: C++] ──► ast.json (schema v6)
 ### Prerequisites
 - CMake 3.16+, a C++20 compiler for the frontend, and a C++17 compiler for the backend and semantic checker
 - LLVM development files and tools (`llvm-config`, `opt`, `llc`), and Clang for linking. Put the tool binaries on `PATH`.
-- The `nlohmann/json.hpp` header for the backend and semantic checker
+- The `nlohmann/json.hpp` header for the backend and semantic checker (`nlohmann-json` in Homebrew).
 - Go 1.25+
 - Python 3.8+ with `venv` and pip (bootstrap and tests)
 
