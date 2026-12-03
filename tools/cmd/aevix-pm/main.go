@@ -46,17 +46,19 @@ type Dep struct {
 type Lock struct {
 	Name         string             `json:"name"`
 	Version      string             `json:"version"`
+	ManifestHash string             `json:"manifest_hash,omitempty"`
 	Dependencies map[string]LockDep `json:"dependencies"`
 }
 
 // LockDep is one pinned dependency in the lock. Path is always the materialized
 // directory the compiler reads; Source/Rev are provenance for remote deps.
 type LockDep struct {
-	Version  string `json:"version,omitempty"`  // pinned version
-	Path     string `json:"path,omitempty"`     // materialized dir relative to project
-	Source   string `json:"source,omitempty"`   // git+..., registry+file+..., registry+http+...
-	Rev      string `json:"rev,omitempty"`      // pinned commit/tag
-	Checksum string `json:"checksum,omitempty"` // sha256:... for registry
+	Version      string `json:"version,omitempty"`       // pinned version
+	Path         string `json:"path,omitempty"`          // materialized dir relative to project
+	Source       string `json:"source,omitempty"`        // git+..., registry+file+..., registry+http+...
+	Rev          string `json:"rev,omitempty"`           // pinned commit/tag
+	Checksum     string `json:"checksum,omitempty"`      // sha256:... content digest
+	RequestedRev string `json:"requested_rev,omitempty"` // explicit Git revision in the manifest
 }
 
 const manifestName = "aevix.toml"
@@ -117,7 +119,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "  remove <name>            Remove a dependency and update the lock")
 	fmt.Fprintln(os.Stderr, "  update [name]            Re-resolve deps to match the manifest")
 	fmt.Fprintln(os.Stderr, "  list                     List declared dependencies")
-	fmt.Fprintln(os.Stderr, "  install                  Materialize git deps pinned in aevix.lock")
+	fmt.Fprintln(os.Stderr, "  install [--locked]       Materialize dependencies pinned in aevix.lock")
 	fmt.Fprintln(os.Stderr, "  vendor                   Copy dependencies into lib/vendor/")
 	fmt.Fprintln(os.Stderr, "  publish [--registry <dir>]  Pack + index to a directory registry")
 	fmt.Fprintln(os.Stderr, "  tree                     Print the resolved dependency graph")
@@ -755,7 +757,7 @@ func buildLock(root string, m *Manifest, refresh func(string) bool, overrideName
 	if err != nil && !os.IsNotExist(err) {
 		return nil, fmt.Errorf("cannot read %s: %w", lockName, err)
 	}
-	l := &Lock{Name: m.Name, Version: m.Version, Dependencies: map[string]LockDep{}}
+	l := &Lock{Name: m.Name, Version: m.Version, ManifestHash: manifestFingerprint(m), Dependencies: map[string]LockDep{}}
 	for _, name := range sortedKeys(m.Deps) {
 		if name == overrideName && override != nil {
 			l.Dependencies[name] = *override
@@ -854,6 +856,13 @@ func cmdList(args []string) error {
 // re-resolves versions: the lock is the contract, so an install on another
 // machine produces the same source tree.
 func cmdInstall(args []string) error {
+	locked := false
+	for _, arg := range args {
+		if arg != "--locked" || locked {
+			return fmt.Errorf("unexpected install argument %q", arg)
+		}
+		locked = true
+	}
 	root, err := findProjectRoot()
 	if err != nil {
 		return err
@@ -861,6 +870,15 @@ func cmdInstall(args []string) error {
 	l, err := readLock(root)
 	if err != nil {
 		return fmt.Errorf("cannot read %s: %w", lockName, err)
+	}
+	if locked {
+		m, err := readFrozenManifest(root)
+		if err != nil {
+			return err
+		}
+		if err := validateFrozenLock(root, m, l); err != nil {
+			return err
+		}
 	}
 	installed := 0
 	for _, name := range sortedLockKeys(l.Dependencies) {
@@ -1366,10 +1384,14 @@ func cut(s, sep string) (before, after string, found bool) {
 func splitTop(s string, sep byte) []string {
 	var parts []string
 	start := 0
-	inStr := false
+	inStr, escaped := false, false
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		switch {
+		case escaped:
+			escaped = false
+		case c == '\\' && inStr:
+			escaped = true
 		case c == '"':
 			inStr = !inStr
 		case c == sep && !inStr:
