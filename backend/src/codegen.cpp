@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <stack>
 
@@ -535,6 +536,7 @@ bool CodeGenerator::type_is_unsigned(const std::string& tn) {
 // cross-type assignment require an explicit to_* / sema check.
 bool CodeGenerator::can_implicit_coerce(const std::string& src, const std::string& dest) {
     if (src == dest) return true;
+    if ((src == "int" && dest == "i32") || (src == "i32" && dest == "int")) return true;
     if (!is_numeric_type_name(src) || !is_numeric_type_name(dest)) return false;
     if (is_int_type_name(src) && is_int_type_name(dest))
         return type_width_bits(dest) > type_width_bits(src);
@@ -1400,22 +1402,47 @@ llvm::Value* CodeGenerator::gen_new(const New& n) {
         }
     }
 
-    llvm::Value* size = generate_expr(n.size);
-    if (!size) error("new requires an explicit array size, e.g. new int[16]");
-    if (size->getType()->isDoubleTy() || size->getType()->isIntegerTy(1)) {
+    llvm::Value* count = generate_expr(n.size);
+    if (!count) error("new requires an explicit array size, e.g. new int[16]");
+    if (!count->getType()->isIntegerTy() || count->getType()->isIntegerTy(1)) {
         error("Array size for new must be an integer");
     }
-    if (size->getType()->isIntegerTy(64)) {
-        size = builder->CreateTrunc(size, builder->getInt32Ty(), "size32");
-    }
-    if (auto c = llvm::dyn_cast<llvm::ConstantInt>(size)) {
-        if (c->getSExtValue() <= 0) error("new requires an explicit positive array size, e.g. new int[16]");
+
+    const uint64_t elem_bytes = module->getDataLayout().getTypeAllocSize(elem);
+    const uint64_t max_bytes = std::numeric_limits<int32_t>::max();
+    const uint64_t max_count = elem_bytes == 0 ? max_bytes : max_bytes / elem_bytes;
+    const bool unsigned_count = type_is_unsigned(expr_type_name(n.size));
+    auto* count64 = unsigned_count
+        ? builder->CreateZExtOrTrunc(count, builder->getInt64Ty(), "new.count")
+        : builder->CreateSExtOrTrunc(count, builder->getInt64Ty(), "new.count");
+
+    // Check the full-width count before narrowing it for the slice or the allocator.
+    if (auto* constant = llvm::dyn_cast<llvm::ConstantInt>(count64)) {
+        if (constant->isZero() || (!unsigned_count && constant->isNegative())) {
+            error("new requires an explicit positive array size, e.g. new int[16]");
+        }
+        if (constant->getZExtValue() > max_count) {
+            error("array size exceeds the allocation limit");
+        }
+    } else {
+        auto* nonzero = builder->CreateICmpNE(count64, builder->getInt64(0));
+        auto* fits = builder->CreateICmpULE(count64, builder->getInt64(max_count));
+        auto* function = builder->GetInsertBlock()->getParent();
+        auto* valid = llvm::BasicBlock::Create(*context, "new.valid", function);
+        auto* invalid = llvm::BasicBlock::Create(*context, "new.invalid", function);
+        builder->CreateCondBr(builder->CreateAnd(nonzero, fits), valid, invalid);
+        builder->SetInsertPoint(invalid);
+        auto fail = module->getOrInsertFunction(
+            "__aevix_invalid_array_length",
+            llvm::FunctionType::get(builder->getVoidTy(), false));
+        builder->CreateCall(fail);
+        builder->CreateUnreachable();
+        builder->SetInsertPoint(valid);
     }
 
-    uint64_t elem_bytes = module->getDataLayout().getTypeAllocSize(elem);
-    llvm::Value* sz64 = builder->CreateSExt(size, builder->getInt64Ty(), "sz64");
-    llvm::Value* bytes64 = builder->CreateMul(sz64, builder->getInt64(elem_bytes), "bytes");
-    llvm::Value* bytes32 = builder->CreateTrunc(bytes64, builder->getInt32Ty(), "bytes32");
+    auto* size = builder->CreateTrunc(count64, builder->getInt32Ty(), "new.length");
+    auto* bytes64 = builder->CreateMul(count64, builder->getInt64(elem_bytes), "bytes");
+    auto* bytes32 = builder->CreateTrunc(bytes64, builder->getInt32Ty(), "bytes32");
 
     if (auto c = llvm::dyn_cast<llvm::ConstantInt>(size)) {
         const uint64_t nval = c->getZExtValue();

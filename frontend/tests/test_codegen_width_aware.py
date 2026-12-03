@@ -220,3 +220,17 @@ def test_arg_type_mismatch_rejected():
                            'func main() { take_float("oops"); }\n')
     assert ec != 0, "passing a string to a float parameter must be rejected"
     assert "Argument" in err
+
+
+def test_compound_assignment_accepts_int_alias_in_both_directions():
+    code = """
+    let inferred = 2;
+    let explicit: i32 = 3;
+    explicit += inferred * 4;
+    inferred += explicit;
+    print explicit;
+    print inferred;
+    """
+    result, output, error = run_and_capture(code)
+    assert result == 0, error
+    assert output == ["11", "13"]

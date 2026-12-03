@@ -16,7 +16,7 @@ Aevix aims to push beyond existing languages by combining:
 
 ### Implemented (v0.5.0)
 - **Static type system** — int, float, bool, string, fixed-width types (i8–u64, f32/f64), structs, enums
-- **Arena-based memory (Epochs)** — O(1) rollback, no GC, no borrow checker
+- **Arena-based memory (Epochs)** — checkpoint rollback, no GC, no borrow checker
 - **Reference parameters** — `ref` with aliasing and escape safety checks
 - **Arrays & slices** — fixed-size arrays (by value) and open slices (arena-allocated)
 - **String builtins** — split, join, trim, upper, lower, contains, replace, startswith, endswith, char_at, str_hash
@@ -90,7 +90,7 @@ main.aev ──► [frontend: C++] ──► ast.json (schema v6)
 ### Prerequisites
 - CMake 3.16+, a C++20 compiler for the frontend, and a C++17 compiler for the backend and semantic checker
 - LLVM development files and tools (`llvm-config`, `opt`, `llc`), and Clang for linking. Put the tool binaries on `PATH`.
-- The `nlohmann/json.hpp` header for the backend and semantic checker
+- The `nlohmann/json.hpp` header for the backend and semantic checker (`nlohmann-json` in Homebrew).
 - Go 1.25+
 - Python 3.8+ with `venv` and pip (bootstrap and tests)
 
@@ -121,6 +121,8 @@ Once bootstrapped, you can use the `aevix` CLI to build and run your programs:
 ./aevix clean
 ```
 *On Windows, use `aevix.exe` instead of `./aevix`.*
+
+`./aevix check examples/quick_start.aev` checks parsing, imports, types and memory rules. It runs the frontend and semantic checker, uses a temporary AST, and stops before code generation. Success is silent and returns 0. A rejected program reports its diagnostic and returns 1.
 
 ### Profile-guided optimization
 
@@ -169,6 +171,10 @@ hot {
 }
 ```
 
+## Language family prototype
+
+The experimental `aevix-family` tool validates a typed call against a versioned interface, then generates and runs a call to a native Aevix module. See the [source bridge guide](docs/Aevix-Family.md).
+
 ## License
 
 This project is licensed under the Apache License 2.0 - see the [LICENSE](LICENSE) file for details.
@@ -192,7 +198,7 @@ Contributions are welcome! Please feel free to submit a Pull Request.
 - `import` is top-level only. Without `as`, imported declarations merge globally; `import "mod" as mod;` scopes them behind the alias (`mod.fn()`, `mod.Type`, `mod.Color.red`).
 - Package imports (`name:module`) resolve against a project `aevix.lock` authored by `aevix-pm`. Local `path`, remote `git` and HTTP registry dependencies are supported.
 - Collections are monomorphic (`int`/`string` variants); generics are not in 0.3.
-- The arena grows on demand but is never freed individually; epoch blocks roll the allocation point back.
+- The arena grows on demand. An epoch restores the saved allocation point and releases mappings opened after it.
 - `hot` accelerates loops (cache-line aligned slots, vectorize/unroll
   metadata consumed by the pipeline's `opt -O2` stage, allocation prefetch)
   but register allocation inside it is still left to LLVM.

@@ -3,8 +3,8 @@
  *
  * Chunks are mapped on demand, so the arena grows until the OS refuses the
  * mapping instead of hitting a fixed cap. Memory is never freed individually;
- * epoch blocks save/restore the current (chunk, offset) pair, which logically
- * rolls back every allocation made between the two calls.
+ * epoch blocks restore a (chunk, offset) checkpoint and release any chunks
+ * opened after it.
  *
  * Compiled to runtime.o and linked into every Aevix binary (see CMakeLists;
  * frontend tests and the Go CLI pass it to clang alongside the llc output).
@@ -26,15 +26,20 @@
 #define ARENA_CHUNK (64u * 1024u * 1024u) /* commit granularity: 64 MiB */
 #define ARENA_MAX_EPOCHS 4096
 
+typedef struct arena_chunk {
+    struct arena_chunk* previous;
+    size_t capacity;
+} arena_chunk;
+
+_Static_assert(sizeof(arena_chunk) <= ARENA_ALIGN, "arena header exceeds its aligned slot");
+
 typedef struct arena_frame {
-    uint8_t* chunk;
+    arena_chunk* chunk;
     size_t off;
-    size_t cap;
 } arena_frame;
 
-static uint8_t* cur_chunk = NULL;
+static arena_chunk* cur_chunk = NULL;
 static size_t cur_off = 0;
-static size_t cur_cap = 0;
 
 static arena_frame frames[ARENA_MAX_EPOCHS];
 static size_t frame_depth = 0;
@@ -47,6 +52,10 @@ static int reserve_chunk(size_t bytes, uint8_t** out) {
     *out = p;
     return p != NULL;
 }
+
+static void release_chunk(arena_chunk* chunk) {
+    VirtualFree(chunk, 0, MEM_RELEASE);
+}
 #else
 static int reserve_chunk(size_t bytes, uint8_t** out) {
     void* p = mmap(NULL, bytes, PROT_READ | PROT_WRITE,
@@ -58,6 +67,10 @@ static int reserve_chunk(size_t bytes, uint8_t** out) {
     *out = (uint8_t*)p;
     return 1;
 }
+
+static void release_chunk(arena_chunk* chunk) {
+    munmap(chunk, ARENA_ALIGN + chunk->capacity);
+}
 #endif
 
 static void arena_oom(void) {
@@ -68,13 +81,20 @@ static void arena_oom(void) {
 /* Makes sure the current chunk fits `need` more bytes, opening a new mapping
  * otherwise. Allocations never span chunk boundaries. */
 static void ensure_capacity(size_t need) {
-    if (cur_chunk != NULL && cur_off + need <= cur_cap) return;
-    size_t bytes = need > ARENA_CHUNK ? need : ARENA_CHUNK;
-    uint8_t* fresh = NULL;
-    if (!reserve_chunk(bytes, &fresh)) arena_oom();
+    if (cur_chunk != NULL && cur_off + need <= cur_chunk->capacity) return;
+    const size_t capacity = need > ARENA_CHUNK ? need : ARENA_CHUNK;
+    uint8_t* memory = NULL;
+    if (!reserve_chunk(ARENA_ALIGN + capacity, &memory)) arena_oom();
+    arena_chunk* fresh = (arena_chunk*)memory;
+    fresh->previous = cur_chunk;
+    fresh->capacity = capacity;
     cur_chunk = fresh;
-    cur_cap = bytes;
     cur_off = 0;
+}
+
+void __aevix_invalid_array_length(void) {
+    fputs("invalid array length or allocation too large\n", stderr);
+    exit(1);
 }
 
 void* __aevix_alloc(int32_t bytes) {
@@ -83,7 +103,7 @@ void* __aevix_alloc(int32_t bytes) {
     size_t aligned = (cur_off + (ARENA_ALIGN - 1)) & ~(ARENA_ALIGN - 1);
     cur_off = aligned;
     ensure_capacity(need);
-    uint8_t* p = cur_chunk + cur_off;
+    uint8_t* p = (uint8_t*)cur_chunk + ARENA_ALIGN + cur_off;
     cur_off += need;
     return p;
 }
@@ -93,17 +113,19 @@ int32_t __aevix_epoch_begin(void) {
     if (frame_depth >= ARENA_MAX_EPOCHS) arena_oom();
     frames[frame_depth].chunk = cur_chunk;
     frames[frame_depth].off = cur_off;
-    frames[frame_depth].cap = cur_cap;
     return (int32_t)++frame_depth;
 }
 
 void __aevix_epoch_end(int32_t saved) {
     if (saved <= 0 || (size_t)saved > frame_depth) arena_oom();
     frame_depth = (size_t)saved - 1;
-    arena_frame f = frames[frame_depth];
-    cur_chunk = f.chunk;
-    cur_off = f.off;
-    cur_cap = f.cap;
+    const arena_frame frame = frames[frame_depth];
+    while (cur_chunk != frame.chunk) {
+        arena_chunk* discarded = cur_chunk;
+        cur_chunk = discarded->previous;
+        release_chunk(discarded);
+    }
+    cur_off = frame.off;
 }
 
 /* Content equality for string slices: returns 1 if both slices hold the same

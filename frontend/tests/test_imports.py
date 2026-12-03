@@ -69,7 +69,7 @@ def full_program(project_dir, main_name="main.aev"):
                         capture_output=True, text=True)
     assert lc.returncode == 0, lc.stderr
     exe = os.path.join(project_dir, "prog")
-    cl = subprocess.run(["clang", obj, RUNTIME_OBJ, "-o", exe],
+    cl = subprocess.run(["clang", obj, RUNTIME_OBJ, "-lm", "-o", exe],
                         capture_output=True, text=True)
     assert cl.returncode == 0, cl.stderr
     r = subprocess.run([exe], capture_output=True, text=True)

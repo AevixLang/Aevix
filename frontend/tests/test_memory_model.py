@@ -24,13 +24,13 @@ import os
 import subprocess
 import tempfile
 
+from test_arrays import LLC, OPT
+
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 NATIVE_FRONTEND = os.path.join(ROOT, "backend", "build", "aevix-frontend" + (".exe" if os.name == "nt" else ""))
 FRONTEND_DIR = os.path.join(ROOT, "frontend")
 BACKEND_BIN = os.path.join(ROOT, "backend", "build", "aevix-backend")
 RUNTIME_OBJ = os.path.join(ROOT, "backend", "build", "runtime.o")
-LLC = "/opt/homebrew/opt/llvm/bin/llc"
-OPT = "/opt/homebrew/opt/llvm/bin/opt"
 CORPUS = os.path.join(os.path.dirname(__file__), "corpus")
 
 
@@ -97,7 +97,7 @@ def compile_and_run(code):
         if lc.returncode != 0:
             return lc.returncode, [], lc.stderr
         exe = os.path.join(workdir, "prog")
-        cl = subprocess.run(["clang", obj, RUNTIME_OBJ, "-o", exe],
+        cl = subprocess.run(["clang", obj, RUNTIME_OBJ, "-lm", "-o", exe],
                             capture_output=True, text=True)
         if cl.returncode != 0:
             return cl.returncode, [], cl.stderr

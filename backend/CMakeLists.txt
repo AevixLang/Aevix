@@ -78,6 +78,9 @@ add_executable(aevix-backend
 find_path(NLOHMANN_INCLUDE_DIR nlohmann/json.hpp
     HINTS /opt/homebrew/include /usr/local/include
 )
+if(NOT NLOHMANN_INCLUDE_DIR)
+    message(FATAL_ERROR "nlohmann/json.hpp was not found. Install nlohmann-json development headers.")
+endif()
 add_executable(aevix-sema
     sema/sema.cpp
     src/json_reader.cpp
@@ -96,4 +99,4 @@ add_custom_target(aevix-runtime ALL DEPENDS ${RUNTIME_OBJ})
 llvm_map_components_to_libnames(llvm_libs core executionengine orcjit native)
 target_link_libraries(aevix-backend ${llvm_libs})
 
-target_include_directories(aevix-backend PRIVATE include)
+target_include_directories(aevix-backend PRIVATE include ${NLOHMANN_INCLUDE_DIR})
