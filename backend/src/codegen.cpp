@@ -3510,16 +3510,9 @@ void CodeGenerator::generate_return(const Return& r) {
         builder->CreateRet(val);
     } else {
         leave_epochs(0);
-        if (ret_ty && !ret_ty->isVoidTy()) {
-            if (ret_ty->isIntegerTy(32)) builder->CreateRet(builder->getInt32(0));
-            else if (ret_ty->isDoubleTy()) builder->CreateRet(llvm::ConstantFP::get(builder->getDoubleTy(), 0.0));
-            else if (ret_ty->isIntegerTy(1)) builder->CreateRet(builder->getInt1(false));
-            else if (ret_ty->isArrayTy()) builder->CreateRet(llvm::ConstantAggregateZero::get(ret_ty));
-            else if (ret_ty->isStructTy()) builder->CreateRet(llvm::ConstantAggregateZero::get(ret_ty));
-            else builder->CreateRet(llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(ret_ty)));
-        } else {
-            builder->CreateRetVoid();
-        }
+        if (ret_ty && !ret_ty->isVoidTy())
+            error("Non-void return requires a value");
+        builder->CreateRetVoid();
     }
 }
 
@@ -3614,12 +3607,9 @@ void CodeGenerator::generate_func_decl(const FuncDecl& fd) {
     if (!block_has_terminator(builder->GetInsertBlock())) {
         llvm::Type* ret_ty = func->getReturnType();
         if (ret_ty->isVoidTy()) builder->CreateRetVoid();
-        else if (ret_ty->isIntegerTy(32)) builder->CreateRet(builder->getInt32(0));
-        else if (ret_ty->isDoubleTy()) builder->CreateRet(llvm::ConstantFP::get(builder->getDoubleTy(), 0.0));
-        else if (ret_ty->isIntegerTy(1)) builder->CreateRet(builder->getInt1(false));
-        else if (ret_ty->isArrayTy()) builder->CreateRet(llvm::ConstantAggregateZero::get(ret_ty));
-        else if (ret_ty->isStructTy()) builder->CreateRet(llvm::ConstantAggregateZero::get(ret_ty));
-        else builder->CreateRet(llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(ret_ty)));
+        // Sema proves all reachable non-void paths return or terminate.
+        // IR may still have a merge block with no reachable predecessors.
+        else builder->CreateUnreachable();
     }
 
     return_type_stack.pop_back();
