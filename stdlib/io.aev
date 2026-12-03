@@ -11,6 +11,17 @@
 // Read each line in an epoch to reclaim the returned arena string.
 // file_put(handle, data) writes exact bytes. Check file_close for flush errors.
 // stderr_line(text) writes to stderr and adds one newline.
+// file_stdin() borrows standard input as one read stream. Returns 0 if
+// already borrowed or no slot is free. file_close releases its handle
+// without closing standard input.
+// file_contents(handle, max_bytes) reads exact remaining bytes, without line
+// conversion. Nonnegative limit; partial data is discarded on limit or error.
+// Clean empty input is status 0, unlike an empty result on status 2 or 3.
+// stdout_put(data) writes exact bytes without a newline and flushes stdout.
+// file_replace(path, data) is a POSIX whole-file replacement: sibling temp and
+// rename after successful close. Existing output is intact on failure; a new
+// inode is installed with owner-only permissions (does not preserve metadata).
+// Atomic visibility is not a promise of durability after power loss.
 
 // Read entire file as string; returns an empty string on failure.
 func read_file(path: string) : string {

@@ -1008,6 +1008,8 @@ std::string CodeGenerator::expr_type_name(const std::shared_ptr<Expr>& e) {
             {"len", "int"}, {"argc", "int"}, {"arg", "string"}, {"read", "string"},
             {"file_open", "int"}, {"file_create", "int"}, {"file_next", "string"},
             {"file_status", "int"}, {"file_close", "bool"}, {"file_put", "bool"},
+            {"file_stdin", "int"}, {"stdout_put", "bool"}, {"file_replace", "bool"},
+            {"file_contents", "string"},
             {"stderr_line", "bool"},
             {"input", "string"}, {"trim", "string"}, {"contains", "bool"},
             {"startswith", "bool"}, {"endswith", "bool"}, {"char_at", "string"},
@@ -2048,12 +2050,11 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
         if (call->callee == "file_open" || call->callee == "file_create" ||
             call->callee == "file_next" || call->callee == "file_status" ||
             call->callee == "file_close" || call->callee == "file_put" ||
-            call->callee == "stderr_line") {
+            call->callee == "stderr_line" || call->callee == "stdout_put" ||
+            call->callee == "file_replace" || call->callee == "file_stdin" ||
+            call->callee == "file_contents") {
             auto* pty = llvm::PointerType::getUnqual(*context);
             auto* i32 = builder->getInt32Ty();
-            auto* first = generate_expr(call->args[0]);
-            if (!first) return nullptr;
-
             auto runtime_call = [&](llvm::Type* result_type, std::vector<llvm::Value*> args) {
                 std::vector<llvm::Type*> types;
                 for (auto* arg : args) types.push_back(arg->getType());
@@ -2065,9 +2066,12 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
             auto str_len = [&](llvm::Value* s) { return builder->CreateExtractValue(s, 1); };
             auto as_bool = [&](llvm::Value* v) { return builder->CreateICmpNE(v, builder->getInt32(0)); };
 
+            if (call->callee == "file_stdin") return runtime_call(i32, {});
+            auto* first = generate_expr(call->args[0]);
+            if (!first) return nullptr;
             if (call->callee == "file_open" || call->callee == "file_create")
                 return runtime_call(i32, {str_ptr(first), str_len(first)});
-            if (call->callee == "stderr_line")
+            if (call->callee == "stderr_line" || call->callee == "stdout_put")
                 return as_bool(runtime_call(i32, {str_ptr(first), str_len(first)}));
             if (call->callee == "file_status") return runtime_call(i32, {first});
             if (call->callee == "file_close") return as_bool(runtime_call(i32, {first}));
@@ -2076,9 +2080,11 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
             if (!second) return nullptr;
             if (call->callee == "file_put")
                 return as_bool(runtime_call(i32, {first, str_ptr(second), str_len(second)}));
+            if (call->callee == "file_replace")
+                return as_bool(runtime_call(i32, {str_ptr(first), str_len(first), str_ptr(second), str_len(second)}));
 
-            auto* out_ptr = create_alloca(pty, nullptr, "file.next.ptr");
-            auto* out_len = create_alloca(i32, nullptr, "file.next.len");
+            auto* out_ptr = create_alloca(pty, nullptr, "file.read.ptr");
+            auto* out_len = create_alloca(i32, nullptr, "file.read.len");
             runtime_call(builder->getVoidTy(), {first, second, out_ptr, out_len});
             return make_string_slice(builder->CreateLoad(pty, out_ptr), builder->CreateLoad(i32, out_len));
         }

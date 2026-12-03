@@ -264,6 +264,8 @@ private:
             {"input",  "string"},
             {"file_open", "int"}, {"file_create", "int"}, {"file_next", "string"},
             {"file_status", "int"}, {"file_close", "bool"}, {"file_put", "bool"},
+            {"file_stdin", "int"}, {"stdout_put", "bool"}, {"file_replace", "bool"},
+            {"file_contents", "string"},
             {"stderr_line", "bool"},
             {"to_str", "string"},
             {"substr", "string"},
@@ -879,9 +881,12 @@ std::string Checker::check_call(Call* c) {
         }
         if (name == "file_open" || name == "file_create" || name == "file_next" ||
             name == "file_status" || name == "file_close" || name == "file_put" ||
-            name == "stderr_line") {
-            bool first_string = name == "file_open" || name == "file_create" || name == "stderr_line";
-            bool two_args = name == "file_next" || name == "file_put";
+            name == "stderr_line" || name == "stdout_put" || name == "file_replace" ||
+            name == "file_contents") {
+            bool first_string = name == "file_open" || name == "file_create" ||
+                                name == "stderr_line" || name == "stdout_put" || name == "file_replace";
+            bool two_args = name == "file_next" || name == "file_put" ||
+                            name == "file_replace" || name == "file_contents";
             if (c->args.size() != (two_args ? 2 : 1)) {
                 error(name + "() expects " + (two_args ? "two arguments" : "one argument"), c->line, c->col);
                 return bi->second;
@@ -893,12 +898,12 @@ std::string Checker::check_call(Call* c) {
                           (string_arg ? " must be a string" : " must be int"), c->line, c->col);
             };
             check_arg(0, first_string);
-            if (two_args) check_arg(1, name == "file_put");
+            if (two_args) check_arg(1, name == "file_put" || name == "file_replace");
             return bi->second;
         }
         if (name == "len" && c->args.size() != 1)
             error("len() expects one argument", c->line, c->col);
-        else if ((name == "argc" || name == "input") && c->args.size() != 0)
+        else if ((name == "argc" || name == "input" || name == "file_stdin") && c->args.size() != 0)
             error(name + "() expects no arguments", c->line, c->col);
         else if (name == "arg" && c->args.size() != 1)
             error("arg() expects one argument", c->line, c->col);
