@@ -31,6 +31,47 @@ struct LoopDepthGuard {
     explicit LoopDepthGuard(int& d) : depth(d) { ++depth; }
     ~LoopDepthGuard() { --depth; }
 };
+// Guard the operands after the caller has applied the language's width and
+// signedness coercion. LLVM integer division and remainder do not define
+// division by zero or signed MIN/-1. Aevix reports both as runtime errors.
+llvm::Value* checked_integer_divrem(llvm::IRBuilder<>& b, llvm::Value* lhs,
+                                    llvm::Value* rhs, bool is_unsigned,
+                                    bool remainder, const llvm::Twine& name) {
+    auto* ty = llvm::cast<llvm::IntegerType>(lhs->getType());
+    auto* zero = b.CreateICmpEQ(rhs, llvm::ConstantInt::get(ty, 0), "arith.zero");
+    auto* invalid = zero;
+    if (!is_unsigned) {
+        auto* min = b.getInt(llvm::APInt::getSignedMinValue(ty->getBitWidth()));
+        auto* minus_one = b.getInt(llvm::APInt::getAllOnes(ty->getBitWidth()));
+        auto* overflow = b.CreateAnd(b.CreateICmpEQ(lhs, min), b.CreateICmpEQ(rhs, minus_one),
+                                     "arith.overflow");
+        invalid = b.CreateOr(zero, overflow, "arith.invalid");
+    }
+    auto* result_known = llvm::dyn_cast<llvm::ConstantInt>(invalid);
+    if (!result_known || !result_known->isZero()) {
+        auto* fn = b.GetInsertBlock()->getParent();
+        auto& ctx = b.getContext();
+        auto* invalid_bb = llvm::BasicBlock::Create(ctx, "arith.fail", fn);
+        auto* valid_bb = llvm::BasicBlock::Create(ctx, "arith.ok", fn);
+        b.CreateCondBr(invalid, invalid_bb, valid_bb);
+        b.SetInsertPoint(invalid_bb);
+        auto report = fn->getParent()->getOrInsertFunction(
+            "__aevix_invalid_integer_arithmetic",
+            llvm::FunctionType::get(b.getVoidTy(), {b.getInt32Ty()}, false));
+        auto* reason = b.CreateSelect(zero, b.getInt32(0), b.getInt32(1));
+        b.CreateCall(report, {reason});
+        b.CreateUnreachable();
+        b.SetInsertPoint(valid_bb);
+        // An always-invalid operation has no reachable result. Avoid asking
+        // LLVM's constant folder to evaluate it even in the dead continuation.
+        if (result_known) return llvm::ConstantInt::get(ty, 0);
+    }
+    if (remainder) {
+        return is_unsigned ? b.CreateURem(lhs, rhs, name) : b.CreateSRem(lhs, rhs, name);
+    }
+    return is_unsigned ? b.CreateUDiv(lhs, rhs, name) : b.CreateSDiv(lhs, rhs, name);
+}
+
 }  // namespace
 
 // ============================================================================
@@ -2317,8 +2358,7 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
         if (left->getType()->isDoubleTy() || left->getType()->isFloatTy()) {
             return builder->CreateFDiv(left, right, "divtmp");
         }
-        if (type_is_unsigned(dn)) return builder->CreateUDiv(left, right, "divtmp");
-        return builder->CreateSDiv(left, right, "divtmp");
+        return checked_integer_divrem(*builder, left, right, type_is_unsigned(dn), false, "divtmp");
     }
     if (auto mod = std::dynamic_pointer_cast<Mod>(expr)) {
         auto left = generate_expr(mod->left);
@@ -2331,8 +2371,7 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
         if (left->getType()->isDoubleTy() || left->getType()->isFloatTy()) {
             return builder->CreateFRem(left, right, "modtmp");
         }
-        if (type_is_unsigned(dn)) return builder->CreateURem(left, right, "modtmp");
-        return builder->CreateSRem(left, right, "modtmp");
+        return checked_integer_divrem(*builder, left, right, type_is_unsigned(dn), true, "modtmp");
     }
     if (auto neg = std::dynamic_pointer_cast<Neg>(expr)) {
         auto val = generate_expr(neg->value);
@@ -2577,8 +2616,7 @@ llvm::Value* CodeGenerator::apply_compound(llvm::Value* old, llvm::Value* rhs,
     }
     if (op == "/=") {
         if (is_fp) return builder->CreateFDiv(old, rhs, "cmp.div");
-        return is_unsigned ? builder->CreateUDiv(old, rhs, "cmp.div")
-                           : builder->CreateSDiv(old, rhs, "cmp.div");
+        return checked_integer_divrem(*builder, old, rhs, is_unsigned, false, "cmp.div");
     }
     error("Unknown assignment operator '" + op + "'");
 }

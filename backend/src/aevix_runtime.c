@@ -92,6 +92,16 @@ static void ensure_capacity(size_t need) {
     cur_off = 0;
 }
 
+/* Internal compiler guard for integer /, %, and /= after coercion. */
+void __aevix_invalid_integer_arithmetic(int32_t reason) {
+    if (reason == 0) {
+        fputs("integer division or remainder by zero\n", stderr);
+    } else {
+        fputs("signed integer division or remainder overflow\n", stderr);
+    }
+    exit(1);
+}
+
 void __aevix_invalid_array_length(void) {
     fputs("invalid array length or allocation too large\n", stderr);
     exit(1);
