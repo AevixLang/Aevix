@@ -81,3 +81,19 @@ func TestLockedInstallAcceptsCompatibleLegacyPathPin(t *testing.T) {
 		t.Fatalf("unexpected package manager output directory: %v", err)
 	}
 }
+
+func TestLockedInstallRejectsDivergentJSONInterpretations(t *testing.T) {
+	root := makeProject(t)
+	makeDepDir(t, root, "calc", "1.0.0")
+	putText(t, manifestName, "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\ncalc = { path = \"calc\" }\n")
+	for _, tc := range []struct{ object, want string }{
+		{`"path":"calc","path":"elsewhere","version":"1.0.0"`, "duplicate"},
+		{`"PATH":"calc","version":"1.0.0"`, "unknown pin key"},
+		{`"path":null,"version":"1.0.0"`, "invalid lock value"},
+	} {
+		putText(t, lockName, `{"name":"app","version":"0.1.0","dependencies":{"calc":{`+tc.object+`}}}`)
+		if err := cmdInstall([]string{"--locked"}); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("bad lock %q: got %v, want %q", tc.object, err, tc.want)
+		}
+	}
+}

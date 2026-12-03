@@ -37,6 +37,11 @@ func validateInstalledGraph(root string, m *Manifest, l *Lock, folders map[strin
 		if identity == rootIdentity {
 			return fmt.Errorf("dependency cycle: %s points back to the project", display)
 		}
+		// A nested lock changes compiler resolution; a legacy remote package
+		// with its own lock must be republished so only the root lock is read.
+		if err := findNestedPackageLock(dir); err != nil {
+			return fmt.Errorf("%s: %w", display, err)
+		}
 		pkg, err := readFrozenManifest(dir)
 		if os.IsNotExist(err) {
 			visited[name] = true // older .aev libraries may not have a manifest
@@ -47,11 +52,6 @@ func validateInstalledGraph(root string, m *Manifest, l *Lock, folders map[strin
 		}
 		if pkg.Name != "" && pkg.Name != name {
 			return fmt.Errorf("dependency identity conflict: %s declares package %q", display, pkg.Name)
-		}
-		// A nested lock changes compiler resolution; a legacy remote package
-		// with its own lock must be republished so only the root lock is read.
-		if err := findNestedPackageLock(dir); err != nil {
-			return fmt.Errorf("%s: %w", display, err)
 		}
 		active[name] = true
 		defer delete(active, name)
@@ -104,7 +104,7 @@ func findNestedPackageLock(root string) error {
 			return filepath.SkipDir
 		}
 		if d.Name() == lockName {
-			lock, err := readLock(filepath.Dir(path))
+			lock, err := readFrozenLock(filepath.Dir(path))
 			if err != nil {
 				return fmt.Errorf("package has invalid nested %s: %w", lockName, err)
 			}

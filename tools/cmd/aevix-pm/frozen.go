@@ -137,6 +137,75 @@ func frozenDependency(raw string) (Dep, error) {
 	return d, nil
 }
 
+func readFrozenLock(root string) (*Lock, error) {
+	data, err := os.ReadFile(filepath.Join(root, lockName))
+	if err != nil {
+		return nil, err
+	}
+	decoder := json.NewDecoder(strings.NewReader(string(data)))
+	var readObject func(level int) error
+	readObject = func(level int) error {
+		start, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		if start != json.Delim('{') {
+			return fmt.Errorf("expected a lock object but got %v", start)
+		}
+		keys := map[string]bool{}
+		for decoder.More() {
+			rawKey, err := decoder.Token()
+			if err != nil {
+				return err
+			}
+			key, ok := rawKey.(string)
+			if !ok || keys[key] {
+				return fmt.Errorf("duplicate or invalid lock key %q", rawKey)
+			}
+			keys[key] = true
+			if level == 0 && key == "dependencies" || level == 1 {
+				if level == 1 && !validDepName(key) {
+					return fmt.Errorf("invalid dependency key %q", key)
+				}
+				if err := readObject(level + 1); err != nil {
+					return err
+				}
+				continue
+			}
+			switch level {
+			case 0:
+				if key != "name" && key != "version" && key != "manifest_hash" {
+					return fmt.Errorf("unknown lock key %q", key)
+				}
+			case 2:
+				switch key {
+				case "version", "path", "source", "rev", "checksum", "requested_rev":
+				default:
+					return fmt.Errorf("unknown pin key %q", key)
+				}
+			}
+			value, err := decoder.Token()
+			if err != nil {
+				return err
+			}
+			str, ok := value.(string)
+			if !ok || strings.ContainsAny(str, "\x00\r\n") {
+				return fmt.Errorf("invalid lock value for %q", key)
+			}
+		}
+		_, err = decoder.Token()
+		return err
+	}
+	if err := readObject(0); err != nil {
+		return nil, fmt.Errorf("cannot parse %s: %w", lockName, err)
+	}
+	var lock Lock
+	if err := json.Unmarshal(data, &lock); err != nil {
+		return nil, fmt.Errorf("cannot parse %s: %w", lockName, err)
+	}
+	return &lock, nil
+}
+
 func validateFrozenLock(root string, m *Manifest, l *Lock) error {
 	if m.Name != l.Name || m.Version != l.Version {
 		return fmt.Errorf("stale %s: [package] name/version differ from %s", lockName, manifestName)
