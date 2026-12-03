@@ -31,3 +31,29 @@ Each batch fills a temporary array and then sums it in an input-dependent
 order. Aevix rolls back a scratch epoch; the C comparison uses `calloc/free`.
 Those are different allocation strategies, so treat this as an end-to-end
 comparison of the paired workloads, not a pure measurement of code generation.
+
+## Streaming report comparison
+
+Build the Aevix Report example once; pass its native executable (not the
+Aevix CLI) to the benchmark. Verify the C reference independently with:
+
+```sh
+python3 tools/benchmarks/report.py --reference-only
+```
+
+Run paired measurements on an otherwise idle machine:
+
+```sh
+python3 tools/benchmarks/report.py --report /path/to/aevix-report \
+  --sizes 1000 100000 1000000 --groups 64 --repeats 7 \
+  --revision "$(git rev-parse HEAD)" --aevix-version "$(./aevix --version)"
+```
+
+Both implementations read the same generated TSV, produce first-seen-group
+JSON, and must match an independently generated expected report byte for
+byte on every warmup and sample. Rows vary while category count stays fixed;
+compare per-process peak RSS across sizes rather than assuming it is constant.
+The C program uses the same default bounds and parses the TSV, but applies
+the default options as constants rather than parsing a JSON configuration.
+This test measures file-mode startup, aggregation, and output, not arbitrary
+configurations or a general language speed ratio.
