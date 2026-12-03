@@ -1,0 +1,23 @@
+if (argc() != 2) {
+    exit(2);
+}
+let n = to_int(arg(0));
+let width = to_int(arg(1));
+if (n < 1 || n > 100000 || width < 1 || width > 32768) {
+    exit(2);
+}
+let sum: i64 = 0;
+for batch in 0..<n {
+    epoch {
+        let data = new int[width];
+        for j in 0..<width {
+            data[j] = (batch * 17 + j * 2017) % 1000003;
+        }
+        for j in 0..<width {
+            let at = (j * 33 + batch) % width;
+            let selected: i64 = data[at];
+            sum += selected;
+        }
+    }
+}
+print sum;

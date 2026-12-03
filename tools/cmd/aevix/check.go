@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -19,7 +20,7 @@ func checkSource(source string) error {
 	defer os.RemoveAll(dir)
 
 	astPath := filepath.Join(dir, "ast.json")
-	if err := runFrontend(sourcePath, astPath, true); err != nil {
+	if err := runFrontend(sourcePath, astPath, io.Discard); err != nil {
 		return fmt.Errorf("parse stage: %w", err)
 	}
 	sema := filepath.Join(rootDir, "backend", "build", "aevix-sema")

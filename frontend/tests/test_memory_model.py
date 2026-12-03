@@ -20,6 +20,7 @@ Currently ENFORCED and asserted:
 KNOWN GAPS (NOT tested yet):
   - returning a copy of epoch data cannot yet be expressed (blanket ban).
 """
+from llvm_support import llc_object_args
 import os
 import subprocess
 import tempfile
@@ -92,7 +93,7 @@ def compile_and_run(code):
         if oc.returncode != 0:
             return oc.returncode, [], oc.stderr
         obj = os.path.join(workdir, "out.o")
-        lc = subprocess.run([LLC, "-filetype=obj", opt_ll, "-o", obj],
+        lc = subprocess.run(llc_object_args(LLC, opt_ll, obj),
                             capture_output=True, text=True)
         if lc.returncode != 0:
             return lc.returncode, [], lc.stderr

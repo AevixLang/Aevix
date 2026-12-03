@@ -1,0 +1,6 @@
+import "ledger_format:parse" as ledger;
+let good = ledger.parse_row("lunch\t-2147483648");
+let bad = ledger.parse_row("lunch\t2147483648");
+if (!good.ok || good.category != "lunch" || good.amount != (-2147483647 - 1) || bad.ok) {
+    exit(1);
+}

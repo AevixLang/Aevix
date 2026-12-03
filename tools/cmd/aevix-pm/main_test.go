@@ -201,9 +201,8 @@ func TestLockIsDeterministicJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Recompute from scratch; the bytes must not change.
-	m, _ := readManifest(dir)
-	if err := recomputeLock(dir, m); err != nil {
+	// Explicitly re-resolve both paths; the bytes must not change.
+	if err := cmdUpdate(nil); err != nil {
 		t.Fatal(err)
 	}
 	second, _ := os.ReadFile(filepath.Join(dir, lockName))

@@ -1,0 +1,52 @@
+// Strict signed i32 number of cents. Accumulate negatively to cover INT_MIN.
+struct Amount { ok: bool, value: int }
+struct Row { ok: bool, category: string, amount: int }
+
+func digit_value(c: string) : int {
+    return match (c) {
+        case "0" => 0, case "1" => 1, case "2" => 2, case "3" => 3,
+        case "4" => 4, case "5" => 5, case "6" => 6, case "7" => 7,
+        case "8" => 8, case "9" => 9, default => -1
+    };
+}
+
+func parse_amount(s: string) : Amount {
+    let n = len(s);
+    if (n == 0) { return Amount { false, 0 }; }
+    let negative = char_at(s, 0) == "-";
+    let i = 0;
+    let last_digit = 7;
+    if (negative) {
+        i = 1;
+        last_digit = 8;
+    }
+    if (i == n) { return Amount { false, 0 }; }
+    let amount = 0;
+    while (i < n) {
+        let digit = digit_value(char_at(s, i));
+        if (digit < 0 || digit > 9 || amount < -214748364 ||
+            (amount == -214748364 && digit > last_digit)) {
+            return Amount { false, 0 };
+        }
+        amount = amount * 10 - digit;
+        i += 1;
+    }
+    if (negative) { return Amount { true, amount }; }
+    return Amount { true, -amount };
+}
+
+func parse_row(s: string) : Row {
+    let i = 0;
+    let tab = -1;
+    while (i < len(s)) {
+        if (char_at(s, i) == "\t") {
+            if (tab != -1) { return Row { false, "", 0 }; }
+            tab = i;
+        }
+        i += 1;
+    }
+    if (tab <= 0) { return Row { false, "", 0 }; }
+    let result = parse_amount(substr(s, tab + 1, len(s) - tab - 1));
+    if (!result.ok) { return Row { false, "", 0 }; }
+    return Row { true, substr(s, 0, tab), result.value };
+}

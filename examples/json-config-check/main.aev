@@ -1,0 +1,81 @@
+import "check.aev" as config;
+
+func run_config_check(path: string) {
+    let handle = file_open(path);
+    if (handle == 0) {
+        stderr_line(f"config: cannot open {path}");
+        exit(2);
+    }
+
+    // Merge adjacent runs in powers of two to avoid repeated whole-tail copies.
+    let buckets = new string[13];
+    let slot = 0;
+    while (slot < 13) {
+        buckets[slot] = "";
+        slot += 1;
+    }
+    let lines = 0;
+    let bytes = 0;
+    while (true) {
+        let line = file_next(handle, 65536);
+        let status = file_status(handle);
+        if (status == 1) { break; }
+        if (status == 3) {
+            file_close(handle);
+            stderr_line("config: a line exceeds 65536 bytes");
+            exit(2);
+        }
+        if (status != 0) {
+            file_close(handle);
+            stderr_line("config: read error");
+            exit(2);
+        }
+
+        let separator = 0;
+        if (lines > 0) { separator = 1; }
+        if (lines == 4096 || bytes > 262144 - len(line) - separator) {
+            file_close(handle);
+            stderr_line("config: exceeds 262144 bytes or 4096 lines");
+            exit(2);
+        }
+        bytes += len(line) + separator;
+
+        let piece = line;
+        if (lines > 0) { piece = "\n" + piece; }
+        let count = lines;
+        let level = 0;
+        while (count % 2 == 1) {
+            piece = buckets[level] + piece;
+            buckets[level] = "";
+            level += 1;
+            count = count / 2;
+        }
+        buckets[level] = piece;
+        lines += 1;
+    }
+
+    if (!file_close(handle)) {
+        stderr_line("config: cannot close input");
+        exit(2);
+    }
+
+    let source = "";
+    let level = 12;
+    while (level >= 0) {
+        source = source + buckets[level];
+        level -= 1;
+    }
+    let result = config.check_config(source);
+    if (!result.ok) {
+        let message = config.config_error_message(result.error);
+        stderr_line(f"config: byte {result.offset}: {message}");
+        exit(1);
+    }
+    print "valid";
+}
+
+if (argc() != 1) {
+    stderr_line("Usage: json_config_check <config.json>");
+    exit(2);
+}
+run_config_check(arg(0));
