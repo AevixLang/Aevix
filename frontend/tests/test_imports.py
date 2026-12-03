@@ -7,6 +7,7 @@ missing modules, name conflicts across files, rejection of nested imports,
 the reserved std: prefix, package resolution via aevix.lock, project lib/,
 and AEVIX_PATH. Full pipeline except the explicitly frontend-only cases.
 """
+from llvm_support import llc_object_args
 import json
 import os
 import shutil
@@ -65,7 +66,7 @@ def full_program(project_dir, main_name="main.aev"):
                         capture_output=True, text=True)
     assert oc.returncode == 0, oc.stderr
     obj = os.path.join(project_dir, "out.o")
-    lc = subprocess.run([LLC, "-filetype=obj", opt_ll, "-o", obj],
+    lc = subprocess.run(llc_object_args(LLC, opt_ll, obj),
                         capture_output=True, text=True)
     assert lc.returncode == 0, lc.stderr
     exe = os.path.join(project_dir, "prog")

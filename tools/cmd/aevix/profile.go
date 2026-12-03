@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,7 +25,7 @@ func (profile profileOptions) optimizeArgs(args []string) []string {
 	return args
 }
 
-func linkInstrumented(args []string) error {
+func linkInstrumented(stdout io.Writer, args []string) error {
 	// The profile runtime must match the LLVM version that produced the counters.
 	opt, err := findLLVMTool("opt")
 	if err != nil {
@@ -54,5 +55,5 @@ func linkInstrumented(args []string) error {
 		}
 		args = append([]string{"-isysroot", sdk}, args...)
 	}
-	return runTool(clang, args...)
+	return runToolOutput(stdout, clang, args...)
 }

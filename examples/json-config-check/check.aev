@@ -1,0 +1,23 @@
+import "std:json";
+
+struct ConfigCheck {
+    ok: bool,
+    offset: int,
+    error: int
+}
+
+func check_config(source: string) : ConfigCheck {
+    let result = json_validate_object(source);
+    return ConfigCheck { result.ok, result.offset, result.error };
+}
+
+func config_error_message(code: int) : string {
+    if (code == 1) { return "unexpected structural token"; }
+    if (code == 2) { return "invalid string"; }
+    if (code == 3) { return "invalid number"; }
+    if (code == 4) { return "trailing data"; }
+    if (code == 5) { return "nesting limit exceeded"; }
+    if (code == 6) { return "JSON input limit exceeded"; }
+    if (code == 7) { return "configuration root must be an object"; }
+    return "invalid JSON";
+}

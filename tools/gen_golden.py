@@ -62,7 +62,11 @@ def build_and_run(src):
         if oc.returncode != 0:
             return oc.returncode, [], oc.stderr
         obj = os.path.join(workdir, "out.o")
-        lc = subprocess.run([LLC, "-filetype=obj", opt_ll, "-o", obj],
+        llc_args = [LLC, "-filetype=obj"]
+        if sys.platform.startswith("linux"):
+            llc_args.append("-relocation-model=pic")
+        llc_args.extend([opt_ll, "-o", obj])
+        lc = subprocess.run(llc_args,
                             capture_output=True, text=True)
         if lc.returncode != 0:
             return lc.returncode, [], lc.stderr

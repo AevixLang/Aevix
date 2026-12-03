@@ -274,6 +274,7 @@ func map_int_int_count(m: MapIntInt) : int { return m.size; }
 func map_int_int_length(m: MapIntInt) : int { return m.size; }
 
 func map_int_int_keys(m: MapIntInt) : int[] {
+    if (m.size == 0) { let empty: int[] = []; return empty; }
     let out = new int[m.size];
     let i = 0;
     while (i < m.size) { out[i] = m.keys[i]; i = i + 1; }
@@ -281,6 +282,7 @@ func map_int_int_keys(m: MapIntInt) : int[] {
 }
 
 func map_int_int_values(m: MapIntInt) : int[] {
+    if (m.size == 0) { let empty: int[] = []; return empty; }
     let out = new int[m.size];
     let i = 0;
     while (i < m.size) { out[i] = m.vals[i]; i = i + 1; }
@@ -453,6 +455,7 @@ func map_str_int_count(m: MapStrInt) : int { return m.size; }
 func map_str_int_length(m: MapStrInt) : int { return m.size; }
 
 func map_str_int_keys(m: MapStrInt) : string[] {
+    if (m.size == 0) { let empty: string[] = []; return empty; }
     let out = new string[m.size];
     let i = 0;
     while (i < m.size) { out[i] = m.keys[i]; i = i + 1; }
@@ -460,6 +463,7 @@ func map_str_int_keys(m: MapStrInt) : string[] {
 }
 
 func map_str_int_values(m: MapStrInt) : int[] {
+    if (m.size == 0) { let empty: int[] = []; return empty; }
     let out = new int[m.size];
     let i = 0;
     while (i < m.size) { out[i] = m.vals[i]; i = i + 1; }
@@ -587,6 +591,7 @@ func set_int_count(s: SetInt) : int { return s.size; }
 func set_int_length(s: SetInt) : int { return s.size; }
 
 func set_int_items(s: SetInt) : int[] {
+    if (s.size == 0) { let empty: int[] = []; return empty; }
     let out = new int[s.size];
     let i = 0;
     while (i < s.size) { out[i] = s.items[i]; i = i + 1; }
@@ -715,6 +720,7 @@ func set_str_count(s: SetStr) : int { return s.size; }
 func set_str_length(s: SetStr) : int { return s.size; }
 
 func set_str_items(s: SetStr) : string[] {
+    if (s.size == 0) { let empty: string[] = []; return empty; }
     let out = new string[s.size];
     let i = 0;
     while (i < s.size) { out[i] = s.items[i]; i = i + 1; }
