@@ -35,6 +35,14 @@ func (profile profileOptions) optimizeArgs(args []string) []string {
 }
 
 func linkInstrumented(stdout io.Writer, args []string) error {
+	if installed() {
+		driver, flags, err := nativeLinker()
+		if err != nil {
+			return err
+		}
+		flags = append(flags, "-fprofile-generate")
+		return runToolOutput(stdout, driver, append(flags, args...)...)
+	}
 	// The profile runtime must match the LLVM version that produced the counters.
 	opt, err := findLLVMTool("opt")
 	if err != nil {

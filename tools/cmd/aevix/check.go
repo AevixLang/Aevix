@@ -22,7 +22,7 @@ func checkSource(source string) error {
 	if err := runFrontend(sourcePath, astPath, io.Discard); err != nil {
 		return fmt.Errorf("parse stage: %w", err)
 	}
-	sema := checkNativeComponent("aevix-sema")
+	sema := nativeComponent("aevix-sema")
 	if err := runTool(sema, astPath, sourcePath); err != nil {
 		return fmt.Errorf("sema stage: %w", err)
 	}
