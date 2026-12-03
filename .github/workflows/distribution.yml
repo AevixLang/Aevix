@@ -1,0 +1,135 @@
+name: Native distribution
+
+on:
+  pull_request:
+    branches: [dev, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-26
+            target: darwin-arm64
+          - os: ubuntu-24.04
+            target: linux-amd64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    env:
+      TARGET: ${{ matrix.target }}
+      VERSION: 0.10.0-ci
+      BUILD_DIR: ${{ runner.temp }}/aevix-native-dist
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: tools/go.mod
+          cache: false
+      - name: Set up Apple build dependencies
+        if: runner.os == 'macOS'
+        run: |
+          set -eu
+          brew install llvm nlohmann-json
+          echo "LLVM_PREFIX=$(brew --prefix llvm)" >> "$GITHUB_ENV"
+          echo "SDKROOT=$(xcrun --show-sdk-path)" >> "$GITHUB_ENV"
+      - name: Set up Linux build dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y build-essential ca-certificates cmake curl gnupg nlohmann-json3-dev patchelf
+          key="$RUNNER_TEMP/llvm-archive-key.asc"
+          curl --fail --silent --show-error --location https://apt.llvm.org/llvm-snapshot.gpg.key --output "$key"
+          expected=6084F3CF814B57C1CF12EFD515CF4D18AF4F7421
+          actual="$(gpg --batch --show-keys --with-colons "$key" | awk -F: '$1 == "pub" { primary = 1; next } $1 == "fpr" && primary { print $10; primary = 0 }')"
+          test "$actual" = "$expected"
+          sudo install -m 0644 "$key" /usr/share/keyrings/aevix-llvm-archive.asc
+          echo 'deb [signed-by=/usr/share/keyrings/aevix-llvm-archive.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-23 main' | sudo tee /etc/apt/sources.list.d/aevix-llvm.list >/dev/null
+          sudo apt-get update
+          sudo apt-get install -y clang-23 llvm-23-dev lld-23 libclang-rt-23-dev
+          echo "LLVM_PREFIX=/usr/lib/llvm-23" >> "$GITHUB_ENV"
+      - name: Verify source then package the native toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$("$LLVM_PREFIX/bin/llvm-config" --version | cut -d. -f1)" = 23
+          if [ "$RUNNER_OS" = macOS ]; then
+            export PATH="$PATH:$LLVM_PREFIX/bin"
+            license=(
+              "LLVM.txt=$LLVM_PREFIX/LICENSE.TXT"
+              "Z3.txt=$(brew --prefix z3)/LICENSE.txt"
+              "Zstd.txt=$(brew --prefix zstd)/LICENSE"
+              "nlohmann-json.txt=$(brew --prefix nlohmann-json)/LICENSE.MIT"
+            )
+          else
+            export PATH="$LLVM_PREFIX/bin:$PATH"
+            license=(
+              "LLVM.txt=/usr/share/doc/llvm-23/copyright"
+              "Clang.txt=/usr/share/doc/clang-23/copyright"
+              "lld.txt=/usr/share/doc/lld-23/copyright"
+              "Compiler-RT.txt=/usr/share/doc/libclang-rt-23-dev/copyright"
+              "nlohmann-json.txt=/usr/share/doc/nlohmann-json3-dev/copyright"
+            )
+          fi
+          export CMAKE_BUILD_PARALLEL_LEVEL=3
+          mkdir -p "$BUILD_DIR"
+          tools/check-compiler.sh "$RUNNER_TEMP/compiler"
+          args=()
+          for notice in "${license[@]}"; do args+=(--license "$notice"); done
+          python3 tools/distribution/build_bundle.py --llvm-prefix "$LLVM_PREFIX" --version "$VERSION" \
+            --output "$BUILD_DIR/aevix-$VERSION-$TARGET.tar.gz" "${args[@]}"
+          (cd tools && go build -trimpath -o "$BUILD_DIR/aevix-install-$TARGET" ./cmd/aevix-install)
+      - name: Upload candidate package
+        uses: actions/upload-artifact@v6
+        with:
+          name: native-package-${{ matrix.target }}
+          path: ${{ env.BUILD_DIR }}/
+          compression-level: 0
+          if-no-files-found: error
+
+  install:
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-26
+            target: darwin-arm64
+          - os: ubuntu-24.04
+            target: linux-amd64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      TARGET: ${{ matrix.target }}
+      VERSION: 0.10.0-ci
+      BUILD_DIR: ${{ runner.temp }}/aevix-native-dist
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/distribution/check_installed.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: native-package-${{ matrix.target }}
+          path: ${{ env.BUILD_DIR }}
+      - name: Verify package in an independent install job
+        shell: bash
+        run: |
+          set -euo pipefail
+          bundle="$BUILD_DIR/aevix-$VERSION-$TARGET.tar.gz"
+          installer="$BUILD_DIR/aevix-install-$TARGET"
+          sha=$(cut -d ' ' -f1 "$bundle.sha256")
+          chmod +x "$installer"
+          sh tools/distribution/check_installed.sh "$installer" "$bundle" "$sha" "$VERSION"

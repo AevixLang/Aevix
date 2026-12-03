@@ -25,12 +25,22 @@ export HOME XDG_CACHE_HOME PATH
 test "$(aevix --version)" = "Aevix $version"
 aevix doctor
 cat > main.aev <<'AEV'
-import std:math
+import "std:math";
 print 42;
 AEV
 aevix check main.aev
 test "$(aevix run main.aev)" = 42
-aevix build main.aev -o "./hello"
+cat > aevix.toml <<'TOML'
+[package]
+name = "installed_smoke"
+version = "0.1.0"
+[build]
+entry = "main.aev"
+[test]
+files = ["main.aev"]
+TOML
+aevix test
+aevix build -o "./hello"
 test "$(./hello)" = 42
 printf 'print missing;\n' > bad.aev
 if aevix check bad.aev >out.log 2>err.log; then

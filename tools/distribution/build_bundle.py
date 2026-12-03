@@ -204,6 +204,21 @@ def main():
             "\n".join(sorted(lib.name for lib in libs)) + "\n")
         if "LLVM.txt" not in {p.name for p in notices.iterdir()}:
             p.error("supply LLVM notices via --license LLVM.txt=PATH")
+        if system == "linux":
+            # Capture the distro copyright files for every packaged ELF library.
+            for original in sorted(set(libs.values())):
+                try:
+                    package, _, _ = output("dpkg-query", "-S", str(original)).partition(": ")
+                except subprocess.CalledProcessError as error:
+                    raise RuntimeError(f"cannot attribute bundled ELF dependency {original}") from error
+                package = package.split(":")[0]
+                copyright_file = Path("/usr/share/doc") / package / "copyright"
+                if not copyright_file.is_file():
+                    raise RuntimeError(f"missing copyright notice for {package}: {copyright_file}")
+                dest = notices / (package + ".copyright")
+                if not dest.exists():
+                    copy(copyright_file,dest)
+
         if a.stage_only:
             stage.rename(out)
             return
