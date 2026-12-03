@@ -257,6 +257,9 @@ void CodeGenerator::build_conv_runtime() {
     auto char_at_ft = llvm::FunctionType::get(void_ty, {ptr_ty, i32, i32, pp_ty, pp_ty}, false);
     char_at_func = llvm::Function::Create(char_at_ft, llvm::Function::ExternalLinkage, "__aevix_char_at", module.get());
 
+    auto byte_at_ft = llvm::FunctionType::get(i32, {ptr_ty, i32, i32}, false);
+    byte_at_func = llvm::Function::Create(byte_at_ft, llvm::Function::ExternalLinkage, "__aevix_byte_at", module.get());
+
     // __aevix_str_hash(ptr s, i32 len) -> i32 (FNV-1a, non-negative)
     auto str_hash_ft = llvm::FunctionType::get(i32, {ptr_ty, i32}, false);
     str_hash_func = llvm::Function::Create(str_hash_ft, llvm::Function::ExternalLinkage, "__aevix_str_hash", module.get());
@@ -967,7 +970,7 @@ std::string CodeGenerator::expr_type_name(const std::shared_ptr<Expr>& e) {
             {"stderr_line", "bool"},
             {"input", "string"}, {"trim", "string"}, {"contains", "bool"},
             {"startswith", "bool"}, {"endswith", "bool"}, {"char_at", "string"},
-            {"str_hash", "int"}, {"join", "string"}, {"rand", "int"},
+            {"byte_at", "int"}, {"str_hash", "int"}, {"join", "string"}, {"rand", "int"},
             {"sqrt", "float"}, {"sin", "float"}, {"cos", "float"}, {"tan", "float"},
             {"log", "float"}, {"exp", "float"}, {"floor", "float"}, {"ceil", "float"},
             {"to_str", "string"}, {"to_int", "int"}, {"to_float", "float"},
@@ -1882,6 +1885,17 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
             auto rp = builder->CreateLoad(llvm::PointerType::getUnqual(*context), p_out, "ca.rp");
             auto rl = builder->CreateLoad(builder->getInt32Ty(), l_out, "ca.rl");
             return make_string_slice(rp, rl);
+        }
+
+        if (call->callee == "byte_at" && call->args.size() == 2) {
+            auto sv = generate_expr(call->args[0]);
+            auto iv = generate_expr(call->args[1]);
+            if (!sv || !iv) return nullptr;
+            if (!is_string_slice(sv->getType())) error("byte_at() first argument must be a string");
+            if (!iv->getType()->isIntegerTy(32)) error("byte_at() second argument must be an int");
+            auto ptr = builder->CreateExtractValue(sv, 0, "byte_at.ptr");
+            auto len = builder->CreateExtractValue(sv, 1, "byte_at.len");
+            return builder->CreateCall(byte_at_func, {ptr, len, iv}, "byte_at");
         }
 
         // str_hash(s) -> int: stable FNV-1a hash for stdlib map/set keys
