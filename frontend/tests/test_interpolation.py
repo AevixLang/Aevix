@@ -61,7 +61,7 @@ def _run_pipeline(frontend_cmd, code):
             return lc.returncode, [], lc.stderr
 
         exe = os.path.join(workdir, "prog")
-        cl = subprocess.run(["clang", obj, RUNTIME_OBJ, "-o", exe],
+        cl = subprocess.run(["clang", obj, RUNTIME_OBJ, "-lm", "-o", exe],
                             capture_output=True, text=True)
         if cl.returncode != 0:
             return cl.returncode, [], cl.stderr
