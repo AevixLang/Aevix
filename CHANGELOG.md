@@ -17,6 +17,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - A registry reinstall stages and verifies the replacement before changing an installed package or its cache. Package commands preserve build/test settings.
 - `aevix run` preserves program stdout for piping, and legacy whole-file reads reject sizes before narrowing.
+- Empty map and set enumeration returns a typed empty slice instead of attempting a zero-size allocation.
+- Non-void functions must return a value or terminate on every reachable path. Integer division and remainder report division by zero and signed minimum divided by minus one; floating-point behavior is unchanged.
 
 ## [0.8.0] — 2026-12-03
 
