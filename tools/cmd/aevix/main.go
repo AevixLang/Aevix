@@ -535,6 +535,7 @@ type buildOptions struct {
 	source  string
 	stage   string
 	output  string
+	mode    string
 	verbose bool
 	sos     bool
 	profile profileOptions
@@ -550,7 +551,7 @@ func parseBuildFlags(args []string) (buildOptions, error) {
 			options.sos = true
 		case "--profile-generate":
 			options.profile.generate = true
-		case "--profile", "--stage", "-o":
+		case "--profile", "--stage", "--mode", "-o":
 			flag := args[i]
 			if i+1 == len(args) || strings.HasPrefix(args[i+1], "-") {
 				return options, fmt.Errorf("%s requires a value", flag)
@@ -563,6 +564,11 @@ func parseBuildFlags(args []string) (buildOptions, error) {
 				options.output = args[i]
 			} else if flag == "--stage" {
 				options.stage = args[i]
+			} else if flag == "--mode" {
+				if options.mode != "" || (args[i] != "debug" && args[i] != "release") {
+					return options, fmt.Errorf("pass --mode once with debug or release")
+				}
+				options.mode = args[i]
 			} else {
 				path, err := filepath.Abs(args[i])
 				if err != nil {
@@ -582,6 +588,12 @@ func parseBuildFlags(args []string) (buildOptions, error) {
 	}
 	if options.profile.generate && options.profile.use != "" {
 		return options, fmt.Errorf("--profile-generate and --profile cannot be used together")
+	}
+	if options.mode == "debug" {
+		if options.sos || options.profile.generate || options.profile.use != "" || options.stage != "" {
+			return options, fmt.Errorf("--mode debug cannot be combined with SOS, PGO, or --stage")
+		}
+		options.profile.debug = true
 	}
 	return options, nil
 }
@@ -621,7 +633,7 @@ func printUsage() {
 	fmt.Fprintln(os.Stderr, "Commands:")
 	fmt.Fprintln(os.Stderr, "  new <name>               Create a project with source and tests")
 	fmt.Fprintln(os.Stderr, "  check <file.aev>         Check syntax, types, and memory rules")
-	fmt.Fprintln(os.Stderr, "  build [file.aev] [-o path] [-v] [--stage <name>] [--sos] [--profile-generate | --profile <file>]")
+	fmt.Fprintln(os.Stderr, "  build [file.aev] [-o path] [--mode debug|release] [-v] [--stage <name>] [--sos] [--profile-generate | --profile <file>]")
 	fmt.Fprintln(os.Stderr, "  run [file.aev] [-v] [-- args...]    Build and run a source file or manifest entry")
 	fmt.Fprintln(os.Stderr, "  test                    Build and run tests listed in aevix.toml")
 	fmt.Fprintln(os.Stderr, "  selftest [pytest args]  Run the compiler internal test suite")
