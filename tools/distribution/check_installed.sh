@@ -1,14 +1,20 @@
 #!/bin/sh
 # Consume a built archive from a clean directory, never a compiler checkout.
 set -eu
-if [ "$#" -ne 4 ]; then
-    printf '%s\n' 'usage: check_installed.sh INSTALLER ARCHIVE SHA256 VERSION' >&2
+if [ "$#" -lt 4 ] || [ "$#" -gt 5 ]; then
+    printf '%s\n' 'usage: check_installed.sh INSTALLER ARCHIVE SHA256 VERSION [REPORT_FIXTURES_ROOT]' >&2
     exit 2
 fi
 installer=$(cd "$(dirname "$1")" && printf '%s/%s\n' "$(pwd -P)" "$(basename "$1")")
 archive=$(cd "$(dirname "$2")" && printf '%s/%s\n' "$(pwd -P)" "$(basename "$2")")
 hash=$3
 version=$4
+report_root=${5:-}
+if [ -n "$report_root" ]; then
+    report_root=$(cd "$report_root" && pwd -P)
+    report_python=$(command -v python3)
+    test -n "$report_python"
+fi
 t=$(mktemp -d "${TMPDIR:-/tmp}/aevix-consumer.XXXXXXXX")
 t=$(cd "$t" && pwd -P)
 trap 'rm -rf "$t"' EXIT
@@ -50,6 +56,9 @@ fi
 grep -F 'undefined variable' err.log
 test -x "$prefix/bin/aevix-pm"
 test -x "$prefix/bin/aevix-family"
+if [ -n "$report_root" ]; then
+    "$report_python" "$report_root/examples/acceptance/test_report.py"         --aevix "$prefix/bin/aevix" --aevix-pm "$prefix/bin/aevix-pm"
+fi
 "$installer" install --prefix "$prefix" --archive "$archive" --sha256 "$hash" --version "$version"
 "$installer" uninstall --prefix "$prefix"
 test ! -e "$prefix/bin/aevix"

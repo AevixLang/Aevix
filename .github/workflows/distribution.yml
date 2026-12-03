@@ -3,6 +3,8 @@ name: Native distribution
 on:
   pull_request:
     branches: [dev, main]
+  push:
+    branches: [dev, main]
   workflow_dispatch:
 
 permissions:
@@ -23,7 +25,6 @@ jobs:
     env:
       TARGET: ${{ matrix.target }}
       VERSION: 0.10.0-ci
-      BUILD_DIR: ${{ runner.temp }}/aevix-native-dist
     steps:
       - uses: actions/checkout@v6
         with:
@@ -83,6 +84,7 @@ jobs:
             )
           fi
           export CMAKE_BUILD_PARALLEL_LEVEL=3
+          BUILD_DIR="$RUNNER_TEMP/aevix-native-dist"
           mkdir -p "$BUILD_DIR"
           tools/check-compiler.sh "$RUNNER_TEMP/compiler"
           args=()
@@ -94,7 +96,7 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: native-package-${{ matrix.target }}
-          path: ${{ env.BUILD_DIR }}/
+          path: ${{ runner.temp }}/aevix-native-dist/
           compression-level: 0
           if-no-files-found: error
 
@@ -113,23 +115,27 @@ jobs:
     env:
       TARGET: ${{ matrix.target }}
       VERSION: 0.10.0-ci
-      BUILD_DIR: ${{ runner.temp }}/aevix-native-dist
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-          sparse-checkout: tools/distribution/check_installed.sh
+          sparse-checkout: |
+            tools/distribution/check_installed.sh
+            examples/acceptance/test_report.py
+            examples/aevix-report/
+            examples/report-format/
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v7
         with:
           name: native-package-${{ matrix.target }}
-          path: ${{ env.BUILD_DIR }}
+          path: ${{ runner.temp }}/aevix-native-dist
       - name: Verify package in an independent install job
         shell: bash
         run: |
           set -euo pipefail
+          BUILD_DIR="$RUNNER_TEMP/aevix-native-dist"
           bundle="$BUILD_DIR/aevix-$VERSION-$TARGET.tar.gz"
           installer="$BUILD_DIR/aevix-install-$TARGET"
           sha=$(cut -d ' ' -f1 "$bundle.sha256")
           chmod +x "$installer"
-          sh tools/distribution/check_installed.sh "$installer" "$bundle" "$sha" "$VERSION"
+          sh tools/distribution/check_installed.sh "$installer" "$bundle" "$sha" "$VERSION" "$GITHUB_WORKSPACE"
