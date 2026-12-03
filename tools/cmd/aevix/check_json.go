@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 )
@@ -35,14 +34,6 @@ type checkReport struct {
 	SchemaVersion  int               `json:"schema_version"`
 	ColumnEncoding string            `json:"column_encoding"`
 	Diagnostics    []checkDiagnostic `json:"diagnostics"`
-}
-
-func checkNativeComponent(name string) string {
-	path := filepath.Join(rootDir, "backend", "build", name)
-	if runtime.GOOS == "windows" {
-		path += ".exe"
-	}
-	return path
 }
 
 func executeCheck(args []string) int {
@@ -110,7 +101,7 @@ func machineCheck(source string) ([]checkDiagnostic, int) {
 	}
 	var diagnostics []checkDiagnostic
 	for n, stage := range stages {
-		cmd := exec.Command(checkNativeComponent(stage.name), stage.args...)
+		cmd := exec.Command(nativeComponent(stage.name), stage.args...)
 		cmd.Dir = stage.dir
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr

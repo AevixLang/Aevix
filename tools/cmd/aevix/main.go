@@ -24,15 +24,18 @@ func repoRootDir() string {
 	if err != nil {
 		return ""
 	}
-	if resolved, err2 := filepath.EvalSymlinks(exe); err2 == nil {
-		exe = resolved
-	}
-	return filepath.Dir(exe)
+	return executableRoot(exe)
 }
 
 // buildRoot returns the directory holding all per-source build artifacts.
 // Every artifact of a build lives under here, never in the repo root.
 func buildRoot() string {
+	if installed() {
+		if dir, err := os.UserCacheDir(); err == nil {
+			return filepath.Join(dir, "aevix", "build", releaseVersion)
+		}
+		return filepath.Join(os.TempDir(), fmt.Sprintf("aevix-build-%d", os.Getuid()), releaseVersion)
+	}
 	return filepath.Join(os.TempDir(), "aevix-build")
 }
 
@@ -117,12 +120,8 @@ func joinStrings(s []string, sep string) string {
 // All intermediate artifacts are written under buildDirFor(src); the repo
 // root is never touched. `only` re-runs a single pipeline stage.
 func buildProject(srcFile string, verbose bool, only string, sos bool, profile profileOptions, progress io.Writer, isolated bool) (string, error) {
-	backendExe := filepath.Join(rootDir, "backend", "build", "aevix-backend")
-	semaExe := filepath.Join(rootDir, "backend", "build", "aevix-sema")
-	if runtime.GOOS == "windows" {
-		backendExe += ".exe"
-		semaExe += ".exe"
-	}
+	backendExe := nativeComponent("aevix-backend")
+	semaExe := nativeComponent("aevix-sema")
 
 	var absSrc string
 	if filepath.IsAbs(srcFile) {
@@ -137,7 +136,7 @@ func buildProject(srcFile string, verbose bool, only string, sos bool, profile p
 
 	buildDir := buildDirFor(absSrc)
 	if isolated {
-		if err := os.MkdirAll(buildRoot(), 0o755); err != nil {
+		if err := os.MkdirAll(buildRoot(), 0o700); err != nil {
 			return "", err
 		}
 		var err error
@@ -145,7 +144,7 @@ func buildProject(srcFile string, verbose bool, only string, sos bool, profile p
 		if err != nil {
 			return "", err
 		}
-	} else if err := os.MkdirAll(buildDir, 0o755); err != nil {
+	} else if err := os.MkdirAll(buildDir, 0o700); err != nil {
 		return "", err
 	}
 
@@ -178,7 +177,7 @@ func benchSource(src, backendExe, semaExe string) ([]stageResult, error) {
 		absSrc = filepath.Join(workDir, src)
 	}
 	buildDir := buildDirFor(absSrc)
-	if err := os.MkdirAll(buildDir, 0o755); err != nil {
+	if err := os.MkdirAll(buildDir, 0o700); err != nil {
 		return nil, err
 	}
 	astPath := filepath.Join(buildDir, "ast.json")
@@ -219,6 +218,9 @@ func timingLine(res []stageResult) string {
 // saveBenchRow appends one dated row of build timings to notes/benchmarks.md.
 func saveBenchRow(src string, res []stageResult) {
 	path := filepath.Join(rootDir, "notes", "benchmarks.md")
+	if installed() {
+		path = filepath.Join(filepath.Dir(buildRoot()), "benchmarks.md")
+	}
 	header := "# Aevix build benchmarks\n\nBaseline recorded by `aevix bench`.\n\n| date | source | parse | sema | backend | opt | llc | link |\n|---|---|---|---|---|---|---|---|\n"
 	var existing string
 	if data, err := os.ReadFile(path); err == nil {
@@ -245,20 +247,19 @@ func saveBenchRow(src string, res []stageResult) {
 // bench runs the pipeline on a small and a large source, prints per-stage
 // timings and records them in notes/benchmarks.md (Git-ignored, local).
 func bench() {
-	backendExe := filepath.Join(rootDir, "backend", "build", "aevix-backend")
-	semaExe := filepath.Join(rootDir, "backend", "build", "aevix-sema")
-	if runtime.GOOS == "windows" {
-		backendExe += ".exe"
-		semaExe += ".exe"
-	}
+	backendExe := nativeComponent("aevix-backend")
+	semaExe := nativeComponent("aevix-sema")
 
 	smallSrc := filepath.Join(rootDir, "examples", "quick_start.aev")
+	if installed() {
+		smallSrc = filepath.Join(rootDir, "share", "aevix", "examples", "quick_start.aev")
+	}
 	if _, err := os.Stat(smallSrc); err != nil {
 		fmt.Println("❌ bench failed: examples/quick_start.aev not found")
 		os.Exit(1)
 	}
 	synth := filepath.Join(buildRoot(), "_bench_synthetic.aev")
-	if err := os.MkdirAll(buildRoot(), 0o755); err != nil {
+	if err := os.MkdirAll(buildRoot(), 0o700); err != nil {
 		fmt.Println("❌ bench failed:", err)
 		os.Exit(1)
 	}
@@ -279,7 +280,11 @@ func bench() {
 		fmt.Printf("%-26s %s\n", spec.label, timingLine(res))
 		saveBenchRow(spec.label, res)
 	}
-	fmt.Println("📈 Baseline saved to notes/benchmarks.md")
+	if installed() {
+		fmt.Println("📈 Baseline saved to", filepath.Join(filepath.Dir(buildRoot()), "benchmarks.md"))
+	} else {
+		fmt.Println("📈 Baseline saved to notes/benchmarks.md")
+	}
 }
 
 // makeStages returns the build pipeline stages for a source file.
@@ -315,10 +320,14 @@ func makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe s
 			return runLLVMTool(progress, "llc", append(args, optPath, "-o", objPath)...)
 		}},
 		{"link", func() error {
-			runtimeObj := filepath.Join(rootDir, "backend", "build", "runtime.o")
+			runtimeObj := nativeComponent("runtime.o")
 			args := []string{objPath, runtimeObj, "-lm", "-o", progOut}
 			if !profile.generate {
-				return runToolOutput(progress, "clang", args...)
+				driver, flags, err := nativeLinker()
+				if err != nil {
+					return err
+				}
+				return runToolOutput(progress, driver, append(flags, args...)...)
 			}
 			return linkInstrumented(progress, args)
 		}},
@@ -333,11 +342,11 @@ func venvPython() string {
 }
 
 func runFrontend(src, out string, stdout io.Writer) error {
-	feExe := filepath.Join(rootDir, "backend", "build", "aevix-frontend")
-	if runtime.GOOS == "windows" {
-		feExe += ".exe"
-	}
+	feExe := nativeComponent("aevix-frontend")
 	if _, err := os.Stat(feExe); err != nil {
+		if installed() {
+			return fmt.Errorf("cannot use installed native frontend %s: %w (run aevix doctor)", feExe, err)
+		}
 		return fmt.Errorf("cannot use native frontend %s: %w (run python3 bootstrap.py)", feExe, err)
 	}
 	cmd := exec.Command(feExe, src, "-o", out)
@@ -374,6 +383,9 @@ func runLLVMTool(stdout io.Writer, name string, args ...string) error {
 }
 
 func findLLVMTool(name string) (string, error) {
+	if installed() {
+		return bundledLLVMTool(name)
+	}
 	if path, err := exec.LookPath(name); err == nil {
 		return path, nil
 	}
@@ -456,6 +468,26 @@ func main() {
 	cmd := args[0]
 	cmdArgs := args[1:]
 
+	if cmd == "--version" || cmd == "version" || cmd == "doctor" {
+		if len(cmdArgs) != 0 {
+			fmt.Fprintln(os.Stderr, "Usage: aevix", cmd)
+			os.Exit(1)
+		}
+		if cmd != "doctor" {
+			fmt.Println("Aevix", releaseVersion)
+		} else if err := printDoctor(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if installed() {
+		if _, err := readInstallLayout(rootDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	}
+
 	switch cmd {
 	case "new":
 		if err := executeNew(cmdArgs); err != nil {
@@ -496,6 +528,10 @@ func main() {
 			os.Exit(1)
 		}
 	case "selftest":
+		if installed() {
+			fmt.Fprintln(os.Stderr, "aevix selftest is for a source checkout; use aevix test for installed projects")
+			os.Exit(1)
+		}
 		python := venvPython()
 		if _, err := os.Stat(python); err != nil {
 			fmt.Fprintln(os.Stderr, "venv not found. Please run `python bootstrap.py` first")
@@ -626,6 +662,7 @@ func printUsage() {
 	fmt.Fprintln(os.Stderr, "Usage: aevix <command> [arguments]")
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "Commands:")
+	fmt.Fprintln(os.Stderr, "  --version | doctor      Show version or check the compiler installation")
 	fmt.Fprintln(os.Stderr, "  new <name>               Create a project with source and tests")
 	fmt.Fprintln(os.Stderr, "  check [file.aev] [--format json]   Check a file or manifest entry")
 	fmt.Fprintln(os.Stderr, "  build [file.aev] [-o path] [--mode debug|release] [-v] [--stage <name>] [--sos] [--profile-generate | --profile <file>]")
