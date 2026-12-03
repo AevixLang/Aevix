@@ -457,6 +457,11 @@ func main() {
 	cmdArgs := args[1:]
 
 	switch cmd {
+	case "new":
+		if err := executeNew(cmdArgs); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	case "build":
 		options, err := parseBuildFlags(cmdArgs)
 		if err != nil {
@@ -614,6 +619,7 @@ func printUsage() {
 	fmt.Fprintln(os.Stderr, "Usage: aevix <command> [arguments]")
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "Commands:")
+	fmt.Fprintln(os.Stderr, "  new <name>               Create a project with source and tests")
 	fmt.Fprintln(os.Stderr, "  check <file.aev>         Check syntax, types, and memory rules")
 	fmt.Fprintln(os.Stderr, "  build [file.aev] [-o path] [-v] [--stage <name>] [--sos] [--profile-generate | --profile <file>]")
 	fmt.Fprintln(os.Stderr, "  run [file.aev] [-v] [-- args...]    Build and run a source file or manifest entry")
