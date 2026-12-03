@@ -149,35 +149,140 @@ func fileExists(p string) bool {
 	return err == nil && !st.IsDir()
 }
 
-// writeManifest emits aevix.toml in a fixed, canonical layout so repeated runs
-// produce byte-identical output (reviewable diffs, no churn).
-func writeManifest(root string, m *Manifest) error {
-	var b strings.Builder
-	b.WriteString("[package]\n")
-	b.WriteString(fmt.Sprintf("name = %s\n", quote(m.Name)))
-	b.WriteString(fmt.Sprintf("version = %s\n", quote(m.Version)))
-	b.WriteString("\n[dependencies]\n")
-	for _, name := range sortedKeys(m.Deps) {
-		d := m.Deps[name]
-		var parts []string
-		if d.Path != "" {
-			parts = append(parts, fmt.Sprintf("path = %s", quote(d.Path)))
+// manifestSyntax strips an inline comment without interpreting quoted values.
+func manifestSyntax(raw string) string {
+	var quote rune
+	escaped := false
+	for i, r := range raw {
+		if quote != 0 {
+			if escaped {
+				escaped = false
+			} else if quote == '"' && r == '\\' {
+				escaped = true
+			} else if r == quote {
+				quote = 0
+			}
+			continue
 		}
-		if d.Git != "" {
-			parts = append(parts, fmt.Sprintf("git = %s", quote(d.Git)))
+		if r == '"' || r == '\'' {
+			quote = r
+		} else if r == '#' {
+			return strings.TrimSpace(raw[:i])
 		}
-		if d.Registry != "" {
-			parts = append(parts, fmt.Sprintf("registry = %s", quote(d.Registry)))
-		}
-		if d.Version != "" {
-			parts = append(parts, fmt.Sprintf("version = %s", quote(d.Version)))
-		}
-		if d.Rev != "" {
-			parts = append(parts, fmt.Sprintf("rev = %s", quote(d.Rev)))
-		}
-		b.WriteString(fmt.Sprintf("%s = { %s }\n", name, strings.Join(parts, ", ")))
 	}
-	return os.WriteFile(filepath.Join(root, manifestName), []byte(b.String()), 0o644)
+	return strings.TrimSpace(raw)
+}
+
+func manifestSection(line string) (string, bool) {
+	if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+		return strings.TrimSpace(line[1 : len(line)-1]), true
+	}
+	return "", false
+}
+
+func dependencyLine(name string, d Dep) string {
+	var parts []string
+	if d.Path != "" {
+		parts = append(parts, fmt.Sprintf("path = %s", quote(d.Path)))
+	}
+	if d.Git != "" {
+		parts = append(parts, fmt.Sprintf("git = %s", quote(d.Git)))
+	}
+	if d.Registry != "" {
+		parts = append(parts, fmt.Sprintf("registry = %s", quote(d.Registry)))
+	}
+	if d.Version != "" {
+		parts = append(parts, fmt.Sprintf("version = %s", quote(d.Version)))
+	}
+	if d.Rev != "" {
+		parts = append(parts, fmt.Sprintf("rev = %s", quote(d.Rev)))
+	}
+	return fmt.Sprintf("%s = { %s }", name, strings.Join(parts, ", "))
+}
+
+// writeManifest only updates the dependency rows owned by aevix-pm. Project
+// settings, comments, other tables, and unchanged dependency rows are kept
+// verbatim, rather than round-tripped through the package manager's TOML subset.
+func writeManifest(root string, m *Manifest) error {
+	path := filepath.Join(root, manifestName)
+	data, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	eol := "\n"
+	if strings.Contains(string(data), "\r\n") {
+		eol = "\r\n"
+	}
+	var out strings.Builder
+	seen := map[string]bool{}
+	flush := func() {
+		for _, name := range sortedKeys(m.Deps) {
+			if !seen[name] {
+				if out.Len() != 0 && !strings.HasSuffix(out.String(), "\n") {
+					out.WriteString(eol)
+				}
+				out.WriteString(dependencyLine(name, m.Deps[name]) + eol)
+				seen[name] = true
+			}
+		}
+	}
+	if os.IsNotExist(err) {
+		fmt.Fprintf(&out, "[package]%sname = %s%sversion = %s%s%s[dependencies]%s",
+			eol, quote(m.Name), eol, quote(m.Version), eol, eol, eol)
+		flush()
+		return os.WriteFile(path, []byte(out.String()), 0o644)
+	}
+	haveDependencies := false
+	inDependencies := false
+	for _, raw := range strings.SplitAfter(string(data), "\n") {
+		syntax := manifestSyntax(raw)
+		if section, ok := manifestSection(syntax); ok {
+			if inDependencies {
+				flush()
+			}
+			inDependencies = section == "dependencies"
+			if inDependencies {
+				if haveDependencies {
+					return fmt.Errorf("duplicate [dependencies] in %s", manifestName)
+				}
+				haveDependencies = true
+			}
+			out.WriteString(raw)
+			continue
+		}
+		if inDependencies {
+			key, value, found := cut(syntax, "=")
+			key = strings.TrimSpace(key)
+			previous, known := parseInlineTable(strings.TrimSpace(value))
+			next, retain := m.Deps[key]
+			if found && !known && retain {
+				return fmt.Errorf("unable to edit unsupported dependency declaration for %q", key)
+			}
+			if found && known {
+				if retain {
+					if previous == next {
+						out.WriteString(raw)
+					} else {
+						out.WriteString(dependencyLine(key, next) + eol)
+					}
+					seen[key] = true
+				}
+				continue
+			}
+		}
+		out.WriteString(raw)
+	}
+	if !haveDependencies {
+		if out.Len() != 0 {
+			if !strings.HasSuffix(out.String(), "\n") {
+				out.WriteString(eol)
+			}
+			out.WriteString(eol)
+		}
+		out.WriteString("[dependencies]" + eol)
+	}
+	flush()
+	return os.WriteFile(path, []byte(out.String()), 0o644)
 }
 
 // writeLock emits aevix.lock as indented JSON with sorted dependency keys, so
@@ -219,12 +324,12 @@ func readManifest(root string) (*Manifest, error) {
 	m := &Manifest{Deps: map[string]Dep{}}
 	section := ""
 	for _, raw := range strings.Split(string(data), "\n") {
-		line := strings.TrimSpace(raw)
+		line := manifestSyntax(raw)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
-			section = strings.TrimSpace(line[1 : len(line)-1])
+		if name, ok := manifestSection(line); ok {
+			section = name
 			continue
 		}
 		key, val, ok := cut(line, "=")
@@ -419,10 +524,7 @@ func cmdAdd(args []string) error {
 			return err
 		}
 		m.Deps[name] = Dep{Git: gitURL, Version: version, Rev: rev}
-		if err := writeManifest(root, m); err != nil {
-			return err
-		}
-		if err := recomputeLock(root, m); err != nil {
+		if err := saveDependencyChange(root, m, name, nil); err != nil {
 			return err
 		}
 		// populate shared cache (best-effort)
@@ -481,29 +583,7 @@ func cmdAdd(args []string) error {
 			if err := httpFetchTarball(registry, name, bestStr, target); err != nil {
 				return fmt.Errorf("fetch registry package: %w", err)
 			}
-			finalVer := bestStr
-			if dv := detectVersion(target); dv != "0.0.0" {
-				finalVer = dv
-			}
-			m.Deps[name] = Dep{Path: filepath.ToSlash(filepath.Join("lib", name)), Registry: registry, Version: version}
-			if err := writeManifest(root, m); err != nil {
-				return err
-			}
-			l := &Lock{Name: m.Name, Version: m.Version, Dependencies: map[string]LockDep{}}
-			for _, n := range sortedKeys(m.Deps) {
-				d := m.Deps[n]
-				ld := LockDep{Version: d.Version, Path: d.Path}
-				if d.Registry != "" {
-					ld.Version = finalVer
-					ld.Source = "registry+" + registryScheme(registry) + "+" + registry
-					ld.Rev = bestStr
-					if cs, err := checksumDir(target); err == nil {
-						ld.Checksum = cs
-					}
-				}
-				l.Dependencies[n] = ld
-			}
-			if err := writeLock(root, l); err != nil {
+			if err := recordRegistryAdd(root, m, name, version, bestStr, registry, "registry+"+registryScheme(registry)+"+"+registry, target); err != nil {
 				return err
 			}
 			fmt.Printf("Added %s (%s) from registry %s -> lib/%s\n", name, bestStr, registry, name)
@@ -555,30 +635,7 @@ func cmdAdd(args []string) error {
 		if err := copyTree(versionDir, target); err != nil {
 			return fmt.Errorf("materialize registry package: %w", err)
 		}
-		finalVer := bestStr
-		if dv := detectVersion(versionDir); dv != "0.0.0" {
-			finalVer = dv
-		}
-		m.Deps[name] = Dep{Path: filepath.ToSlash(filepath.Join("lib", name)), Registry: absReg, Version: version}
-		if err := writeManifest(root, m); err != nil {
-			return err
-		}
-		// lock entry
-		l := &Lock{Name: m.Name, Version: m.Version, Dependencies: map[string]LockDep{}}
-		for _, n := range sortedKeys(m.Deps) {
-			d := m.Deps[n]
-			ld := LockDep{Version: d.Version, Path: d.Path}
-			if d.Registry != "" {
-				ld.Version = finalVer
-				ld.Source = "registry+file+" + absReg
-				ld.Rev = bestStr
-				if cs, err := checksumDir(versionDir); err == nil {
-					ld.Checksum = cs
-				}
-			}
-			l.Dependencies[n] = ld
-		}
-		if err := writeLock(root, l); err != nil {
+		if err := recordRegistryAdd(root, m, name, version, bestStr, absReg, "registry+file+"+absReg, target); err != nil {
 			return err
 		}
 		fmt.Printf("Added %s (%s) from registry %s -> lib/%s\n", name, bestStr, absReg, name)
@@ -603,14 +660,28 @@ func cmdAdd(args []string) error {
 		rel = abs
 	}
 	m.Deps[name] = Dep{Path: rel, Version: version}
-	if err := writeManifest(root, m); err != nil {
-		return err
-	}
-	if err := recomputeLock(root, m); err != nil {
+	if err := saveDependencyChange(root, m, name, nil); err != nil {
 		return err
 	}
 	fmt.Printf("Added %s (%s) -> %s\n", name, version, rel)
 	return nil
+}
+
+// recordRegistryAdd pins the content actually materialized for this one dep.
+func recordRegistryAdd(root string, m *Manifest, name, versionRange, revision, registry, source, target string) error {
+	checksum, err := checksumDir(target)
+	if err != nil {
+		return fmt.Errorf("checksum for %s: %w", name, err)
+	}
+	version := revision
+	if declared := detectVersion(target); declared != "0.0.0" {
+		version = declared
+	}
+	path := filepath.ToSlash(filepath.Join("lib", name))
+	m.Deps[name] = Dep{Path: path, Registry: registry, Version: versionRange}
+	return saveDependencyChange(root, m, name, &LockDep{
+		Path: path, Version: version, Rev: revision, Source: source, Checksum: checksum,
+	})
 }
 
 // resolveDepDir validates a dependency directory and returns its absolute path.
@@ -656,9 +727,7 @@ func detectVersion(dir string) string {
 	return "0.0.0"
 }
 
-// recomputeLock rebuilds aevix.lock from the manifest. Every dependency is
-// resolved to a pinned entry, so the lock is always a pure function of the
-// manifest plus the paths on disk — reproducible and diff-stable.
+// resolveLockVersion chooses a version for a local path dependency.
 func resolveLockVersion(root string, d Dep) string {
 	p := d.Path
 	if !filepath.IsAbs(p) {
@@ -678,14 +747,34 @@ func resolveLockVersion(root string, d Dep) string {
 	return v
 }
 
-func recomputeLock(root string, m *Manifest) error {
+// buildLock keeps existing pins unless the command explicitly refreshes them.
+// A registry add supplies a newly verified pin; generic refresh must never
+// replace an existing registry pin with a path-only entry.
+func buildLock(root string, m *Manifest, refresh func(string) bool, overrideName string, override *LockDep) (*Lock, error) {
+	previous, err := readLock(root)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, fmt.Errorf("cannot read %s: %w", lockName, err)
+	}
 	l := &Lock{Name: m.Name, Version: m.Version, Dependencies: map[string]LockDep{}}
 	for _, name := range sortedKeys(m.Deps) {
+		if name == overrideName && override != nil {
+			l.Dependencies[name] = *override
+			continue
+		}
 		d := m.Deps[name]
+		if previous != nil {
+			if ld, ok := previous.Dependencies[name]; ok && (d.Registry != "" || !refresh(name)) {
+				l.Dependencies[name] = ld
+				continue
+			}
+		}
+		if d.Registry != "" {
+			return nil, fmt.Errorf("registry dependency %s is missing from %s; re-add it with --registry", name, lockName)
+		}
 		if d.Git != "" {
 			ld, err := resolveGitLock(root, name, d)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			l.Dependencies[name] = ld
 			continue
@@ -694,6 +783,17 @@ func recomputeLock(root string, m *Manifest) error {
 			Version: resolveLockVersion(root, d),
 			Path:    d.Path,
 		}
+	}
+	return l, nil
+}
+
+func saveDependencyChange(root string, m *Manifest, name string, override *LockDep) error {
+	l, err := buildLock(root, m, func(candidate string) bool { return candidate == name }, name, override)
+	if err != nil {
+		return err
+	}
+	if err := writeManifest(root, m); err != nil {
+		return err
 	}
 	return writeLock(root, l)
 }
@@ -715,10 +815,7 @@ func cmdRemove(args []string) error {
 		return fmt.Errorf("dependency %q is not declared in %s", name, manifestName)
 	}
 	delete(m.Deps, name)
-	if err := writeManifest(root, m); err != nil {
-		return err
-	}
-	if err := recomputeLock(root, m); err != nil {
+	if err := saveDependencyChange(root, m, name, nil); err != nil {
 		return err
 	}
 	fmt.Printf("Removed %s\n", name)
@@ -753,7 +850,7 @@ func cmdList(args []string) error {
 	return nil
 }
 
-// cmdInstall materializes every git dependency pinned in aevix.lock. It never
+// cmdInstall materializes every remote dependency pinned in aevix.lock. It never
 // re-resolves versions: the lock is the contract, so an install on another
 // machine produces the same source tree.
 func cmdInstall(args []string) error {
@@ -774,13 +871,21 @@ func cmdInstall(args []string) error {
 		if dep.Source == "" {
 			continue
 		}
-		target := dep.Path
-		if target == "" {
-			target = filepath.ToSlash(filepath.Join("lib", name))
+		target, abs, vendored, err := lockedInstallDestination(root, name, dep.Path)
+		if err != nil {
+			return fmt.Errorf("install %s: %w", name, err)
 		}
-		abs := target
-		if !filepath.IsAbs(abs) {
-			abs = filepath.Join(root, abs)
+		if vendored {
+			if info, err := os.Stat(abs); err != nil || !info.IsDir() {
+				return fmt.Errorf("install %s: missing vendored package", name)
+			}
+			if dep.Checksum != "" {
+				if err := verifyRegistryChecksum(abs, dep.Checksum); err != nil {
+					return fmt.Errorf("install %s: %w", name, err)
+				}
+			}
+			installed++
+			continue
 		}
 		if strings.HasPrefix(dep.Source, "git+") {
 			url := strings.TrimPrefix(dep.Source, "git+")
@@ -807,68 +912,33 @@ func cmdInstall(args []string) error {
 			installed++
 			continue
 		}
-		if strings.HasPrefix(dep.Source, "registry+file+") {
-			regRoot := strings.TrimPrefix(dep.Source, "registry+file+")
+		if after, ok := strings.CutPrefix(dep.Source, "registry+"); ok {
+			kind, registry, split := strings.Cut(after, "+")
+			if !split || registry == "" {
+				return fmt.Errorf("install %s: invalid registry source", name)
+			}
 			version := dep.Rev
 			if version == "" {
 				version = dep.Version
 			}
-			src := filepath.Join(regRoot, name, "versions", version)
-			if info, err := os.Stat(src); err != nil || !info.IsDir() {
-				src = filepath.Join(regRoot, name)
-				// fallback
+			if _, err := parseVersion(version); err != nil {
+				return fmt.Errorf("install %s: invalid pinned registry version %q", name, version)
 			}
-			if err := os.RemoveAll(abs); err != nil {
-				return fmt.Errorf("install %s: %w", name, err)
-			}
-			if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
-				return fmt.Errorf("install %s: %w", name, err)
-			}
-			if err := copyTree(src, abs); err != nil {
+			if err := installLockedRegistry(name, version, abs, dep.Checksum, func(next string) error {
+				switch kind {
+				case "file":
+					src := filepath.Join(registry, name, "versions", version)
+					if info, err := os.Stat(src); err != nil || !info.IsDir() {
+						src = filepath.Join(registry, name)
+					}
+					return copyTree(src, next)
+				case "http", "https":
+					return httpFetchTarball(registry, name, version, next)
+				default:
+					return fmt.Errorf("unsupported registry scheme %q", kind)
+				}
+			}); err != nil {
 				return fmt.Errorf("install %s from registry: %w", name, err)
-			}
-			if cached := materializeToCache(name, version, dep.Rev, abs); cached != "" {
-				fmt.Printf("cached %s -> %s\n", name, cached)
-			}
-			if dep.Checksum != "" {
-				got, err := checksumDir(abs)
-				if err != nil || got != dep.Checksum {
-					os.RemoveAll(abs)
-					return fmt.Errorf("install %s: checksum mismatch (want %s got %s)", name, dep.Checksum, got)
-				}
-			}
-			fmt.Printf("installed %s (%s) from registry -> %s\n", name, version, target)
-			installed++
-			continue
-		}
-		if strings.HasPrefix(dep.Source, "registry+http+") || strings.HasPrefix(dep.Source, "registry+https+") {
-			regprefix := "registry+http+"
-			if strings.HasPrefix(dep.Source, "registry+https+") {
-				regprefix = "registry+https+"
-			}
-			regRoot := strings.TrimPrefix(dep.Source, regprefix)
-			version := dep.Rev
-			if version == "" {
-				version = dep.Version
-			}
-			if os.RemoveAll(abs) != nil {
-				return fmt.Errorf("install %s: remove failed", name)
-			}
-			if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
-				return fmt.Errorf("install %s: %w", name, err)
-			}
-			if err := httpFetchTarball(regRoot, name, version, abs); err != nil {
-				return fmt.Errorf("install %s from http registry: %w", name, err)
-			}
-			if dep.Checksum != "" {
-				got, err := checksumDir(abs)
-				if err != nil || got != dep.Checksum {
-					os.RemoveAll(abs)
-					return fmt.Errorf("install %s: checksum mismatch (want %s got %s)", name, dep.Checksum, got)
-				}
-			}
-			if cached := materializeToCache(name, version, dep.Rev, abs); cached != "" {
-				fmt.Printf("cached %s -> %s\n", name, cached)
 			}
 			fmt.Printf("installed %s (%s) from registry -> %s\n", name, version, target)
 			installed++
@@ -880,6 +950,44 @@ func cmdInstall(args []string) error {
 		fmt.Println("no remote dependencies to install")
 	}
 	return nil
+}
+
+// lockedInstallDestination treats each lock path as descriptive, not as an
+// instruction to overwrite arbitrary files. Only the package-manager-owned
+// package directory or its existing vendored copy is accepted.
+func lockedInstallDestination(root, name, target string) (rel, abs string, vendored bool, err error) {
+	want := filepath.Join("lib", name)
+	vendor := filepath.Join("lib", "vendor", name)
+	if target == "" {
+		target = want
+	}
+	rel = filepath.FromSlash(target)
+	switch rel {
+	case want:
+	case vendor:
+		vendored = true
+	default:
+		return "", "", false, fmt.Errorf("lock path must be %q or %q", want, vendor)
+	}
+	for current, _, _ := strings.Cut(rel, string(os.PathSeparator)); current != ""; {
+		p := filepath.Join(root, current)
+		info, statErr := os.Lstat(p)
+		if statErr == nil && (info.Mode()&os.ModeSymlink != 0 || !info.IsDir()) {
+			return "", "", false, fmt.Errorf("not a real package directory: %s", current)
+		}
+		if statErr != nil && !os.IsNotExist(statErr) {
+			return "", "", false, statErr
+		}
+		if current == rel {
+			break
+		}
+		if current == "lib" && vendored {
+			current = filepath.Join("lib", "vendor")
+		} else {
+			current = rel
+		}
+	}
+	return filepath.ToSlash(rel), filepath.Join(root, rel), vendored, nil
 }
 
 func cmdVendor(args []string) error {
@@ -1015,17 +1123,27 @@ func cmdUpdate(args []string) error {
 		}
 	}
 	if only != "" {
-		if _, ok := m.Deps[only]; !ok {
+		d, ok := m.Deps[only]
+		if !ok {
 			return fmt.Errorf("dependency %q is not declared in %s", only, manifestName)
 		}
+		if d.Registry != "" {
+			return fmt.Errorf("updating registry dependency %s is not supported; use add with --registry to select a new version", only)
+		}
 	}
-	// Re-materialize git dependencies at the newest tag in their declared
-	// range, then rebuild the lock. Path deps are re-resolved from their local
-	// git tags by recomputeLock.
-	for name, d := range m.Deps {
+	// Re-materialize selected Git dependencies; refresh selected local paths
+	// from their tags. Registry pins stay unchanged.
+	refreshed, skipped := 0, 0
+	for _, name := range sortedKeys(m.Deps) {
+		d := m.Deps[name]
 		if only != "" && name != only {
 			continue
 		}
+		if d.Registry != "" {
+			skipped++
+			continue
+		}
+		refreshed++
 		if d.Git == "" {
 			continue
 		}
@@ -1049,13 +1167,20 @@ func cmdUpdate(args []string) error {
 			return fmt.Errorf("update %s: %w", name, err)
 		}
 	}
-	if err := recomputeLock(root, m); err != nil {
+	l, err := buildLock(root, m, func(name string) bool { return only == "" || name == only }, "", nil)
+	if err != nil {
+		return err
+	}
+	if err := writeLock(root, l); err != nil {
 		return err
 	}
 	if only != "" {
 		fmt.Printf("Updated %s\n", only)
 	} else {
-		fmt.Printf("Updated %d dependencies\n", len(m.Deps))
+		fmt.Printf("Updated %d dependencies\n", refreshed)
+		if skipped > 0 {
+			fmt.Printf("Kept %d registry dependencies pinned (registry update not supported)\n", skipped)
+		}
 	}
 	return nil
 }
