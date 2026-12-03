@@ -883,7 +883,7 @@ func cmdInstall(args []string) error {
 		if err := validateFrozenLock(root, m, l); err != nil {
 			return err
 		}
-		return installFrozen(root, l, offline)
+		return installFrozen(root, m, l, offline)
 	}
 	installed := 0
 	for _, name := range sortedLockKeys(l.Dependencies) {

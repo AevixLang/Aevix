@@ -22,11 +22,13 @@ type installEntry struct {
 
 // installFrozen stages and verifies every package before replacing any of
 // them. A failed download or graph validation leaves previous installs intact.
-func installFrozen(root string, l *Lock, offline bool) error {
+func installFrozen(root string, m *Manifest, l *Lock, offline bool) error {
 	var entries []installEntry
+	folders := map[string]string{}
 	for _, name := range sortedLockKeys(l.Dependencies) {
 		pin := l.Dependencies[name]
 		if pin.Source == "" {
+			folders[name] = childPath(root, pin.Path)
 			continue
 		}
 		_, dest, vendored, err := lockedInstallDestination(root, name, pin.Path)
@@ -48,12 +50,13 @@ func installFrozen(root string, l *Lock, offline bool) error {
 			if err := checkInstalledChecksum(dest, pin.Checksum); err != nil {
 				return fmt.Errorf("install %s: %w", name, err)
 			}
+			folders[name] = dest
 			continue
 		}
 		entries = append(entries, installEntry{name: name, target: dest, pin: pin})
 	}
 	if len(entries) == 0 {
-		return nil
+		return validateInstalledGraph(root, m, l, folders)
 	}
 	lib := filepath.Join(root, "lib")
 	if err := os.MkdirAll(lib, 0o755); err != nil {
@@ -78,6 +81,10 @@ func installFrozen(root string, l *Lock, offline bool) error {
 		if err != nil {
 			return fmt.Errorf("install %s: %w", e.name, err)
 		}
+		folders[e.name] = e.next
+	}
+	if err := validateInstalledGraph(root, m, l, folders); err != nil {
+		return err
 	}
 	for i := range entries {
 		e := &entries[i]
