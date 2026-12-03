@@ -1,0 +1,10 @@
+{
+  "name": "aevix_report",
+  "version": "0.1.0",
+  "dependencies": {
+    "report_format": {
+      "version": "0.1.0",
+      "path": "../report-format"
+    }
+  }
+}

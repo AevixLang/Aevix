@@ -1,0 +1,126 @@
+import "std:collections";
+import "std:json" as json;
+import "report_format:parse" as format;
+import "config.aev" as conf;
+
+func stop_report(handle: int, line: int, message: string) {
+    file_close(handle);
+    stderr_line(f"report: line {line}: {message}");
+    exit(2);
+}
+
+func run_report(config_path: string, input_path: string, output_path: string) {
+    let cfg = conf.read_config(config_path);
+    if (!cfg.ok) { exit(2); }
+    let handle = 0;
+    if (input_path == "-") { handle = file_stdin(); }
+    else { handle = file_open(input_path); }
+    if (handle == 0) {
+        stderr_line(f"report: cannot open input {input_path}");
+        exit(2);
+    }
+
+    let groups = map_str_int_new();
+    let names = new string[512];
+    let totals = new i64[512];
+    let counts = new int[512];
+    let scratch = new u8[48];
+    let count = 0;
+    let lines = 0;
+    let accepted = 0;
+    while (true) {
+        let status = 0;
+        let problem = 0;
+        let slot = -1;
+        let size = 0;
+        let cents: i64 = 0;
+        epoch {
+            let line = file_next(handle, cfg.line_limit);
+            status = file_status(handle);
+            if (status == 0 && len(line) != 0) {
+                let row = format.report_parse_row(line, cfg.amount_first);
+                if (!row.ok) { problem = 1; }
+                else {
+                    cents = row.amount;
+                    if (cents >= cfg.minimum_cents && (cfg.category == "" || row.category == cfg.category)) {
+                        if (map_str_int_has(groups, row.category)) {
+                            slot = map_str_int_get(groups, row.category);
+                        } else {
+                            if (count >= cfg.group_limit) { problem = 2; }
+                            else {
+                                size = len(row.category);
+                                let i = 0;
+                                while (i < size) {
+                                    scratch[i] = to_u8(byte_at(row.category, i));
+                                    i += 1;
+                                }
+                                slot = count;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (status == 1) { break; }
+        lines += 1;
+        if (lines > 1000000) { stop_report(handle, lines, "row limit exceeded"); }
+        if (status == 3) { stop_report(handle, lines, "line size limit exceeded"); }
+        if (status != 0) { stop_report(handle, lines, "cannot read input"); }
+        if (problem == 1) { stop_report(handle, lines, "expected an ASCII category and signed i32 cents"); }
+        if (problem == 2) { stop_report(handle, lines, "category count limit exceeded"); }
+        if (size > 0) {
+            let bytes = new u8[size];
+            let i = 0;
+            while (i < size) {
+                bytes[i] = scratch[i];
+                i += 1;
+            }
+            let name = string_from_bytes(bytes);
+            names[slot] = name;
+            map_str_int_put(groups, name, slot);
+            count += 1;
+        }
+        if (slot >= 0) {
+            accepted += 1;
+            counts[slot] += 1;
+            // At most 1,000,000 signed 32-bit cents contribute; the sum fits i64.
+            totals[slot] += cents;
+        }
+    }
+    if (!file_close(handle)) {
+        stderr_line("report: cannot close input");
+        exit(2);
+    }
+
+    let body = "{\"rows\":" + f"{accepted}" + ",\"groups\":[";
+    let i = 0;
+    while (i < count) {
+        if (i > 0) { body = body + ","; }
+        let name = json.json_quote(names[i]);
+        if (name.error != 0) {
+            stderr_line("report: cannot encode category");
+            exit(2);
+        }
+        let key = name.value;
+        let total = totals[i];
+        let seen = counts[i];
+        body = body + "{\"category\":" + key + ",\"count\":" + f"{seen}" + ",\"total_cents\":" + f"{total}" + "}";
+        i += 1;
+    }
+    body = body + "]}\n";
+    let ok = false;
+    if (output_path == "-") { ok = stdout_put(body); }
+    else { ok = file_replace(output_path, body); }
+    if (!ok) {
+        stderr_line("report: cannot write completed report");
+        exit(2);
+    }
+}
+
+if (argc() < 2 || argc() > 3) {
+    stderr_line("Usage: aevix-report <config.json> <input.tsv|-> [output.json|-]");
+    exit(2);
+}
+let output_path = "-";
+if (argc() == 3) { output_path = arg(2); }
+run_report(arg(0), arg(1), output_path);

@@ -1,0 +1,8 @@
+import "../config.aev" as config;
+let empty = config.parse_config("{}");
+let custom = config.parse_config("{\"max_groups\":4,\"amount_first\":true,\"min_cents\":-50,\"category\":\"f\\u006fod\"}");
+if (!empty.ok || empty.group_limit != 256 || empty.line_limit != 4096 || empty.amount_first ||
+    !custom.ok || custom.group_limit != 4 || !custom.amount_first || custom.minimum_cents != -50 ||
+    custom.category != "food") {
+    exit(1);
+}
