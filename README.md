@@ -124,6 +124,49 @@ Once bootstrapped, you can use the `aevix` CLI to build and run your programs:
 
 `./aevix check examples/quick_start.aev` checks parsing, imports, types and memory rules. It runs the frontend and semantic checker, uses a temporary AST, and stops before code generation. Success is silent and returns 0. A rejected program reports its diagnostic and returns 1.
 
+### Build a project
+
+The project CLI searches the current directory and its parents for
+`aevix.toml`. A project without `[build]` uses `main.aev` by default.
+Example manifest sections:
+
+```toml
+[build]
+entry = "main.aev"
+
+[test]
+files = ["tests/smoke.aev"]
+```
+
+From the project directory, with Aevix on `PATH`:
+
+```sh
+aevix-pm install
+aevix test
+aevix build -o ./my-program
+aevix run -- first-argument
+```
+
+Build and test do not fetch dependencies implicitly. To migrate a registry
+lock entry without a checksum, re-add the dependency from the trusted
+registry at the same intended version and review the new lockfile before
+committing it. Existing single-file commands such as `aevix run file.aev`
+still work; diagnostics and verbose compiler progress go to stderr so run
+stdout can be piped into other tools.
+
+Try the [streaming TSV ledger](examples/ledger-stream/README.md) or
+[JSON configuration checker](examples/json-config-check/README.md). File
+streams provide bounded line reads and explicit EOF/error/limit status
+(`file_open`, `file_next`, `file_status`, `file_close`).
+`file_create` and `file_put` write exact bytes, and `stderr_line` publishes
+a diagnostic. Close handles explicitly, and consume each returned line
+inside an epoch to reclaim the temporary string. The original `read` is a
+whole-file convenience API; `std:json` offers [bounded syntax validation](docs/stdlib-json.md),
+not deserialization or schema validation.
+
+[Release candidate checklist](docs/0.9-roadmap.md) ·
+[Runtime benchmark](tools/benchmarks/README.md)
+
 ### Profile-guided optimization
 
 Use `./aevix build example.aev --profile-generate` to build an instrumented
