@@ -1,0 +1,12 @@
+[package]
+name = "json_config_check"
+version = "0.1.0"
+entry = "main.aev"
+
+[dependencies]
+
+[build]
+entry = "main.aev"
+
+[test]
+files = ["tests/smoke.aev"]

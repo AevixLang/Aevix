@@ -1,0 +1,10 @@
+{
+  "name": "ledger_stream",
+  "version": "0.1.0",
+  "dependencies": {
+    "ledger_format": {
+      "version": "0.1.0",
+      "path": "deps/ledger-format"
+    }
+  }
+}
