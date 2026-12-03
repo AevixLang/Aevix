@@ -163,3 +163,54 @@ def test_family_formats_call_idempotently_without_native_compiler(family_cli, tm
     assert invalid.returncode != 0
     assert invalid.stdout == ""
     assert "E_VERSION" in invalid.stderr
+
+
+def test_family_machine_diagnostic_has_json_pointer(family_cli, tmp_path):
+    profile = tmp_path / "wrong.call"
+    profile.write_text(
+        '{"interface_version":1,"arguments":[{"points":40,"accepted":1},2]}',
+        encoding="utf-8",
+    )
+    result = invoke(family_cli, profile=profile, options=("-diagnostics=json",))
+    assert result.returncode != 0
+    assert result.stdout == ""
+    assert json.loads(result.stderr) == {
+        "schema_version": 1,
+        "code": "E_TYPE",
+        "message": "expected a JSON boolean",
+        "file": str(profile),
+        "pointer": "#/arguments/0/accepted",
+    }
+
+    profile.write_text("{", encoding="utf-8")
+    result = invoke(family_cli, profile=profile, options=("-diagnostics=json",))
+    assert result.returncode != 0
+    diagnosis = json.loads(result.stderr)
+    assert diagnosis["code"] == "E_JSON"
+    assert diagnosis["byte_offset"] == 2
+
+
+def test_family_machine_diagnostic_has_native_position(family_cli, tmp_path):
+    module = tmp_path / "wrong.aev"
+    source = (EXAMPLES / "scoring.aev").read_text(encoding="utf-8")
+    module.write_text(
+        source.replace("amount: i32", "amount: ref i32"), encoding="utf-8"
+    )
+    result = invoke(family_cli, module=module, options=("-diagnostics=json", "-emit"))
+    assert result.returncode != 0
+    diagnosis = json.loads(result.stderr)
+    assert diagnosis["schema_version"] == 1
+    assert diagnosis["code"] == "E_NATIVE_CONTRACT"
+    assert diagnosis["file"] == str(module)
+    assert (diagnosis["line"], diagnosis["column"]) == (3, 1)
+
+
+def test_family_machine_diagnostic_contains_child_failure(family_cli, tmp_path):
+    module = tmp_path / "wrong.aev"
+    source = (EXAMPLES / "scoring.aev").read_text(encoding="utf-8")
+    module.write_text(source.replace("score.points", "score.unknown"), encoding="utf-8")
+    result = invoke(family_cli, module=module, options=("-diagnostics=json", "-emit"))
+    assert result.returncode != 0
+    diagnosis = json.loads(result.stderr)
+    assert diagnosis["code"] == "E_AEVIX"
+    assert "unknown member" in diagnosis["message"].lower()

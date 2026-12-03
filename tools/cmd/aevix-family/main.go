@@ -1,9 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"flag"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -12,14 +12,20 @@ import (
 
 func main() {
 	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
-		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func run(args []string, stdout, stderr io.Writer) error {
+func run(args []string, stdout, stderr io.Writer) (runErr error) {
 	flags := flag.NewFlagSet("aevix-family", flag.ContinueOnError)
-	flags.SetOutput(stderr)
+	var flagOutput bytes.Buffer
+	flags.SetOutput(&flagOutput)
+	diagnostics := flags.String("diagnostics", "text", "Diagnostic format: text or json")
+	defer func() {
+		if runErr != nil {
+			writeDiagnostic(stderr, runErr, *diagnostics == "json")
+		}
+	}()
 	contractFile := flags.String("contract", "", "Versioned interface JSON file")
 	inputFile := flags.String("input", "", "Typed call JSON file")
 	moduleFile := flags.String("module", "", "Native Aevix module")
@@ -29,14 +35,18 @@ func run(args []string, stdout, stderr io.Writer) error {
 	emit := flags.Bool("emit", false, "Print generated Aevix source")
 	if err := flags.Parse(args); err != nil {
 		if err == flag.ErrHelp {
-			return nil
+			_, err = io.Copy(stderr, &flagOutput)
+			return err
 		}
-		return err
+		return issue("E_USAGE", "", "", err.Error())
+	}
+	if *diagnostics != "text" && *diagnostics != "json" {
+		return issue("E_USAGE", "", "", "expected -diagnostics text or json")
 	}
 	if flags.NArg() != 0 || *contractFile == "" || (!*format && *moduleFile == "") ||
 		(*inputFile == "") == (*recoverFile == "") ||
 		(*emit && (*recoverFile != "" || *format)) || (*format && *recoverFile != "") {
-		return fmt.Errorf("E_USAGE: provide -contract and either -input -format, -module -input (optionally -emit), or -module -recover")
+		return issue("E_USAGE", "", "", "provide -contract and either -input -format, -module -input (optionally -emit), or -module -recover")
 	}
 
 	var c contract
@@ -91,23 +101,28 @@ func run(args []string, stdout, stderr io.Writer) error {
 		encoder.SetIndent("", "  ")
 		return encoder.Encode(input)
 	}
+	var nativeErrors bytes.Buffer
+	nativeStderr := stderr
+	if *diagnostics == "json" {
+		nativeStderr = &nativeErrors
+	}
 	source := filepath.Join(dir, "bridge.aev")
 	if err := os.WriteFile(source, []byte(generated), 0o600); err != nil {
 		return issue("E_IO", source, "", err.Error())
 	}
 	if *emit {
 		check := exec.Command(cli, "check", source)
-		check.Stderr = stderr
+		check.Stderr = nativeStderr
 		if err := check.Run(); err != nil {
-			return issue("E_AEVIX", module, "", err.Error())
+			return childIssue(module, err, &nativeErrors)
 		}
 		_, err := io.WriteString(stdout, generated)
 		return err
 	}
 	program := exec.Command(cli, "run", source)
-	program.Stdout, program.Stderr = stdout, stderr
+	program.Stdout, program.Stderr = stdout, nativeStderr
 	if err := program.Run(); err != nil {
-		return issue("E_AEVIX", module, "", err.Error())
+		return childIssue(module, err, &nativeErrors)
 	}
 	return nil
 }

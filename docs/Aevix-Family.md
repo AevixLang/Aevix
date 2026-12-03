@@ -75,3 +75,16 @@ name, normalizes signed negative zero to zero, and writes two-space-indented JSO
 with a final newline. Applying it twice produces identical bytes. It needs
 only the interface and call files. Use `-emit` with the native module to check
 that its declarations match and to see the generated caller.
+
+## Machine-readable diagnostics
+
+Pass `-diagnostics=json` before the other options. On failure the command
+writes one JSON object to standard error. Schema version 1 requires
+`schema_version`, `code` and `message`. When known, `file` names the input,
+`pointer` identifies a value using a JSON Pointer fragment such as
+`#/arguments/0/accepted`, `byte_offset` is a one-based byte position in
+malformed JSON, and `line` with `column` gives a one-based native source
+position (columns count bytes). Consumers should branch on `code`.
+Unstructured child diagnostics are included in `message` for review.
+Ordinary output still goes to standard output. The default diagnostic format
+remains human-readable text.

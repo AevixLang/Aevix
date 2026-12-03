@@ -90,7 +90,7 @@ func verifyNative(frontend, module, astFile string, c contract) error {
 }
 
 func declarationIssue(file string, decl nativeDeclaration, message string) error {
-	return issue("E_NATIVE_CONTRACT", file, fmt.Sprintf(":%d:%d", decl.Line, decl.Column), message)
+	return sourceIssue("E_NATIVE_CONTRACT", file, decl.Line, decl.Column, message)
 }
 
 func sameBindings(native []nativeField, declared []binding) bool {

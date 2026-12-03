@@ -11,18 +11,6 @@ import (
 	"strings"
 )
 
-type diagnostic struct {
-	code, file, path, message string
-}
-
-func (d diagnostic) Error() string {
-	return fmt.Sprintf("%s %s%s: %s", d.code, d.file, d.path, d.message)
-}
-
-func issue(code, file, path, message string) error {
-	return diagnostic{code: code, file: file, path: path, message: message}
-}
-
 type binding struct {
 	Name string `json:"name"`
 	Type string `json:"type"`
@@ -69,10 +57,10 @@ func readJSON(path string, target any) error {
 	decoder.UseNumber()
 	_, interfaceDocument := target.(*contract)
 	if err := scanValue(decoder, 0, interfaceDocument); err != nil {
-		return issue("E_JSON", path, fmt.Sprintf(" byte %d", decoder.InputOffset()+1), err.Error())
+		return byteIssue("E_JSON", path, jsonErrorOffset(err, decoder.InputOffset()+1), err.Error())
 	}
 	if _, err := decoder.Token(); err != io.EOF {
-		return issue("E_JSON", path, fmt.Sprintf(" byte %d", decoder.InputOffset()+1), "expected one JSON document")
+		return byteIssue("E_JSON", path, jsonErrorOffset(err, decoder.InputOffset()+1), "expected one JSON document")
 	}
 	decoder = json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
