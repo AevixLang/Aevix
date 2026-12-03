@@ -207,7 +207,11 @@ func executeRun(opts runOptions) error {
 		}
 		workDir = p.root
 	}
-	program, err := buildProject(opts.source, opts.verbose, "", opts.sos, profileOptions{}, os.Stderr, isolated)
+	var progress io.Writer = io.Discard
+	if opts.verbose {
+		progress = os.Stderr
+	}
+	program, err := buildProject(opts.source, opts.verbose, "", opts.sos, profileOptions{}, progress, isolated)
 	if err != nil {
 		// Do not confuse the compiler subprocess status with an app exit status.
 		return fmt.Errorf("build failed: %v", err)
