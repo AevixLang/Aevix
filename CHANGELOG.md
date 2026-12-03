@@ -6,6 +6,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Add `aevix check` to validate syntax, types, and lifetime rules without generating an executable.
+
 ## [0.7.0] — 2026-12-03
 
 ### Added

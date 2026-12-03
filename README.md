@@ -122,6 +122,8 @@ Once bootstrapped, you can use the `aevix` CLI to build and run your programs:
 ```
 *On Windows, use `aevix.exe` instead of `./aevix`.*
 
+`./aevix check examples/quick_start.aev` checks parsing, imports, types and memory rules. It runs the frontend and semantic checker, uses a temporary AST, and stops before code generation. Success is silent and returns 0. A rejected program reports its diagnostic and returns 1.
+
 ### Profile-guided optimization
 
 Use `./aevix build example.aev --profile-generate` to build an instrumented

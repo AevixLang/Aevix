@@ -454,6 +454,15 @@ func main() {
 			fmt.Println("❌ Build failed:", err)
 			os.Exit(1)
 		}
+	case "check":
+		if len(cmdArgs) != 1 {
+			fmt.Fprintln(os.Stderr, "Usage: aevix check <file.aev>")
+			os.Exit(1)
+		}
+		if err := checkSource(cmdArgs[0]); err != nil {
+			fmt.Fprintln(os.Stderr, "Check failed:", err)
+			os.Exit(1)
+		}
 	case "run":
 		if len(cmdArgs) < 1 {
 			fmt.Fprintln(os.Stderr, "Usage: aevix run <file.aev> [-v] [args...]")
@@ -576,6 +585,7 @@ func printUsage() {
 	fmt.Fprintln(os.Stderr, "Usage: aevix <command> [arguments]")
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "Commands:")
+	fmt.Fprintln(os.Stderr, "  check <file.aev>         Check syntax, types, and memory rules")
 	fmt.Fprintln(os.Stderr, "  build <file.aev> [-v] [--stage <name>] [--sos] [--profile-generate | --profile <file>]")
 	fmt.Fprintln(os.Stderr, "  run <file.aev> [-v] [args...]    Build, then run with the given program arguments")
 	fmt.Fprintln(os.Stderr, "  selftest [pytest args]  Run the compiler internal test suite")
