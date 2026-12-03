@@ -4,6 +4,7 @@ Backend struct feature integration tests.
 Runs the full pipeline (frontend .aev -> ast.json, backend -> IR -> object -> executable)
 and checks both compile acceptance/rejection and runtime output values.
 """
+from llvm_support import llc_object_args
 import subprocess
 import tempfile
 import os
@@ -76,7 +77,7 @@ def run_and_capture(code):
         if oc.returncode != 0:
             return oc.returncode, [], oc.stderr
         obj = os.path.join(workdir, "out.o")
-        lc = subprocess.run([LLC, "-filetype=obj", opt_ll, "-o", obj],
+        lc = subprocess.run(llc_object_args(LLC, opt_ll, obj),
                             capture_output=True, text=True)
         if lc.returncode != 0:
             return lc.returncode, [], lc.stderr

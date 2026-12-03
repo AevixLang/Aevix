@@ -1,0 +1,6 @@
+import "../check.aev" as config;
+let result = config.check_config("{\"active\":true}");
+let invalid = config.check_config("[true]");
+if (!result.ok || invalid.ok) {
+    exit(1);
+}

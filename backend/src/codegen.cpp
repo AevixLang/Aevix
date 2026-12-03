@@ -31,6 +31,47 @@ struct LoopDepthGuard {
     explicit LoopDepthGuard(int& d) : depth(d) { ++depth; }
     ~LoopDepthGuard() { --depth; }
 };
+// Guard the operands after the caller has applied the language's width and
+// signedness coercion. LLVM integer division and remainder do not define
+// division by zero or signed MIN/-1. Aevix reports both as runtime errors.
+llvm::Value* checked_integer_divrem(llvm::IRBuilder<>& b, llvm::Value* lhs,
+                                    llvm::Value* rhs, bool is_unsigned,
+                                    bool remainder, const llvm::Twine& name) {
+    auto* ty = llvm::cast<llvm::IntegerType>(lhs->getType());
+    auto* zero = b.CreateICmpEQ(rhs, llvm::ConstantInt::get(ty, 0), "arith.zero");
+    auto* invalid = zero;
+    if (!is_unsigned) {
+        auto* min = b.getInt(llvm::APInt::getSignedMinValue(ty->getBitWidth()));
+        auto* minus_one = b.getInt(llvm::APInt::getAllOnes(ty->getBitWidth()));
+        auto* overflow = b.CreateAnd(b.CreateICmpEQ(lhs, min), b.CreateICmpEQ(rhs, minus_one),
+                                     "arith.overflow");
+        invalid = b.CreateOr(zero, overflow, "arith.invalid");
+    }
+    auto* result_known = llvm::dyn_cast<llvm::ConstantInt>(invalid);
+    if (!result_known || !result_known->isZero()) {
+        auto* fn = b.GetInsertBlock()->getParent();
+        auto& ctx = b.getContext();
+        auto* invalid_bb = llvm::BasicBlock::Create(ctx, "arith.fail", fn);
+        auto* valid_bb = llvm::BasicBlock::Create(ctx, "arith.ok", fn);
+        b.CreateCondBr(invalid, invalid_bb, valid_bb);
+        b.SetInsertPoint(invalid_bb);
+        auto report = fn->getParent()->getOrInsertFunction(
+            "__aevix_invalid_integer_arithmetic",
+            llvm::FunctionType::get(b.getVoidTy(), {b.getInt32Ty()}, false));
+        auto* reason = b.CreateSelect(zero, b.getInt32(0), b.getInt32(1));
+        b.CreateCall(report, {reason});
+        b.CreateUnreachable();
+        b.SetInsertPoint(valid_bb);
+        // An always-invalid operation has no reachable result. Avoid asking
+        // LLVM's constant folder to evaluate it even in the dead continuation.
+        if (result_known) return llvm::ConstantInt::get(ty, 0);
+    }
+    if (remainder) {
+        return is_unsigned ? b.CreateURem(lhs, rhs, name) : b.CreateSRem(lhs, rhs, name);
+    }
+    return is_unsigned ? b.CreateUDiv(lhs, rhs, name) : b.CreateSDiv(lhs, rhs, name);
+}
+
 }  // namespace
 
 // ============================================================================
@@ -256,6 +297,9 @@ void CodeGenerator::build_conv_runtime() {
     // __aevix_char_at(ptr s, i32 slen, i32 idx, ptr* out, i32* out_len)
     auto char_at_ft = llvm::FunctionType::get(void_ty, {ptr_ty, i32, i32, pp_ty, pp_ty}, false);
     char_at_func = llvm::Function::Create(char_at_ft, llvm::Function::ExternalLinkage, "__aevix_char_at", module.get());
+
+    auto byte_at_ft = llvm::FunctionType::get(i32, {ptr_ty, i32, i32}, false);
+    byte_at_func = llvm::Function::Create(byte_at_ft, llvm::Function::ExternalLinkage, "__aevix_byte_at", module.get());
 
     // __aevix_str_hash(ptr s, i32 len) -> i32 (FNV-1a, non-negative)
     auto str_hash_ft = llvm::FunctionType::get(i32, {ptr_ty, i32}, false);
@@ -962,9 +1006,12 @@ std::string CodeGenerator::expr_type_name(const std::shared_ptr<Expr>& e) {
         if (it != return_type_names_.end()) return it->second;
         static const std::map<std::string, std::string> builtin_returns = {
             {"len", "int"}, {"argc", "int"}, {"arg", "string"}, {"read", "string"},
+            {"file_open", "int"}, {"file_create", "int"}, {"file_next", "string"},
+            {"file_status", "int"}, {"file_close", "bool"}, {"file_put", "bool"},
+            {"stderr_line", "bool"},
             {"input", "string"}, {"trim", "string"}, {"contains", "bool"},
             {"startswith", "bool"}, {"endswith", "bool"}, {"char_at", "string"},
-            {"str_hash", "int"}, {"join", "string"}, {"rand", "int"},
+            {"byte_at", "int"}, {"str_hash", "int"}, {"join", "string"}, {"rand", "int"},
             {"sqrt", "float"}, {"sin", "float"}, {"cos", "float"}, {"tan", "float"},
             {"log", "float"}, {"exp", "float"}, {"floor", "float"}, {"ceil", "float"},
             {"to_str", "string"}, {"to_int", "int"}, {"to_float", "float"},
@@ -1881,6 +1928,17 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
             return make_string_slice(rp, rl);
         }
 
+        if (call->callee == "byte_at" && call->args.size() == 2) {
+            auto sv = generate_expr(call->args[0]);
+            auto iv = generate_expr(call->args[1]);
+            if (!sv || !iv) return nullptr;
+            if (!is_string_slice(sv->getType())) error("byte_at() first argument must be a string");
+            if (!iv->getType()->isIntegerTy(32)) error("byte_at() second argument must be an int");
+            auto ptr = builder->CreateExtractValue(sv, 0, "byte_at.ptr");
+            auto len = builder->CreateExtractValue(sv, 1, "byte_at.len");
+            return builder->CreateCall(byte_at_func, {ptr, len, iv}, "byte_at");
+        }
+
         // str_hash(s) -> int: stable FNV-1a hash for stdlib map/set keys
         if (call->callee == "str_hash" && call->args.size() == 1) {
             auto sv = generate_expr(call->args[0]);
@@ -1956,6 +2014,45 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
             if (ev->getType()->isFloatTy()) ev = builder->CreateFPExt(ev, builder->getDoubleTy(), "promote");
             auto f = llvm::Intrinsic::getOrInsertDeclaration(module.get(), llvm::Intrinsic::pow, {builder->getDoubleTy()});
             return builder->CreateCall(f, {bv, ev}, "pow");
+        }
+
+        // Stream I/O. Sema validates arity and the exact operand types.
+        if (call->callee == "file_open" || call->callee == "file_create" ||
+            call->callee == "file_next" || call->callee == "file_status" ||
+            call->callee == "file_close" || call->callee == "file_put" ||
+            call->callee == "stderr_line") {
+            auto* pty = llvm::PointerType::getUnqual(*context);
+            auto* i32 = builder->getInt32Ty();
+            auto* first = generate_expr(call->args[0]);
+            if (!first) return nullptr;
+
+            auto runtime_call = [&](llvm::Type* result_type, std::vector<llvm::Value*> args) {
+                std::vector<llvm::Type*> types;
+                for (auto* arg : args) types.push_back(arg->getType());
+                auto callee = module->getOrInsertFunction("__aevix_" + call->callee,
+                    llvm::FunctionType::get(result_type, types, false));
+                return builder->CreateCall(callee, args);
+            };
+            auto str_ptr = [&](llvm::Value* s) { return builder->CreateExtractValue(s, 0); };
+            auto str_len = [&](llvm::Value* s) { return builder->CreateExtractValue(s, 1); };
+            auto as_bool = [&](llvm::Value* v) { return builder->CreateICmpNE(v, builder->getInt32(0)); };
+
+            if (call->callee == "file_open" || call->callee == "file_create")
+                return runtime_call(i32, {str_ptr(first), str_len(first)});
+            if (call->callee == "stderr_line")
+                return as_bool(runtime_call(i32, {str_ptr(first), str_len(first)}));
+            if (call->callee == "file_status") return runtime_call(i32, {first});
+            if (call->callee == "file_close") return as_bool(runtime_call(i32, {first}));
+
+            auto* second = generate_expr(call->args[1]);
+            if (!second) return nullptr;
+            if (call->callee == "file_put")
+                return as_bool(runtime_call(i32, {first, str_ptr(second), str_len(second)}));
+
+            auto* out_ptr = create_alloca(pty, nullptr, "file.next.ptr");
+            auto* out_len = create_alloca(i32, nullptr, "file.next.len");
+            runtime_call(builder->getVoidTy(), {first, second, out_ptr, out_len});
+            return make_string_slice(builder->CreateLoad(pty, out_ptr), builder->CreateLoad(i32, out_len));
         }
 
         // read(fn) -> string: whole file as an arena-backed string.
@@ -2261,8 +2358,7 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
         if (left->getType()->isDoubleTy() || left->getType()->isFloatTy()) {
             return builder->CreateFDiv(left, right, "divtmp");
         }
-        if (type_is_unsigned(dn)) return builder->CreateUDiv(left, right, "divtmp");
-        return builder->CreateSDiv(left, right, "divtmp");
+        return checked_integer_divrem(*builder, left, right, type_is_unsigned(dn), false, "divtmp");
     }
     if (auto mod = std::dynamic_pointer_cast<Mod>(expr)) {
         auto left = generate_expr(mod->left);
@@ -2275,8 +2371,7 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
         if (left->getType()->isDoubleTy() || left->getType()->isFloatTy()) {
             return builder->CreateFRem(left, right, "modtmp");
         }
-        if (type_is_unsigned(dn)) return builder->CreateURem(left, right, "modtmp");
-        return builder->CreateSRem(left, right, "modtmp");
+        return checked_integer_divrem(*builder, left, right, type_is_unsigned(dn), true, "modtmp");
     }
     if (auto neg = std::dynamic_pointer_cast<Neg>(expr)) {
         auto val = generate_expr(neg->value);
@@ -2521,8 +2616,7 @@ llvm::Value* CodeGenerator::apply_compound(llvm::Value* old, llvm::Value* rhs,
     }
     if (op == "/=") {
         if (is_fp) return builder->CreateFDiv(old, rhs, "cmp.div");
-        return is_unsigned ? builder->CreateUDiv(old, rhs, "cmp.div")
-                           : builder->CreateSDiv(old, rhs, "cmp.div");
+        return checked_integer_divrem(*builder, old, rhs, is_unsigned, false, "cmp.div");
     }
     error("Unknown assignment operator '" + op + "'");
 }
@@ -3416,16 +3510,9 @@ void CodeGenerator::generate_return(const Return& r) {
         builder->CreateRet(val);
     } else {
         leave_epochs(0);
-        if (ret_ty && !ret_ty->isVoidTy()) {
-            if (ret_ty->isIntegerTy(32)) builder->CreateRet(builder->getInt32(0));
-            else if (ret_ty->isDoubleTy()) builder->CreateRet(llvm::ConstantFP::get(builder->getDoubleTy(), 0.0));
-            else if (ret_ty->isIntegerTy(1)) builder->CreateRet(builder->getInt1(false));
-            else if (ret_ty->isArrayTy()) builder->CreateRet(llvm::ConstantAggregateZero::get(ret_ty));
-            else if (ret_ty->isStructTy()) builder->CreateRet(llvm::ConstantAggregateZero::get(ret_ty));
-            else builder->CreateRet(llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(ret_ty)));
-        } else {
-            builder->CreateRetVoid();
-        }
+        if (ret_ty && !ret_ty->isVoidTy())
+            error("Non-void return requires a value");
+        builder->CreateRetVoid();
     }
 }
 
@@ -3520,12 +3607,9 @@ void CodeGenerator::generate_func_decl(const FuncDecl& fd) {
     if (!block_has_terminator(builder->GetInsertBlock())) {
         llvm::Type* ret_ty = func->getReturnType();
         if (ret_ty->isVoidTy()) builder->CreateRetVoid();
-        else if (ret_ty->isIntegerTy(32)) builder->CreateRet(builder->getInt32(0));
-        else if (ret_ty->isDoubleTy()) builder->CreateRet(llvm::ConstantFP::get(builder->getDoubleTy(), 0.0));
-        else if (ret_ty->isIntegerTy(1)) builder->CreateRet(builder->getInt1(false));
-        else if (ret_ty->isArrayTy()) builder->CreateRet(llvm::ConstantAggregateZero::get(ret_ty));
-        else if (ret_ty->isStructTy()) builder->CreateRet(llvm::ConstantAggregateZero::get(ret_ty));
-        else builder->CreateRet(llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(ret_ty)));
+        // Sema proves all reachable non-void paths return or terminate.
+        // IR may still have a merge block with no reachable predecessors.
+        else builder->CreateUnreachable();
     }
 
     return_type_stack.pop_back();

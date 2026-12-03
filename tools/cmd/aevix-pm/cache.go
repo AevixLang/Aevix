@@ -189,3 +189,43 @@ func cmdCacheClean() error {
 func cmdCacheList() error {
 	return cmdCacheInfo()
 }
+
+// installLockedRegistry uses a content-addressed cache key: different
+// registries can publish different content under the same name and version.
+func installLockedRegistry(name, version, target, checksum string, fetch func(string) error) error {
+	hash, ok := strings.CutPrefix(checksum, "sha256:")
+	if !ok || len(hash) != 64 || strings.IndexFunc(hash, func(r rune) bool {
+		return !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f')
+	}) >= 0 {
+		return fmt.Errorf("missing or invalid registry checksum; re-add %s to refresh the lock", name)
+	}
+	cacheVersion := version + "-sha256-" + hash
+	cachePath, cacheErr := cacheEntryPath(name, cacheVersion, "")
+	verifiedCache := cacheErr == nil && verifyRegistryChecksum(cachePath, checksum) == nil
+	usedCache := false
+	err := installRegistryPackage(target, checksum, func(next string) error {
+		if verifiedCache {
+			usedCache = true
+			return copyTree(cachePath, next)
+		}
+		return fetch(next)
+	})
+	if err != nil {
+		return err
+	}
+	if !usedCache {
+		_ = materializeToCache(name, cacheVersion, "", target)
+	}
+	return nil
+}
+
+func verifyRegistryChecksum(path, expected string) error {
+	actual, err := checksumDir(path)
+	if err != nil {
+		return fmt.Errorf("verify package checksum: %w", err)
+	}
+	if actual != expected {
+		return fmt.Errorf("checksum mismatch: expected %s, got %s", expected, actual)
+	}
+	return nil
+}

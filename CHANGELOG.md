@@ -6,6 +6,20 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Project commands read `aevix.toml` for the build entry and test files; opt in to an explicit executable path with `aevix build -o`.
+- Bounded file streams distinguish data, EOF, I/O errors, and limits; programs can stream writes and send diagnostics to stderr.
+- `std:json` validates JSON syntax with byte offsets and bounded input and nesting. Streaming TSV and JSON examples exercise clean builds and pinned dependency installation.
+- An independent Linux compiler workflow and a runtime benchmark complement macOS verification and the existing compiler-stage timings.
+
+### Fixed
+
+- A registry reinstall stages and verifies the replacement before changing an installed package or its cache. Package commands preserve build/test settings.
+- `aevix run` preserves program stdout for piping, and legacy whole-file reads reject sizes before narrowing.
+- Empty map and set enumeration returns a typed empty slice instead of attempting a zero-size allocation.
+- Non-void functions must return a value or terminate on every reachable path. Integer division and remainder report division by zero and signed minimum divided by minus one; floating-point behavior is unchanged.
+
 ## [0.8.0] — 2026-12-03
 
 ### Added
