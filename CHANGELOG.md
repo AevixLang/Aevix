@@ -6,6 +6,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Add the experimental `aevix-family` source bridge for typed calls to native Aevix modules.
+
 - Add `aevix check` to validate syntax, types, and lifetime rules without generating an executable.
 
 - Release arena chunks opened after the checkpoint when an epoch rolls back.

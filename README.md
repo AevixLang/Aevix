@@ -171,6 +171,10 @@ hot {
 }
 ```
 
+## Language family prototype
+
+The experimental `aevix-family` tool validates a typed call against a versioned interface, then generates and runs a call to a native Aevix module. See the [source bridge guide](docs/Aevix-Family.md).
+
 ## License
 
 This project is licensed under the Apache License 2.0 - see the [LICENSE](LICENSE) file for details.
