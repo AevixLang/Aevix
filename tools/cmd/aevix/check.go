@@ -5,7 +5,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 )
 
 func checkSource(source string) error {
@@ -23,12 +22,24 @@ func checkSource(source string) error {
 	if err := runFrontend(sourcePath, astPath, io.Discard); err != nil {
 		return fmt.Errorf("parse stage: %w", err)
 	}
-	sema := filepath.Join(rootDir, "backend", "build", "aevix-sema")
-	if runtime.GOOS == "windows" {
-		sema += ".exe"
-	}
+	sema := checkNativeComponent("aevix-sema")
 	if err := runTool(sema, astPath, sourcePath); err != nil {
 		return fmt.Errorf("sema stage: %w", err)
 	}
 	return nil
+}
+
+func resolveCheckSource(source string) (string, error) {
+	if source != "" {
+		return filepath.Abs(source)
+	}
+	project, err := loadProject(workDir)
+	if err != nil {
+		return "", err
+	}
+	path, err := project.resolveSource(project.entry)
+	if err == nil {
+		workDir = project.root
+	}
+	return path, err
 }
