@@ -325,6 +325,9 @@ for x in nums { print x; }
 ```
 
 ### `new` — arena allocation
+
+The element count must be positive and the total byte size must fit in a signed 32-bit integer. A statically invalid size is rejected during compilation. An invalid runtime size terminates the program before allocation.
+
 ```aev
 let n = 5;
 let buf = new int[n];            // runtime-sized, zeroed

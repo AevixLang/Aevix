@@ -10,6 +10,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Release arena chunks opened after the checkpoint when an epoch rolls back.
 
+- Reject invalid and overflowing `new` array lengths before narrowing or allocating.
+
 ## [0.7.0] — 2026-12-03
 
 ### Added

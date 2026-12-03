@@ -92,6 +92,11 @@ static void ensure_capacity(size_t need) {
     cur_off = 0;
 }
 
+void __aevix_invalid_array_length(void) {
+    fputs("invalid array length or allocation too large\n", stderr);
+    exit(1);
+}
+
 void* __aevix_alloc(int32_t bytes) {
     if (bytes < 0) arena_oom();
     size_t need = (size_t)bytes;
