@@ -41,7 +41,7 @@ func run_report(config_path: string, input_path: string, output_path: string) {
                 let row = format.report_parse_row(line, cfg.amount_first);
                 if (!row.ok) { problem = 1; }
                 else {
-                    cents = row.amount;
+                    cents = to_i64(row.amount);
                     if (cents >= cfg.minimum_cents && (cfg.category == "" || row.category == cfg.category)) {
                         if (map_str_int_has(groups, row.category)) {
                             slot = map_str_int_get(groups, row.category);
@@ -75,7 +75,7 @@ func run_report(config_path: string, input_path: string, output_path: string) {
                 bytes[i] = scratch[i];
                 i += 1;
             }
-            let name = string_from_bytes(bytes);
+            let name = string_from_bytes(bytes, size);
             names[slot] = name;
             map_str_int_put(groups, name, slot);
             count += 1;
