@@ -21,6 +21,24 @@ the project healthy.
 
 Language tests and golden generation use the native frontend built by `python3 bootstrap.py`.
 
+### Reproduce compiler CI locally
+
+On macOS ARM64, use an installed Xcode toolchain, CMake, Go 1.25+, Python 3.12
+and LLVM 23. Start from a fresh checkout to reproduce the CI build.
+
+```bash
+brew install llvm nlohmann-json
+export PATH="$PATH:$(brew --prefix llvm)/bin"
+export SDKROOT="$(xcrun --show-sdk-path)"
+python3 tools/check-changelog.py
+tools/check-compiler.sh "${TMPDIR:-/tmp}/aevix-checks"
+```
+
+The script builds all native stages and both CLI tools, checks Quick Start
+and a semantic diagnostic, runs the full suite with zero skips, and runs
+`go test` and `go vet`. GitHub Actions stores its failure logs as a job
+artifact. The workflow targets macOS ARM64.
+
 ## How we work
 
 ### Branches

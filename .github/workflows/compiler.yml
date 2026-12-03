@@ -1,0 +1,50 @@
+name: Compiler checks
+
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: Native pipeline (macOS ARM64)
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: tools/go.mod
+          cache: false
+      - name: Check release history
+        run: python3 tools/check-changelog.py
+      - name: Install compiler dependencies
+        run: |
+          brew install llvm nlohmann-json
+          echo "AEVIX_LLVM_BIN=$(brew --prefix llvm)/bin" >> "$GITHUB_ENV"
+          echo "SDKROOT=$(xcrun --show-sdk-path)" >> "$GITHUB_ENV"
+      - name: Build and test
+        shell: bash
+        run: |
+          set -eo pipefail
+          export PATH="$PATH:$AEVIX_LLVM_BIN"
+          test "$(llvm-config --version | cut -d. -f1)" = 23
+          mkdir -p "$RUNNER_TEMP/aevix-checks"
+          tools/check-compiler.sh "$RUNNER_TEMP/aevix-checks" 2>&1 | tee "$RUNNER_TEMP/aevix-checks/compiler.log"
+      - name: Upload compiler logs
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: compiler-checks-macos-arm64
+          path: ${{ runner.temp }}/aevix-checks/
+          if-no-files-found: ignore

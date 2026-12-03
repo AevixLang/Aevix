@@ -12,6 +12,24 @@
 
 Тесты языка и генератор эталонного вывода используют нативный фронтенд, собранный командой `python3 bootstrap.py`.
 
+### Локальное воспроизведение CI компилятора
+
+На macOS ARM64 нужны Xcode, CMake, Go 1.25+, Python 3.12 и LLVM 23. Чтобы
+воспроизвести сборку CI, запустите проверку из чистой копии репозитория.
+
+```bash
+brew install llvm nlohmann-json
+export PATH="$PATH:$(brew --prefix llvm)/bin"
+export SDKROOT="$(xcrun --show-sdk-path)"
+python3 tools/check-changelog.py
+tools/check-compiler.sh "${TMPDIR:-/tmp}/aevix-checks"
+```
+
+Скрипт собирает все нативные стадии и обе утилиты CLI, проверяет Quick Start
+и семантическую диагностику, запускает полный набор тестов без пропусков,
+`go test` и `go vet`. При ошибке GitHub Actions сохраняет логи проверки.
+Workflow рассчитан на macOS ARM64.
+
 ## Как мы работаем
 
 ### Ветки
