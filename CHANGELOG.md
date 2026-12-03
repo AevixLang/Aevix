@@ -6,6 +6,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.9.0] — 2026-12-03
+
 ### Added
 
 - Project commands read `aevix.toml` for the build entry and test files; opt in to an explicit executable path with `aevix build -o`.
