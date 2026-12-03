@@ -1,0 +1,14 @@
+if (argc() != 1) {
+    exit(2);
+}
+let n = to_int(arg(0));
+if (n < 1 || n > 100000000) {
+    exit(2);
+}
+let x: i64 = 17;
+let sum: i64 = 0;
+for i in 0..<n {
+    x = (x * 48271) % 2147483647;
+    sum += x;
+}
+print sum;
