@@ -1,0 +1,13 @@
+[package]
+name = "ledger_stream"
+version = "0.1.0"
+entry = "main.aev"
+
+[dependencies]
+ledger_format = { path = "deps/ledger-format" }
+
+[build]
+entry = "main.aev"
+
+[test]
+files = ["tests/smoke.aev"]
