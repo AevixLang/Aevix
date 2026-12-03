@@ -85,6 +85,14 @@ main.aev ──► [frontend: C++] ──► ast.json (schema v6)
      ──► [clang + runtime.o] ──► program (executable)
 ```
 
+## Using the 0.10 development branch
+
+- [Project commands](docs/project-cli.md) cover creating a project, choosing a build profile, and checking code.
+- [Locked and offline packages](docs/packages-locked.md) describe how to reproduce an installation without changing its lock.
+- [Aevix Report](examples/aevix-report/README.md) combines a pinned library, bounded TSV streams, and JSON configuration and output.
+- [JSON diagnostics](docs/cli-json-diagnostics.md) define the editor-facing format and its source-location limits.
+- [Typed JSON](docs/stdlib-json.md) describes spans, scalar conversion and output.
+
 ## Getting Started
 
 ### Prerequisites
