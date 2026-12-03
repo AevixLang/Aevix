@@ -1,7 +1,7 @@
 .PHONY: setup build build-frontend clean run test
 
 ROOT := $(shell pwd)
-FILE ?= examples/test_full.aev
+FILE ?= examples/quick_start.aev
 
 setup:
 	@echo "🔄 Setting up Python venv..."

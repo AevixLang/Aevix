@@ -10,7 +10,7 @@ import tempfile
 import os
 
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
-VENV_PYTHON = os.path.join(ROOT, "venv", "bin", "python")
+NATIVE_FRONTEND = os.path.join(ROOT, "backend", "build", "aevix-frontend" + (".exe" if os.name == "nt" else ""))
 FRONTEND_DIR = os.path.join(ROOT, "frontend")
 BACKEND_BIN = os.path.join(ROOT, "backend", "build", "aevix-backend")
 
@@ -23,11 +23,11 @@ def run_full_pipeline(code: str):
         f.write(code)
         f.flush()
         src = f.name
-    ast_json = os.path.join(FRONTEND_DIR, "ast.json")
+    ast_json = src + ".ast.json"
     try:
         # Frontend
         fe = subprocess.run(
-            [VENV_PYTHON, "-m", "src.main", src],
+            [NATIVE_FRONTEND, src, "-o", ast_json],
             cwd=FRONTEND_DIR,
             capture_output=True,
             text=True,
@@ -44,6 +44,8 @@ def run_full_pipeline(code: str):
         return be.returncode, be.stderr
     finally:
         os.unlink(src)
+        if os.path.exists(ast_json):
+            os.unlink(ast_json)
 
 
 def test_bool_plus_int_rejected():

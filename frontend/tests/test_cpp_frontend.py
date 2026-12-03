@@ -1,21 +1,15 @@
-"""
-C++ frontend contract tests.
-
-The Go CLI runs `backend/build/aevix-frontend`, while every other test in
-this directory parses with the Python frontend. Whatever the C++ writer drops
-from ast.json is therefore invisible to the rest of the suite — and the field
-it used to drop was `line`/`col`, which leaves every diagnostic without a
-source location.
-"""
+"""Native frontend AST and CLI integration contracts."""
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 
 import pytest
 
+from test_arrays import NATIVE_FRONTEND as CPP_FE
+
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
-CPP_FE = os.path.join(ROOT, "backend", "build", "aevix-frontend")
 SEMA_BIN = os.path.join(ROOT, "backend", "build", "aevix-sema")
 CLI = os.path.join(ROOT, "aevix")
 
@@ -250,3 +244,29 @@ def test_cpp_match_expr_emitted():
     lets = [s for s in main_decl["body"] if s["type"] == "Let"]
     assert lets[1]["value"]["type"] == "MatchExpr"
     assert lets[1]["value"]["cases"][0]["value"]["value"] == 1
+
+
+@pytest.mark.skipif(not os.path.exists(CLI), reason="aevix cli is not built")
+def test_cli_parse_stage_runs_without_python_environment(tmp_path):
+    build = tmp_path / "backend" / "build"
+    build.mkdir(parents=True)
+    shutil.copy2(CPP_FE, build)
+    source = tmp_path / "main.aev"
+    source.write_text("print 42;\n", encoding="utf-8")
+
+    result = subprocess.run(
+        [CLI, "-root", tmp_path, "build", source, "--stage", "parse"],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert "AST saved to" in result.stdout
+    assert not (tmp_path / "venv").exists()
+
+    (build / os.path.basename(CPP_FE)).unlink()
+    result = subprocess.run(
+        [CLI, "-root", tmp_path, "build", source, "--stage", "parse"],
+        capture_output=True, text=True,
+    )
+    assert result.returncode != 0
+    assert "cannot use native frontend" in result.stdout
+    assert "bootstrap.py" in result.stdout

@@ -18,7 +18,7 @@ import subprocess
 import tempfile
 
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
-VENV_PYTHON = os.path.join(ROOT, "venv", "bin", "python")
+NATIVE_FRONTEND = os.path.join(ROOT, "backend", "build", "aevix-frontend" + (".exe" if os.name == "nt" else ""))
 FRONTEND_DIR = os.path.join(ROOT, "frontend")
 SEMA_BIN = os.path.join(ROOT, "backend", "build", "aevix-sema")
 
@@ -34,7 +34,7 @@ def parse_and_run_stage(code, stage_bin):
             f.write(code)
         ast_json = os.path.join(td, "ast.json")
         fe = subprocess.run(
-            [VENV_PYTHON, "-m", "src.main", src, "-o", ast_json],
+            [NATIVE_FRONTEND, src, "-o", ast_json],
             cwd=FRONTEND_DIR, capture_output=True, text=True,
         )
         if fe.returncode != 0:

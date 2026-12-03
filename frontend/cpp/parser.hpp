@@ -2,13 +2,14 @@
 #include "ast.hpp"
 #include "lexer.hpp"
 #include <functional>
+#include <utility>
 
 namespace aevix {
 
 class Parser {
 public:
-    Parser(const std::vector<Token>& tokens, const std::string& filename = "input.aev")
-        : tokens(tokens), pos(0), fname(filename) {}
+    explicit Parser(std::vector<Token> tokens)
+        : tokens(std::move(tokens)), pos(0) {}
 
     Program parse() {
         Program prog;
@@ -20,16 +21,17 @@ public:
 
     // parse_expression compiles a standalone expression string into an AST node.
     // f-string interpolation reuses this to expand each embedded `{...}` segment.
-    static ExprPtr parse_expression(const std::string& code, const std::string& filename = "interp") {
-        Lexer lex(code, filename);
-        Parser sub(lex.tokenize(), filename);
-        return sub.parse_expr();
+    static ExprPtr parse_expression(const std::string& code) {
+        Lexer lex(code);
+        Parser sub(lex.tokenize());
+        ExprPtr result = sub.parse_expr();
+        sub.expect(TokType::EOF_TOKEN, "unexpected token in interpolation");
+        return result;
     }
 
 private:
     std::vector<Token> tokens;
     size_t pos;
-    std::string fname;
 
     // ---- Token utilities ----
 
@@ -45,9 +47,7 @@ private:
 
     Token expect(TokType type, const char* msg) {
         if (check(type)) return advance();
-        throw std::runtime_error(
-            std::string(msg) + " at line " + std::to_string(peek().line) +
-            ", column " + std::to_string(peek().col));
+        throw SourceError(msg, peek().line, peek().col);
     }
 
     bool is_type_keyword(TokType t) {
@@ -88,7 +88,7 @@ private:
                 name += "." + expect(TokType::IDENT, "expected type name after '.'").value;
             }
         } else {
-            throw std::runtime_error("expected type name");
+            throw SourceError("expected type name", peek().line, peek().col);
         }
         // Check for array type: T[N]
         if (match(TokType::LBRACKET)) {
@@ -223,7 +223,7 @@ private:
                 expect(TokType::LBRACE, "expected '{'");
                 default_body = parse_block();
             } else {
-                throw std::runtime_error("expected 'case' or 'default' in match");
+                throw SourceError("expected 'case' or 'default' in match", peek().line, peek().col);
             }
         }
         expect(TokType::RBRACE, "expected '}' after match");
@@ -248,7 +248,7 @@ private:
                 expect(TokType::ARROW, "expected '=>' after default");
                 default_body = parse_expr();
             } else {
-                throw std::runtime_error("expected 'case' or 'default' in match expression");
+                throw SourceError("expected 'case' or 'default' in match expression", peek().line, peek().col);
             }
             match(TokType::COMMA);
         }
@@ -478,13 +478,18 @@ private:
             if (c == '{') {
                 size_t close = raw.find('}', i + 1);
                 if (close == std::string::npos)
-                    throw std::runtime_error("unterminated { in f-string");
+                    throw SourceError("unterminated { in f-string", sl, sc);
                 std::string code = raw.substr(i + 1, close - i - 1);
                 flush_lit();
                 // The empty expression `f"{}"` is a mistake, not an empty value.
                 if (code.find_first_not_of(" \t") == std::string::npos)
-                    throw std::runtime_error("empty {} in f-string");
-                ExprPtr sub = parse_expression(code, fname);
+                    throw SourceError("empty {} in f-string", sl, sc);
+                ExprPtr sub;
+                try {
+                    sub = parse_expression(code);
+                } catch (const SourceError& e) {
+                    throw SourceError(e.what(), sl, sc);
+                }
                 pieces.push_back(std::make_shared<Expr>(
                     Expr{Call{"to_str", {sub}}, sub->line, sub->col}));
                 i = close + 1; continue;
@@ -633,11 +638,19 @@ private:
         // Literals
         if (check(TokType::NUMBER)) {
             Token t = advance();
-            return std::make_shared<Expr>(Expr{Number{std::stoll(t.value)}, sl, sc});
+            try {
+                return std::make_shared<Expr>(Expr{Number{std::stoull(t.value)}, sl, sc});
+            } catch (const std::out_of_range&) {
+                throw SourceError("integer literal out of range", sl, sc);
+            }
         }
         if (check(TokType::FLOAT)) {
             Token t = advance();
-            return std::make_shared<Expr>(Expr{FloatLit{std::stod(t.value)}, sl, sc});
+            try {
+                return std::make_shared<Expr>(Expr{FloatLit{std::stod(t.value)}, sl, sc});
+            } catch (const std::out_of_range&) {
+                throw SourceError("floating-point literal out of range", sl, sc);
+            }
         }
         if (check(TokType::BOOL)) {
             Token t = advance();

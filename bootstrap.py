@@ -1,152 +1,96 @@
-import os
-import subprocess
-import sys
+"""Build the Aevix compiler and CLI in the checkout."""
+
+import argparse
 import platform
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
-def print_status(msg):
-    print(f"🚀 {msg}")
 
-def print_error(msg):
-    print(f"❌ {msg}")
-
-def run(cmd, shell=False, cwd=None):
-    try:
-        subprocess.run(cmd, check=True, shell=shell, cwd=cwd)
-        return True
-    except subprocess.CalledProcessError:
-        return False
-
-def setup_python():
-    print_status("Setting up Python environment...")
-    venv_dir = Path("venv")
-    if not venv_dir.exists():
-        run([sys.executable, "-m", "venv", "venv"])
-
-    # Determine python executable in venv
-    if platform.system() == "Windows":
-        python_exe = venv_dir / "Scripts" / "python.exe"
-    else:
-        python_exe = venv_dir / "bin" / "python"
-
-    run([str(python_exe), "-m", "pip", "install", "-r", "frontend/requirements.txt"])
-    print_status("Python environment ready.")
-
-def setup_backend():
-    print_status("Building C++ backend...")
-    build_dir = Path("backend/build")
-    cache_file = build_dir / "CMakeCache.txt"
-
-    # If cache exists, check if it was generated from a different source directory
-    if cache_file.exists():
-        try:
-            with open(cache_file) as f:
-                for line in f:
-                    if line.startswith("CMAKE_HOME_DIRECTORY:INTERNAL="):
-                        cached_dir = line.split("=", 1)[1].strip()
-                        current_dir = str(Path("backend").resolve())
-                        if cached_dir != current_dir:
-                            print_status("Stale CMake cache detected, cleaning build directory...")
-                            shutil.rmtree(build_dir)
-                        break
-        except Exception:
-            pass
-
-    build_dir.mkdir(parents=True, exist_ok=True)
-
-    cmake_cmd = ["cmake", "..", "-DCMAKE_BUILD_TYPE=Release"]
-
-    # Run cmake inside the build directory
-    if not run(cmake_cmd, cwd=str(build_dir)):
-        print_error("CMake configuration failed. Make sure LLVM is installed.")
-        sys.exit(1)
-
-    # Build using cmake --build
-    if not run(["cmake", "--build", "."], cwd=str(build_dir)):
-        print_error("Backend build failed.")
-        sys.exit(1)
-
-    print_status("C++ backend built successfully.")
-
-def setup_tools():
-    print_status("Building Go CLI tools...")
-    # Build the aevix CLI and the package manager. They are separate binaries so
-    # aevix-pm can be extracted into its own repository without touching aevix.
-    for name in ("aevix", "aevix-pm"):
-        pkg = f"tools/cmd/{name}"
-        if not run(["go", "build", "-o", name, pkg]):
-            print_error(f"Go build failed for {name}. Make sure Go is installed.")
-            sys.exit(1)
-    print_status("Go tools built successfully (executables: ./aevix, ./aevix-pm).")
-    install_cli_symlink()
+ROOT = Path(__file__).resolve().parent
+TOOLS = ("aevix", "aevix-pm")
+WINDOWS = platform.system() == "Windows"
 
 
-def path_list():
-    return [p for p in os.environ.get("PATH", "").split(os.pathsep) if p]
+def run(command, cwd=ROOT):
+    print(f"+ {' '.join(map(str, command))}", flush=True)
+    subprocess.run(command, cwd=cwd, check=True)
 
 
-def install_cli_symlink():
-    """Symlink the built CLI and package manager into ~/.local/bin so they work
-    from anywhere. Both locate the compiler repo from their own path, so the
-    symlinks are safe."""
-    if platform.system() == "Windows":
-        print_status("Skipping PATH install on Windows (add %AEVIX_HOME% manually).")
-        return
-    home = Path.home()
-    bin_dir = home / ".local" / "bin"
-    try:
-        bin_dir.mkdir(parents=True, exist_ok=True)
-        for name in ("aevix", "aevix-pm"):
-            link = bin_dir / name
-            target = Path(name).resolve()
-            if link.is_symlink() or link.exists():
-                link.unlink()
-            link.symlink_to(target)
-    except OSError as e:
-        print_error(f"Could not symlink into {bin_dir}: {e}")
-        return
-    if str(bin_dir) in path_list():
-        print_status(f"Global tools installed: aevix, aevix-pm -> {bin_dir}")
-    else:
-        print_status(f"Global tools installed at {bin_dir}")
-        print(f"ℹ️  Add {bin_dir} to your PATH (export PATH=\"$HOME/.local/bin:$PATH\").")
+def build_cmake(source, build):
+    run(["cmake", "-S", source, "-B", build, "-DCMAKE_BUILD_TYPE=Release"])
+    run(["cmake", "--build", build, "--config", "Release"])
+
+
+def install_cli_links():
+    """Expose the CLI on PATH without overwriting existing installations."""
+    bin_dir = Path.home() / ".local" / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    for name in TOOLS:
+        link = bin_dir / name
+        target = ROOT / name
+        if link.is_symlink() and link.resolve() == target:
+            continue
+        if link.exists() or link.is_symlink():
+            raise FileExistsError(f"Cannot install over {link}")
+    for name in TOOLS:
+        link = bin_dir / name
+        if not link.is_symlink():
+            link.symlink_to(ROOT / name)
+    print(f"Installed CLI links in {bin_dir}. Add that directory to PATH.")
 
 
 def main():
-    print("=== Aevix Project Bootstrap ===")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--install-cli",
+        action="store_true",
+        help="symlink the executables into ~/.local/bin on Unix",
+    )
+    args = parser.parse_args()
+    if args.install_cli and WINDOWS:
+        parser.error("--install-cli is available only on Unix")
 
-    # 1. Check prerequisites
-    if not shutil.which("cmake"):
-        print_error("cmake not found in PATH.")
-        sys.exit(1)
-    if not shutil.which("go"):
-        print_error("go not found in PATH.")
-        sys.exit(1)
-    if not shutil.which("clang") and not shutil.which("gcc"):
-        print_error("No C++ compiler (clang/gcc) found.")
-        sys.exit(1)
-    if not shutil.which("llc"):
-        # Check common Homebrew/system LLVM paths
-        llc_found = False
-        for prefix in ["/opt/homebrew/opt/llvm/bin", "/usr/local/opt/llvm/bin", "/usr/lib/llvm/bin"]:
-            if (Path(prefix) / "llc").exists():
-                llc_found = True
-                break
-        if not llc_found:
-            print_error("llc not found in PATH. Install LLVM and ensure llc is accessible.")
-            sys.exit(1)
+    for tool in ("cmake", "go", "clang", "opt", "llc"):
+        if shutil.which(tool):
+            continue
+        if (
+            tool in ("opt", "llc")
+            and platform.system() == "Darwin"
+            and (Path("/opt/homebrew/opt/llvm/bin") / tool).is_file()
+        ):
+            continue
+        parser.exit(1, f"Required tool {tool} was not found on PATH.\n")
 
-    # 2. Setup phases
-    setup_python()
-    setup_backend()
-    setup_tools()
+    env_dir = ROOT / "venv"
+    python = env_dir / ("Scripts/python.exe" if WINDOWS else "bin/python")
+    suffix = ".exe" if WINDOWS else ""
+    frontend_build = ROOT / "frontend/cpp/build"
+    backend_build = ROOT / "backend/build"
+    try:
+        if not python.is_file():
+            run([sys.executable, "-m", "venv", env_dir])
+        run([python, "-m", "pip", "install", "-r", "frontend/requirements.txt"])
+        build_cmake(ROOT / "backend", backend_build)
+        build_cmake(ROOT / "frontend/cpp", frontend_build)
+        frontend_name = f"aevix-frontend{suffix}"
+        frontend = frontend_build / frontend_name
+        if not frontend.is_file():
+            frontend = frontend_build / "Release" / frontend_name
+        shutil.copy2(frontend, backend_build / frontend_name)
+        for name in TOOLS:
+            run(
+                ["go", "build", "-o", ROOT / f"{name}{suffix}", f"./cmd/{name}"],
+                cwd=ROOT / "tools",
+            )
+        if args.install_cli:
+            install_cli_links()
+    except (OSError, subprocess.CalledProcessError) as error:
+        parser.exit(1, f"Bootstrap failed: {error}\n")
 
-    print("\n✅ Everything is ready!")
-    print("You can now use the CLI: ./aevix build <file.aev>")
-    print("It is also on your PATH, so `aevix` works from any directory.")
-    if platform.system() == "Windows":
-        print("On Windows, use: aevix.exe build <file.aev>")
+    print(f"Aevix is ready. Run `./aevix{suffix} run examples/quick_start.aev`.")
+
 
 if __name__ == "__main__":
     main()

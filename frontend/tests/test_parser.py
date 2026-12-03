@@ -1,27 +1,27 @@
 import json
-import sys
-import os
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-
-from src.parser import parse, format_parse_error
+from test_arrays import NATIVE_FRONTEND
 
 
-def to_dict(obj):
-    if hasattr(obj, "__dataclass_fields__"):
-        d = {"type": obj.type}
-        for k, v in obj.__dict__.items():
-            if k != "type":
-                d[k] = to_dict(v)
-        return d
-    elif isinstance(obj, list):
-        return [to_dict(item) for item in obj]
-    else:
-        return obj
+def parse_source(code):
+    with TemporaryDirectory() as workdir:
+        src = Path(workdir) / "source.aev"
+        ast = Path(workdir) / "ast.json"
+        src.write_text(code, encoding="utf-8")
+        result = subprocess.run(
+            [NATIVE_FRONTEND, "--parse-only", src, "-o", ast],
+            capture_output=True, text=True,
+        )
+        return result, json.loads(ast.read_text(encoding="utf-8")) if result.returncode == 0 else None
 
 
 def parse_dict(code):
-    return to_dict(parse(code))
+    result, ast = parse_source(code)
+    assert result.returncode == 0, result.stderr
+    return ast
 
 
 def test_simple_if_stmt():
@@ -41,7 +41,7 @@ def test_if_no_else():
     if_stmt = ast["body"][0]
     assert if_stmt["type"] == "If"
     assert if_stmt["condition"]["op"] == "!="
-    assert if_stmt["else_body"] is None
+    assert "else_body" not in if_stmt
 
 
 def test_if_chained_comparisons():
@@ -106,7 +106,7 @@ def test_func_decl_void():
     ast = parse_dict("func greet(name: string) { print name; }\n")
     fd = ast["body"][0]
     assert fd["type"] == "FuncDecl"
-    assert fd["return_type"] is None
+    assert "return_type" not in fd
     assert fd["params"][0]["var_type"] == "string"
 
 
@@ -177,7 +177,7 @@ def test_return_stmt_bare():
     ast = parse_dict("func f() { return; }\n")
     fd = ast["body"][0]
     assert fd["body"][0]["type"] == "Return"
-    assert fd["body"][0]["value"] is None
+    assert "value" not in fd["body"][0]
 
 
 def test_logical_and():
@@ -216,12 +216,9 @@ def test_bool_literal():
 
 
 def _parse_error_text(code):
-    try:
-        parse(code)
-    except Exception as e:
-        return format_parse_error(code, e)
-    return None
-
+    result, _ = parse_source(code)
+    assert result.returncode != 0
+    return result.stderr
 
 def test_format_parse_error_shows_position():
     code = "let x = 5;\nlet y = ;\n"
@@ -239,9 +236,33 @@ def test_format_parse_error_unexpected_char():
     assert "character" in msg
 
 
-def test_format_parse_error_non_lark():
-    msg = format_parse_error("abc", RuntimeError("boom"))
-    assert msg == "boom"
+def test_unterminated_comment_reports_start():
+    assert "Unterminated block comment at line 2, column 1" in _parse_error_text("let x = 1;\n/*")
+
+
+def test_unterminated_strings_report_start():
+    for code in ('print "abc', 'print "abc' + chr(92), 'print f"abc'):
+        assert "Unterminated string at line 1, column 7" in _parse_error_text(code)
+
+
+def test_out_of_range_integer_reports_literal_position():
+    msg = _parse_error_text("let x = 18446744073709551616;")
+    assert "integer literal out of range at line 1, column 9" in msg
+
+
+def test_interpolation_rejects_trailing_tokens():
+    msg = _parse_error_text('print f"{1 2}";')
+    assert "unexpected token in interpolation at line 1, column 7" in msg
+
+
+def test_float_literal_keeps_double_precision():
+    ast = parse_dict("let x = 1.2345678901234567;")
+    assert ast["body"][0]["value"]["value"] == 1.2345678901234567
+
+
+def test_string_literal_serializes_control_bytes():
+    ast = parse_dict('let x = "a' + chr(12) + 'b";')
+    assert ast["body"][0]["value"]["value"] == "a" + chr(12) + "b"
 
 
 def test_line_and_block_comments_ignored():
@@ -289,7 +310,7 @@ def test_array_indexed_assign_ast():
 
 def test_array_empty_literal_ast():
     ast = parse_dict("let a = [];\n")
-    assert ast["body"][0]["value"] == {"type": "ArrayLit", "elements": []}
+    assert ast["body"][0]["value"] == {"type": "ArrayLit", "elements": [], "line": 1, "col": 9}
 
 
 # --- fixed-width types ------------------------------------------

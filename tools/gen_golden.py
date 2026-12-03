@@ -2,7 +2,7 @@
 """
 Regenerate golden files for the corpus test (frontend/tests/corpus).
 
-For every corpus/*.aev this runs the full pipeline (frontend -> backend ->
+For every corpus/*.aev this runs the full pipeline (frontend -> sema -> backend ->
 LLVM -> clang -> run, with no arguments and empty stdin) and writes the
 observed stdout to corpus/<name>.golden as the expected-output contract.
 
@@ -20,9 +20,10 @@ import sys
 import tempfile
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
-VENV_PYTHON = os.path.join(ROOT, "venv", "bin", "python")
+NATIVE_FRONTEND = os.path.join(ROOT, "backend", "build", "aevix-frontend" + (".exe" if os.name == "nt" else ""))
 FRONTEND_DIR = os.path.join(ROOT, "frontend")
 BACKEND_BIN = os.path.join(ROOT, "backend", "build", "aevix-backend")
+SEMA_BIN = os.path.join(ROOT, "backend", "build", "aevix-sema")
 RUNTIME_OBJ = os.path.join(ROOT, "backend", "build", "runtime.o")
 LLC = shutil.which("llc") or "/opt/homebrew/opt/llvm/bin/llc"
 OPT = shutil.which("opt") or "/opt/homebrew/opt/llvm/bin/opt"
@@ -35,11 +36,17 @@ def build_and_run(src):
     try:
         ast_json = os.path.join(workdir, "ast.json")
         fe = subprocess.run(
-            [VENV_PYTHON, "-m", "src.main", src, "-o", ast_json],
+            [NATIVE_FRONTEND, src, "-o", ast_json],
             cwd=FRONTEND_DIR, capture_output=True, text=True,
         )
         if fe.returncode != 0:
             return fe.returncode, [], fe.stderr
+        sema = subprocess.run(
+            [SEMA_BIN, ast_json, src],
+            cwd=workdir, capture_output=True, text=True,
+        )
+        if sema.returncode != 0:
+            return sema.returncode, [], sema.stderr
         be = subprocess.run(
             [BACKEND_BIN, ast_json],
             cwd=workdir, capture_output=True, text=True,
@@ -60,11 +67,12 @@ def build_and_run(src):
         if lc.returncode != 0:
             return lc.returncode, [], lc.stderr
         exe = os.path.join(workdir, "prog")
-        cl = subprocess.run(["clang", obj, RUNTIME_OBJ, "-o", exe],
+        cl = subprocess.run(["clang", obj, RUNTIME_OBJ, "-lm", "-o", exe],
                             capture_output=True, text=True)
         if cl.returncode != 0:
             return cl.returncode, [], cl.stderr
-        run = subprocess.run([exe], cwd=workdir, capture_output=True, text=True)
+        run = subprocess.run([exe], cwd=workdir, stdin=subprocess.DEVNULL,
+                         capture_output=True, text=True)
         return run.returncode, run.stdout.splitlines(), run.stderr
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
@@ -72,13 +80,15 @@ def build_and_run(src):
 
 def main():
     changed = 0
+    failed = 0
     for name in sorted(os.listdir(CORPUS)):
         if not name.endswith(".aev"):
             continue
         src = os.path.join(CORPUS, name)
         code, out, err = build_and_run(src)
         if code != 0:
-            print(f"SKIP {name}: exit {code}\n{err}")
+            print(f"FAILED {name}: exit {code}\n{err}", file=sys.stderr)
+            failed += 1
             continue
         golden = os.path.join(CORPUS, name[:-4] + ".golden")
         with open(golden, "w") as fh:
@@ -86,7 +96,8 @@ def main():
         print(f"WROTE {os.path.basename(golden)} ({len(out)} lines)")
         changed += 1
     print(f"\n{changed} goldens written.")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

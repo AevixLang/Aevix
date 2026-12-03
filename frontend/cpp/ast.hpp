@@ -32,7 +32,7 @@ struct TypeName {
 // Expressions
 // ============================================================================
 
-struct Number   { int64_t value; };
+struct Number   { uint64_t value; };
 struct FloatLit { double value; };
 struct BoolLit  { bool value; };
 struct StringLit { std::string value; };

@@ -1,5 +1,7 @@
 #pragma once
 #include "ast.hpp"
+#include <iomanip>
+#include <limits>
 #include <sstream>
 #include <iostream>
 
@@ -232,7 +234,8 @@ private:
     }
 
     static void write_expr_node(std::ostringstream& os, const FloatLit& n, int) {
-        os << "{\"type\": \"Float\", \"value\": " << n.value << "}";
+        os << "{\"type\": \"Float\", \"value\": " << std::setprecision(std::numeric_limits<double>::max_digits10)
+           << n.value << "}";
     }
 
     static void write_expr_node(std::ostringstream& os, const BoolLit& n, int) {
@@ -343,7 +346,18 @@ private:
                 case '\n': out += "\\n"; break;
                 case '\t': out += "\\t"; break;
                 case '\r': out += "\\r"; break;
-                default:   out += c; break;
+                default: {
+                    const auto byte = static_cast<unsigned char>(c);
+                    if (byte < 0x20) {
+                        constexpr char hex[] = "0123456789abcdef";
+                        out += "\\u00";
+                        out += hex[byte >> 4];
+                        out += hex[byte & 0x0f];
+                    } else {
+                        out += c;
+                    }
+                    break;
+                }
             }
         }
         return out;

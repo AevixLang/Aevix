@@ -10,7 +10,7 @@ import os
 import shutil
 
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
-VENV_PYTHON = os.path.join(ROOT, "venv", "bin", "python")
+NATIVE_FRONTEND = os.path.join(ROOT, "backend", "build", "aevix-frontend" + (".exe" if os.name == "nt" else ""))
 FRONTEND_DIR = os.path.join(ROOT, "frontend")
 BACKEND_BIN = os.path.join(ROOT, "backend", "build", "aevix-backend")
 RUNTIME_OBJ = os.path.join(ROOT, "backend", "build", "runtime.o")
@@ -25,10 +25,10 @@ def compile_only(code):
         f.write(code)
         f.flush()
         src = f.name
-    ast_json = os.path.join(FRONTEND_DIR, "ast.json")
+    ast_json = src + ".ast.json"
     try:
         fe = subprocess.run(
-            [VENV_PYTHON, "-m", "src.main", src],
+            [NATIVE_FRONTEND, src, "-o", ast_json],
             cwd=FRONTEND_DIR, capture_output=True, text=True,
         )
         if fe.returncode != 0:
@@ -40,6 +40,8 @@ def compile_only(code):
         return be.returncode, be.stderr
     finally:
         os.unlink(src)
+        if os.path.exists(ast_json):
+            os.unlink(ast_json)
 
 
 def run_and_capture(code):
@@ -51,15 +53,16 @@ def run_and_capture(code):
         f.flush()
         src = f.name
     workdir = tempfile.mkdtemp()
+    ast_json = os.path.join(workdir, "ast.json")
     try:
         fe = subprocess.run(
-            [VENV_PYTHON, "-m", "src.main", src],
+            [NATIVE_FRONTEND, src, "-o", ast_json],
             cwd=FRONTEND_DIR, capture_output=True, text=True,
         )
         if fe.returncode != 0:
             return fe.returncode, [], fe.stderr
         be = subprocess.run(
-            [BACKEND_BIN, os.path.join(FRONTEND_DIR, "ast.json")],
+            [BACKEND_BIN, ast_json],
             cwd=workdir, capture_output=True, text=True,
         )
         if be.returncode != 0:
@@ -395,28 +398,18 @@ def test_std_math_import():
     assert out == ["256", "4", "24"]
 
 
-def test_std_io_import():
-    import tempfile
-    import os
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".aev", delete=False) as f:
-        f.write(
-            'import "std:io";\n'
-            'func main() {\n'
-            '    print write_file("/tmp/scratchpad/io_out.txt", "hello");\n'
-            '}\n'
-            'main();\n'
-        )
-        f.flush()
-        src = f.name
-    try:
-        ec, out, err = run_and_capture(open(src).read())
-        assert ec == 0, err
-        assert out == ["true"]
-        assert os.path.exists("/tmp/scratchpad/io_out.txt")
-        with open("/tmp/scratchpad/io_out.txt") as r:
-            assert r.read() == "hello"
-    finally:
-        os.unlink(src)
+def test_std_io_import(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    ec, out, err = run_and_capture(
+        'import "std:io";\n'
+        'func main() {\n'
+        '    print write_file("io_out.txt", "hello");\n'
+        '}\n'
+        'main();\n'
+    )
+    assert ec == 0, err
+    assert out == ["true"]
+    assert (tmp_path / "io_out.txt").read_text() == "hello"
 
 
 def test_std_all_import():

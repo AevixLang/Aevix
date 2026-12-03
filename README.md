@@ -31,7 +31,7 @@ Aevix aims to push beyond existing languages by combining:
   compiler resolves `package:module` imports against the lock. Supports local
   `path` and remote `git` dependencies, semver ranges, pinned commits,
   `install`, `update`, `vendor`, `tree` and `why`
-- **C++ frontend** — 20x faster than the legacy Python frontend
+- **C++ frontend** — handwritten lexer and recursive-descent parser
 
 ### Roadmap
 - **Self-Optimizing Semantics (SOS)** — Compiler-driven SIMD and stack promotion
@@ -59,13 +59,8 @@ Aevix aims to push beyond existing languages by combining:
 ```text
 aevix/
 ├── frontend/
-│   ├── cpp/             # C++ lexer/parser → typed JSON AST (primary)
-│   │   ├── src/         # lexer.hpp, parser.hpp, ast.hpp, importer.hpp, json_out.hpp
-│   │   └── build/       # aevix-frontend binary
-│   ├── src/             # Python frontend (legacy fallback)
-│   │   └── parser.py, transformer.py, ast.py, importer.py, main.py
-│   └── grammar/
-│       └── aevix.lark   # Lark EBNF grammar (reference)
+│   ├── cpp/             # native lexer, parser, imports, and AST writer
+│   └── tests/           # compiler tests and golden programs
 ├── backend/
 │   ├── sema/
 │   │   └── sema.cpp     # Static analysis (types, scopes, epoch escape)
@@ -76,13 +71,13 @@ aevix/
 │   └── build/           # aevix-backend, aevix-sema, runtime.o
 ├── tools/
 │   └── cmd/aevix/main.go   # Go CLI orchestrating the pipeline
-└── examples/            # 29 sample programs (.aev)
+└── examples/            # quick start and package examples
 ```
 
 ## Compiler Pipeline
 
 ```text
-main.aev ──► [frontend: C++ (or Python fallback)] ──► ast.json (schema v6)
+main.aev ──► [frontend: C++] ──► ast.json (schema v6)
      ──► [sema: C++] ──► static analysis (types, scopes, epoch safety)
      ──► [backend: C++ + LLVM] ──► output.ll (LLVM IR)
      ──► [opt -O2] ──► output.opt.ll (optimized IR, consumes `hot` metadata)
@@ -93,16 +88,17 @@ main.aev ──► [frontend: C++ (or Python fallback)] ──► ast.json (sche
 ## Getting Started
 
 ### Prerequisites
-- C++ compiler with C++17 support (clang++ or g++)
-- **LLVM** (Must be in your system PATH)
+- CMake 3.16+, a C++20 compiler for the frontend, and a C++17 compiler for the backend and semantic checker
+- LLVM development files and tools (`llvm-config`, `opt`, `llc`), and Clang for linking. Put the tool binaries on `PATH`.
+- The `nlohmann/json.hpp` header for the backend and semantic checker
 - Go 1.25+
-- Python 3.8+ (only needed for the legacy frontend fallback)
+- Python 3.8+ with `venv` and pip (bootstrap and tests)
 
 ### Setup
-Instead of manual configuration, use the bootstrap script. It will set up the Python virtual environment, build the C++ backend, and compile the Go CLI.
+Run bootstrap to create the Python virtual environment, build the native frontend, semantic checker, backend and runtime, and compile both Go commands. Compilation uses the native frontend and does not require the Python environment.
 
 ```bash
-python bootstrap.py
+python3 bootstrap.py
 ```
 
 ### Using the Compiler
@@ -110,13 +106,13 @@ Once bootstrapped, you can use the `aevix` CLI to build and run your programs:
 
 ```bash
 # Build a program
-./aevix build examples/test.aev
+./aevix build examples/quick_start.aev
 
-# Build and run a program
-./aevix run examples/test.aev
+# Build and run a program (prints 42)
+./aevix run examples/quick_start.aev
 
 # Build, run, and forward program arguments (argc()/arg(i))
-./aevix run examples/test.aev alpha beta
+./aevix run examples/quick_start.aev alpha beta
 
 # Run the full integration test suite
 ./aevix selftest
@@ -127,11 +123,10 @@ Once bootstrapped, you can use the `aevix` CLI to build and run your programs:
 *On Windows, use `aevix.exe` instead of `./aevix`.*
 
 ### Global install
-Bootstrap also symlinks the CLI into `~/.local/bin`, so once you have run
-`python bootstrap.py` (or `source activate.sh`) the `aevix` command works from
-**any** directory — the CLI locates the compiler repo from its own path, and
-relative `.aev` paths / program file I/O resolve to your current working
-directory:
+On Unix, run `python3 bootstrap.py --install-cli` to create CLI links in
+`~/.local/bin`. Add that directory to `PATH` if needed. The CLI locates the
+compiler checkout from its own path, and relative source and program file
+paths resolve against your current working directory.
 
 ```bash
 aevix run ~/somewhere/else/prog.aev   # works from anywhere
@@ -190,10 +185,9 @@ Contributions are welcome! Please feel free to submit a Pull Request.
 - `hot` accelerates loops (cache-line aligned slots, vectorize/unroll
   metadata consumed by the pipeline's `opt -O2` stage, allocation prefetch)
   but register allocation inside it is still left to LLVM.
-- No SOS (Self-Optimizing Semantics) or context polymorphism yet.
+- Experimental SOS includes LLVM loop hints and selected allocation optimizations. Context polymorphism remains planned.
 
 ## Acknowledgments
 
 - LLVM for the powerful backend infrastructure
-- Lark for the elegant parsing toolkit (grammar reference)
 - The open-source community for inspiration

@@ -6,18 +6,26 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [0.5.0] — 2026-11-09
+## [0.6.0] — 2026-12-03
 
-### Added
-- SOS Layer 1: epoch reduction + nested epoch fusion.
-- SOS auto-vectorization (`--sos`) and optional PGO flags (`--profile`).
-- SOS stack promotion for bounded allocation.
-- Proof-carrying elision of constant-index bounds checks.
-### Verified
-- Full selftest 571/571 green.
+Local release candidate.
 
-### Notes
-- Default builds keep O2 only; `--sos` unlocks aggressive pass set.
+### Changed
+
+- Build, run, selftest and golden generation share the native C++ lexer and parser. Python is used by bootstrap and tests. Lark and the legacy fallback have been removed.
+- Bootstrap builds the full pipeline and writes CLI links to `~/.local/bin` when requested with `--install-cli`.
+- The tracked Quick Start program prints `42`.
+
+### Fixed
+
+- `selftest` propagates pytest process statuses. Standard I/O tests use isolated temporary files.
+- The lexer rejects unterminated strings and comments with a source position. The parser accepts the maximum `u64` and minimum `i64` literals.
+- Constant assertions use the same numeric comparisons as runtime expressions. Wide runtime integers retain their nonzero value when checked by `assert`.
+- Stack promotion stays within epoch allocations outside loops and preserves the lifetime of slices assigned to globals outside epochs.
+
+### Known issues
+
+- PGO through `aevix build --profile` remains experimental and fails on LLVM 23.1.0.
 
 ## [0.5.0] — 2026-11-09
 
@@ -25,6 +33,7 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - SOS Layer 1: conservative epoch bundle reduction and nested epoch fusion.
 - SOS --sos: loop auto-vectorization and unroll metadata for every loop,
   plus aggressive inlining hints.
+- Optional profile-guided optimization flags (`--profile`).
 - SOS stack promotion: bounded integer arrays allocated inside epochs are
   stack-allocated instead of being pulled from the arena.
 - Proof-carrying safety start: constant-in-bounds array indices no longer

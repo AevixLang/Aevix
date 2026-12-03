@@ -11,15 +11,12 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-
-from src.parser import parse
+from test_parser import parse_dict
 
 from test_arrays import (
-    run_and_capture, FRONTEND_DIR, ROOT, VENV_PYTHON,
+    run_and_capture, FRONTEND_DIR, ROOT, NATIVE_FRONTEND,
     BACKEND_BIN, RUNTIME_OBJ, LLC, OPT,
 )
 
@@ -35,10 +32,12 @@ def fe_errors(code):
         f.flush()
         src = f.name
     try:
-        p = subprocess.run(
-            [VENV_PYTHON, "-m", "src.main", src],
-            cwd=FRONTEND_DIR, capture_output=True, text=True,
-        )
+        with tempfile.TemporaryDirectory() as workdir:
+            ast = os.path.join(workdir, "ast.json")
+            p = subprocess.run(
+                [NATIVE_FRONTEND, src, "-o", ast],
+                cwd=FRONTEND_DIR, capture_output=True, text=True,
+            )
         return p.returncode, p.stderr
     finally:
         os.unlink(src)
@@ -46,15 +45,13 @@ def fe_errors(code):
 
 def full_program(project_dir, main_name="main.aev"):
     """Run the whole pipeline inside project_dir; return stdout lines.
-    The frontend runs from FRONTEND_DIR (so `src.main` is importable) but
-    imports still resolve relative to project_dir, keeping the project's
-    aevix.lock in play."""
+    The source path locates the project's imports and lockfile."""
+    ast_json = os.path.join(project_dir, "ast.json")
     fe = subprocess.run(
-        [VENV_PYTHON, "-m", "src.main", os.path.join(project_dir, main_name)],
-        cwd=FRONTEND_DIR, capture_output=True, text=True,
+        [NATIVE_FRONTEND, os.path.join(project_dir, main_name), "-o", ast_json],
+        cwd=project_dir, capture_output=True, text=True,
     )
     assert fe.returncode == 0, fe.stderr
-    ast_json = os.path.join(FRONTEND_DIR, "ast.json")
     be = subprocess.run(
         [BACKEND_BIN, ast_json],
         cwd=project_dir, capture_output=True, text=True,
@@ -105,23 +102,17 @@ def test_import_direct_no_extension():
     assert out == ["25"]
 
 
-def test_import_statement_dropped_from_ast_json():
+def test_import_statement_dropped_from_ast_json(tmp_path):
     """Imports disappear from the emitted Program; only decls + exec remain."""
-    from src.ast import to_dict
-    with tempfile.NamedTemporaryFile(
-        mode="w", suffix=".aev", delete=False, dir=FRONTEND_DIR
-    ) as f:
-        f.write(f'import "{FIX}/geo";\nprint square_area(2);\n')
-        f.flush()
-        src = f.name
-    try:
-        p = subprocess.run([VENV_PYTHON, "-m", "src.main", src],
-                           cwd=FRONTEND_DIR, capture_output=True, text=True)
-        assert p.returncode == 0, p.stderr
-        with open(os.path.join(FRONTEND_DIR, "ast.json")) as fh:
-            body = json.load(fh)["body"]
-    finally:
-        os.unlink(src)
+    module = os.path.join(FRONTEND_DIR, FIX, "geo.aev")
+    source = tmp_path / "main.aev"
+    source.write_text(f'import "{module}";\nprint square_area(2);\n', encoding="utf-8")
+    ast = tmp_path / "ast.json"
+    result = subprocess.run(
+        [NATIVE_FRONTEND, source, "-o", ast], capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    body = json.loads(ast.read_text(encoding="utf-8"))["body"]
     assert all(s["type"] != "Import" for s in body)
     assert {"square_area", "circle_area"} <= {
         s.get("name") for s in body if s.get("name")
@@ -178,17 +169,15 @@ def test_circular_import():
     assert "circular import" in err
 
 
-def test_self_import():
-    path = os.path.join(FRONTEND_DIR, "__aevix_self_imp.aev")
-    with open(path, "w") as f:
-        f.write('import "__aevix_self_imp";\nprint 1;\n')
-    try:
-        p = subprocess.run([VENV_PYTHON, "-m", "src.main", path],
-                           cwd=FRONTEND_DIR, capture_output=True, text=True)
-        assert p.returncode != 0
-        assert "circular import" in p.stderr
-    finally:
-        os.unlink(path)
+def test_self_import(tmp_path):
+    source = tmp_path / "self.aev"
+    source.write_text('import "self";\nprint 1;\n', encoding="utf-8")
+    result = subprocess.run(
+        [NATIVE_FRONTEND, source, "-o", tmp_path / "ast.json"],
+        capture_output=True, text=True,
+    )
+    assert result.returncode != 0
+    assert "circular import" in result.stderr
 
 
 def test_conflict_across_modules():
@@ -271,7 +260,7 @@ def test_package_not_listed_in_lock():
         with open(os.path.join(proj, "main.aev"), "w") as f:
             f.write('import "calc:num";\nprint 1;\n')
         p = subprocess.run(
-            [VENV_PYTHON, "-m", "src.main", os.path.join(proj, "main.aev")],
+            [NATIVE_FRONTEND, os.path.join(proj, "main.aev"), "-o", os.path.join(proj, "ast.json")],
             cwd=FRONTEND_DIR, capture_output=True, text=True,
         )
         assert p.returncode != 0
@@ -301,19 +290,14 @@ def test_package_entry_point_lib_aev():
 # additional search locations: project lib/ and AEVIX_PATH
 # ---------------------------------------------------------------------------
 
-def test_lib_dir_resolution():
-    libdir = os.path.join(FRONTEND_DIR, "lib", "modlib")
-    os.makedirs(libdir, exist_ok=True)
-    try:
-        with open(os.path.join(libdir, "helper.aev"), "w") as f:
-            f.write("func helper_val(): int { return 99; }\n")
-        ec, out, err = run_and_capture(
-            'import "modlib/helper";\nprint helper_val();\n'
-        )
-        assert ec == 0, err
-        assert out == ["99"]
-    finally:
-        shutil.rmtree(os.path.join(FRONTEND_DIR, "lib"))
+def test_lib_dir_resolution(tmp_path):
+    lib = tmp_path / "lib" / "modlib"
+    lib.mkdir(parents=True)
+    (lib / "helper.aev").write_text("func helper_val(): int { return 99; }\n", encoding="utf-8")
+    (tmp_path / "main.aev").write_text(
+        'import "modlib/helper";\nprint helper_val();\n', encoding="utf-8",
+    )
+    assert full_program(tmp_path) == ["99"]
 
 
 def test_aeviX_path_resolution():
@@ -334,17 +318,17 @@ def test_aeviX_path_resolution():
 # ---------------------------------------------------------------------------
 
 def test_parser_import_node():
-    prog = parse('import "abc.def";\nlet x = 1;\n')
-    assert prog.body[0].type == "Import"
-    assert prog.body[0].spec == "abc.def"
-    assert prog.body[1].type == "Let"
+    prog = parse_dict('import "abc.def";\nlet x = 1;\n')
+    assert prog["body"][0]["type"] == "Import"
+    assert prog["body"][0]["spec"] == "abc.def"
+    assert prog["body"][1]["type"] == "Let"
 
 
 def test_parser_import_alias():
-    prog = parse('import "abc.def" as abc;\nlet x = 1;\n')
-    assert prog.body[0].type == "Import"
-    assert prog.body[0].spec == "abc.def"
-    assert prog.body[0].alias == "abc"
+    prog = parse_dict('import "abc.def" as abc;\nlet x = 1;\n')
+    assert prog["body"][0]["type"] == "Import"
+    assert prog["body"][0]["spec"] == "abc.def"
+    assert prog["body"][0]["alias"] == "abc"
 
 
 # ---------------------------------------------------------------------------

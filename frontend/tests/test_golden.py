@@ -2,7 +2,7 @@
 Golden corpus integration test.
 
 Every corpus/*.aev paired with corpus/*.golden is part of a living output
-contract: the full pipeline (frontend -> backend -> LLVM -> clang -> run,
+contract: the full pipeline (frontend -> sema -> backend -> LLVM -> clang -> run,
 with no arguments and empty stdin) must produce stdout identical to the
 .golden file.
 
@@ -16,9 +16,10 @@ import subprocess
 import tempfile
 
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
-VENV_PYTHON = os.path.join(ROOT, "venv", "bin", "python")
+NATIVE_FRONTEND = os.path.join(ROOT, "backend", "build", "aevix-frontend" + (".exe" if os.name == "nt" else ""))
 FRONTEND_DIR = os.path.join(ROOT, "frontend")
 BACKEND_BIN = os.path.join(ROOT, "backend", "build", "aevix-backend")
+SEMA_BIN = os.path.join(ROOT, "backend", "build", "aevix-sema")
 RUNTIME_OBJ = os.path.join(ROOT, "backend", "build", "runtime.o")
 LLC = shutil.which("llc") or "/opt/homebrew/opt/llvm/bin/llc"
 OPT = shutil.which("opt") or "/opt/homebrew/opt/llvm/bin/opt"
@@ -55,10 +56,15 @@ def test_corpus_output_matches_goldens():
 def _assert_matches(src, name, expected, workdir):
     ast_json = os.path.join(workdir, "ast.json")
     fe = subprocess.run(
-        [VENV_PYTHON, "-m", "src.main", src, "-o", ast_json],
+        [NATIVE_FRONTEND, src, "-o", ast_json],
         cwd=FRONTEND_DIR, capture_output=True, text=True,
     )
     assert fe.returncode == 0, f"{name}: frontend failed: {fe.stderr}"
+    sema = subprocess.run(
+        [SEMA_BIN, ast_json, src],
+        cwd=workdir, capture_output=True, text=True,
+    )
+    assert sema.returncode == 0, f"{name}: sema failed: {sema.stderr}"
     be = subprocess.run(
         [BACKEND_BIN, ast_json],
         cwd=workdir, capture_output=True, text=True,
@@ -76,9 +82,10 @@ def _assert_matches(src, name, expected, workdir):
                         capture_output=True, text=True)
     assert lc.returncode == 0, f"{name}: llc failed: {lc.stderr}"
     exe = os.path.join(workdir, "prog")
-    cl = subprocess.run(["clang", obj, RUNTIME_OBJ, "-o", exe],
+    cl = subprocess.run(["clang", obj, RUNTIME_OBJ, "-lm", "-o", exe],
                         capture_output=True, text=True)
     assert cl.returncode == 0, f"{name}: link failed: {cl.stderr}"
-    run = subprocess.run([exe], cwd=workdir, capture_output=True, text=True)
+    run = subprocess.run([exe], cwd=workdir, stdin=subprocess.DEVNULL,
+                         capture_output=True, text=True)
     assert run.returncode == 0, f"{name}: exited {run.returncode}: {run.stderr}"
     assert run.stdout.splitlines() == expected, f"{name}: output mismatch"

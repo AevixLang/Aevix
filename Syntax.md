@@ -309,13 +309,13 @@ Out-of-range array access aborts the program with a bounds error at runtime.
 
 ## 8. Strings
 
-Strings are slices of `i8`, so they are values: comparable, concatenable, indexable.
+Strings are byte slices that can contain UTF-8 text. `len(s)`, `s[i]`, `substr` and `char_at` use byte counts or offsets. A byte slice that cuts through a UTF-8 sequence can contain invalid UTF-8.
 
 ```aev
 let s: string = "hello";
 print s;                 // hello  (no quotes)
 print len(s);            // 5
-print s[0];              // h  (a char; usable as int: s[0] + 1)
+print s[0];              // h  (a byte; usable as int: s[0] + 1)
 let t = s + " world";    // concatenation (allocated in the arena)
 if (s == "hello") { ... }
 if (s != "hello") { ... }
@@ -362,7 +362,7 @@ print f"{{literal braces}}";                  // {literal braces}
 ```
 
 A lone `f` is still a normal identifier. Empty `{}` and an unterminated `{`
-are parse errors. Both the C++ frontend and the Python fallback desugar to the
+are parse errors. The native frontend desugars to the
 same `+`/`to_str` shape.
 
 `to_int`/`to_float` parse the leading number of a string; `to_str` formats
@@ -407,7 +407,7 @@ enum Color { red, green, blue }
 enum Direction { north, south, east, west }
 
 let c = Color.red;
-print c;                    // 0
+print c;                    // red
 print c == Color.green;     // false
 
 if (c == Color.red) {
@@ -483,7 +483,7 @@ Built-in functions:
 | `startswith(h, p)` | `startswith(h: string, p: string) -> bool` | `true` if `h` starts with `p` |
 | `endswith(h, p)` | `endswith(h: string, p: string) -> bool` | `true` if `h` ends with `p` |
 | `replace(s, old, new)` | `replace(s: string, old: string, new: string) -> string` | Replace all `old` with `new` |
-| `char_at(s, i)` | `char_at(s: string, i: int) -> string` | Single-character slice at index `i` |
+| `char_at(s, i)` | `char_at(s: string, i: int) -> string` | One-byte string at offset `i`, or an empty string outside the bounds |
 | `str_hash(s)` | `str_hash(s: string) -> int` | Stable non-negative FNV-1a hash; used by `std:collections` |
 
 ```aev
@@ -535,9 +535,9 @@ The build pipeline runs `opt -O2` between codegen and `llc`, which is what
 actually consumes the `hot` attribute and the `llvm.loop` metadata; without
 that stage the hints would never reach an optimizer.
 
-`epoch` blocks are rejected inside `hot`: rolling the arena back would evict
-the very lines the region pins, so sema reports `epoch inside hot region
-defeats L1 cache pinning`.
+`epoch` blocks are rejected inside `hot`. To use both, open the epoch outside
+the hot region and put the computation inside `hot`. Optimization hints leave
+cache residency and timing hardware-dependent.
 
 ```aev
 hot {

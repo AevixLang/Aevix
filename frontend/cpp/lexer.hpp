@@ -6,6 +6,14 @@
 
 namespace aevix {
 
+struct SourceError : std::runtime_error {
+    int line;
+    int col;
+
+    SourceError(const std::string& message, int line, int col)
+        : std::runtime_error(message), line(line), col(col) {}
+};
+
 enum class TokType {
     // Literals
     NUMBER, FLOAT, STRING, BOOL, FSTRING,
@@ -42,8 +50,8 @@ struct Token {
 
 class Lexer {
 public:
-    Lexer(const std::string& source, const std::string& filename = "input.aev")
-        : src(source), fname(filename), pos(0), line(1), col(1) {}
+    explicit Lexer(const std::string& source)
+        : src(source), pos(0), line(1), col(1) {}
 
     std::vector<Token> tokenize() {
         std::vector<Token> tokens;
@@ -58,7 +66,6 @@ public:
 
 private:
     std::string src;
-    std::string fname;
     size_t pos;
     int line;
     int col;
@@ -81,15 +88,18 @@ private:
                 // line comment
                 while (pos < src.size() && peek() != '\n') advance();
             } else if (c == '/' && peek2() == '*') {
-                // block comment
-                advance(); advance(); // skip /*
-                while (pos < src.size()) {
-                    if (peek() == '*' && peek2() == '/') {
-                        advance(); advance();
-                        break;
-                    }
+                const int start_line = line;
+                const int start_col = col;
+                advance();
+                advance();
+                while (pos < src.size() && !(peek() == '*' && peek2() == '/')) {
                     advance();
                 }
+                if (pos == src.size()) {
+                    throw SourceError("Unterminated block comment", start_line, start_col);
+                }
+                advance();
+                advance();
             } else {
                 break;
             }
@@ -105,8 +115,11 @@ private:
         if (c == '"') return read_string(start_line, start_col);
 
         // Interpolated string: an `f` immediately followed by `"` (no space) is
-        // the f-string marker, matching Python. A lone `f` stays an identifier.
-        if (c == 'f' && peek2() == '"') return read_fstring(start_line, start_col);
+        // the f-string marker. A lone `f` stays an identifier.
+        if (c == 'f' && peek2() == '"') {
+            advance();
+            return read_string(start_line, start_col, TokType::FSTRING);
+        }
 
         // Number or float
         if (c >= '0' && c <= '9') return read_number(start_line, start_col);
@@ -119,12 +132,13 @@ private:
         return read_operator(start_line, start_col);
     }
 
-    Token read_string(int sl, int sc) {
+    Token read_string(int sl, int sc, TokType type = TokType::STRING) {
         advance(); // skip opening "
         std::string val;
         while (pos < src.size() && peek() != '"') {
             if (peek() == '\\') {
                 advance();
+                if (pos == src.size()) throw SourceError("Unterminated string", sl, sc);
                 char esc = advance();
                 switch (esc) {
                     case 'n': val += '\n'; break;
@@ -138,35 +152,9 @@ private:
                 val += advance();
             }
         }
-        if (pos < src.size()) advance(); // skip closing "
-        return {TokType::STRING, val, sl, sc};
-    }
-
-    // read_fstring consumes `f"..."`. It processes backslash escapes exactly
-    // like a plain string but keeps `{`/`}` intact so the parser can split the
-    // value into literal runs and embedded expressions.
-    Token read_fstring(int sl, int sc) {
-        advance(); // skip the f marker
-        advance(); // skip opening "
-        std::string val;
-        while (pos < src.size() && peek() != '"') {
-            if (peek() == '\\') {
-                advance();
-                char esc = advance();
-                switch (esc) {
-                    case 'n': val += '\n'; break;
-                    case 't': val += '\t'; break;
-                    case 'r': val += '\r'; break;
-                    case '\\': val += '\\'; break;
-                    case '"': val += '"'; break;
-                    default: val += '\\'; val += esc; break;
-                }
-            } else {
-                val += advance();
-            }
-        }
-        if (pos < src.size()) advance(); // skip closing "
-        return {TokType::FSTRING, val, sl, sc};
+        if (pos == src.size()) throw SourceError("Unterminated string", sl, sc);
+        advance(); // skip closing "
+        return {type, val, sl, sc};
     }
 
     Token read_number(int sl, int sc) {
@@ -285,7 +273,7 @@ private:
             case '.': return {TokType::DOT, ".", sl, sc};
             case ':': return {TokType::COLON, ":", sl, sc};
         }
-        throw std::runtime_error(std::string("Unexpected character '") + c + "'");
+        throw SourceError(std::string("Unexpected character '") + c + "'", sl, sc);
     }
 };
 

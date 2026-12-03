@@ -10,7 +10,7 @@ import os
 import shutil
 
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
-VENV_PYTHON = os.path.join(ROOT, "venv", "bin", "python")
+NATIVE_FRONTEND = os.path.join(ROOT, "backend", "build", "aevix-frontend" + (".exe" if os.name == "nt" else ""))
 FRONTEND_DIR = os.path.join(ROOT, "frontend")
 BACKEND_BIN = os.path.join(ROOT, "backend", "build", "aevix-backend")
 RUNTIME_OBJ = os.path.join(ROOT, "backend", "build", "runtime.o")
@@ -25,19 +25,20 @@ def compile_only(code):
         f.write(code)
         f.flush()
         src = f.name
-    ast_json = os.path.join(FRONTEND_DIR, "ast.json")
     try:
-        fe = subprocess.run(
-            [VENV_PYTHON, "-m", "src.main", src],
-            cwd=FRONTEND_DIR, capture_output=True, text=True,
-        )
-        if fe.returncode != 0:
-            return fe.returncode, ""
-        be = subprocess.run(
-            [BACKEND_BIN, ast_json],
-            cwd=ROOT, capture_output=True, text=True,
-        )
-        return be.returncode, be.stderr
+        with tempfile.TemporaryDirectory() as workdir:
+            ast_json = os.path.join(workdir, "ast.json")
+            fe = subprocess.run(
+                [NATIVE_FRONTEND, src, "-o", ast_json],
+                cwd=FRONTEND_DIR, capture_output=True, text=True,
+            )
+            if fe.returncode != 0:
+                return fe.returncode, ""
+            be = subprocess.run(
+                [BACKEND_BIN, ast_json],
+                cwd=workdir, capture_output=True, text=True,
+            )
+            return be.returncode, be.stderr
     finally:
         os.unlink(src)
 
@@ -55,19 +56,19 @@ def run_and_capture(code, args=(), files=None, stdin=None, env=None):
         f.flush()
         src = f.name
     workdir = tempfile.mkdtemp()
+    ast_json = os.path.join(workdir, "ast.json")
     pipe_env = dict(os.environ)
     if env:
         pipe_env.update(env)
     try:
         fe = subprocess.run(
-            [VENV_PYTHON, "-m", "src.main", src],
+            [NATIVE_FRONTEND, src, "-o", ast_json],
             cwd=FRONTEND_DIR, capture_output=True, text=True, env=pipe_env,
         )
         if fe.returncode != 0:
             return fe.returncode, [], fe.stderr
-        # backend reads frontend's ast.json via shared file
         be = subprocess.run(
-            [BACKEND_BIN, os.path.join(FRONTEND_DIR, "ast.json")],
+            [BACKEND_BIN, ast_json],
             cwd=workdir, capture_output=True, text=True, env=pipe_env,
         )
         if be.returncode != 0:
