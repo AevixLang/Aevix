@@ -12,10 +12,19 @@ import (
 
 type profileOptions struct {
 	generate bool
+	debug    bool
 	use      string
 }
 
 func (profile profileOptions) optimizeArgs(args []string) []string {
+	if profile.debug {
+		for i, arg := range args {
+			if arg == "-passes=default<O2>" {
+				args[i] = "-passes=default<O0>"
+				break
+			}
+		}
+	}
 	if profile.generate {
 		return append(args, "-pgo-kind=pgo-instr-gen-pipeline")
 	}
