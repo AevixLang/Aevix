@@ -343,6 +343,12 @@ func venvPython() string {
 
 func runFrontend(src, out string, stdout io.Writer) error {
 	feExe := nativeComponent("aevix-frontend")
+	if installed() {
+		std := filepath.Join(rootDir, "libexec", "aevix", "stdlib")
+		if info, err := os.Stat(std); err != nil || !info.IsDir() {
+			return fmt.Errorf("installed standard library missing: %s (run aevix doctor)", std)
+		}
+	}
 	if _, err := os.Stat(feExe); err != nil {
 		if installed() {
 			return fmt.Errorf("cannot use installed native frontend %s: %w (run aevix doctor)", feExe, err)

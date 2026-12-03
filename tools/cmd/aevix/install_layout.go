@@ -135,7 +135,12 @@ func nativeLinker() (string, []string, error) {
 		if isExecutable(linker) {
 			return path, []string{"-isysroot", sdk, "--ld-path=" + linker}, nil
 		}
-		return path, []string{"-isysroot", sdk}, nil
+		found, err := exec.Command("/usr/bin/xcrun", "--sdk", "macosx", "--find", "ld").Output()
+		linker = strings.TrimSpace(string(found))
+		if err != nil || !filepath.IsAbs(linker) || !isExecutable(linker) {
+			return "", nil, fmt.Errorf("Apple linker required: install or select Apple Command Line Tools or Xcode")
+		}
+		return path, []string{"-isysroot", sdk, "--ld-path=" + linker}, nil
 	}
 	if runtime.GOOS == "linux" {
 		linker := filepath.Join(filepath.Dir(path), "ld.lld")
