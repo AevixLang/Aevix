@@ -117,6 +117,61 @@ func checksumDir(dir string) (string, error) {
 	return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// installRegistryPackage keeps the current install until a complete staged
+// package matches the lock. Staging beside the destination keeps both renames
+// on the same filesystem.
+func installRegistryPackage(target, checksum string, stage func(string) error) error {
+	parent := filepath.Dir(target)
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.MkdirTemp(parent, ".aevix-install-")
+	if err != nil {
+		return err
+	}
+	keepBackup := false
+	defer func() {
+		if !keepBackup {
+			_ = os.RemoveAll(tmp)
+		}
+	}()
+
+	next := filepath.Join(tmp, "next")
+	if err := stage(next); err != nil {
+		return err
+	}
+	if checksum != "" {
+		got, err := checksumDir(next)
+		if err != nil {
+			return fmt.Errorf("verify package checksum: %w", err)
+		}
+		if got != checksum {
+			return fmt.Errorf("checksum mismatch (want %s got %s)", checksum, got)
+		}
+	}
+
+	backup := filepath.Join(tmp, "previous")
+	hasPrevious := false
+	if _, err := os.Lstat(target); err == nil {
+		if err := os.Rename(target, backup); err != nil {
+			return fmt.Errorf("save current package: %w", err)
+		}
+		hasPrevious = true
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if err := os.Rename(next, target); err != nil {
+		if hasPrevious {
+			if restoreErr := os.Rename(backup, target); restoreErr != nil {
+				keepBackup = true
+				return fmt.Errorf("replace package: %w; restore failed: %w (previous package retained in %s)", err, restoreErr, backup)
+			}
+		}
+		return fmt.Errorf("replace package: %w", err)
+	}
+	return nil
+}
+
 // packTarball creates a gzip-compressed tarball of src at dst.
 func packTarball(src, dst string) error {
 	f, err := os.Create(dst)

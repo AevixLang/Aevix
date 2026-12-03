@@ -1,8 +1,18 @@
-// std:io — I/O helpers over the runtime's read/write/stdin/stdout.
+// std:io — file and console I/O. The streaming builtins are available
+// without an import, as are the original read/write/input builtins.
 //
-// All functions are pure Aevix; no new runtime support needed.
+// file_open(path) and file_create(path) return a positive handle, or 0
+// on failure. file_create truncates an existing file.
+// file_next(handle, max_bytes) returns at most max_bytes bytes; the limit
+// must be positive. LF and CRLF separators are excluded from the result.
+// Check file_status(handle) after each read: 0 = success (including a blank
+// line), 1 = EOF, 2 = error, 3 = line exceeds the limit. EOF, error, and
+// limit are terminal; file_close(handle) closes the file and reports success.
+// Read each line in an epoch to reclaim the returned arena string.
+// file_put(handle, data) writes exact bytes. Check file_close for flush errors.
+// stderr_line(text) writes to stderr and adds one newline.
 
-// Read entire file as string; panics on failure.
+// Read entire file as string; returns an empty string on failure.
 func read_file(path: string) : string {
     return read(path);
 }

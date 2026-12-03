@@ -140,3 +140,22 @@ main();
 """)
     assert ec == 0, err
     assert out == ["true", "true", "true", "true"]
+
+
+def test_empty_collection_enumeration():
+    status, stdout, stderr = run_and_capture(r"""
+import "std:collections";
+let ints = map_int_int_new();
+let strs = map_str_int_new();
+let iset = set_int_new();
+let sset = set_str_new();
+let ikeys = map_int_int_keys(ints);
+let ivals = map_int_int_values(ints);
+let skeys = map_str_int_keys(strs);
+let svals = map_str_int_values(strs);
+let iset_items = set_int_items(iset);
+let sset_items = set_str_items(sset);
+print len(ikeys), len(ivals), len(skeys), len(svals), len(iset_items), len(sset_items);
+""")
+    assert status == 0, stderr
+    assert stdout == ["0 0 0 0 0 0"]
