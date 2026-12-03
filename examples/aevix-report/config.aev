@@ -12,7 +12,7 @@ struct ReportConfig {
 
 func config_error(field: string): ReportConfig {
     stderr_line(f"report: invalid config: {field}");
-    return ReportConfig { false, 0, 0, 0, false, "" };
+    return ReportConfig { false, 0, 0, to_i64(0), false, "" };
 }
 
 func parse_config(source: string): ReportConfig {
@@ -25,22 +25,22 @@ func parse_config(source: string): ReportConfig {
     let filter = json.json_field(source, root, "category");
     let max_groups = 256;
     let max_line = 4096;
-    let min_cents: i64 = (-2147483647 - 1);
+    let min_cents = to_i64(-2147483647 - 1);
     let amount_first = false;
     let category = "";
     if (groups.error != 8) {
         let value = json.json_as_i64(source, groups);
         if (value.error != 0 || value.value < 1 || value.value > 512) { return config_error("max_groups (1..512)"); }
-        max_groups = to_i32(value.value);
+        max_groups = to_int(value.value);
     }
     if (lines.error != 8) {
         let value = json.json_as_i64(source, lines);
         if (value.error != 0 || value.value < 1 || value.value > 65536) { return config_error("max_line_bytes (1..65536)"); }
-        max_line = to_i32(value.value);
+        max_line = to_int(value.value);
     }
     if (minimum.error != 8) {
         let value = json.json_as_i64(source, minimum);
-        if (value.error != 0 || value.value < (-2147483647 - 1) || value.value > 2147483647) {
+        if (value.error != 0 || value.value < to_i64(-2147483647 - 1) || value.value > to_i64(2147483647)) {
             return config_error("min_cents (signed i32)");
         }
         min_cents = value.value;
