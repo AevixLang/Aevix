@@ -73,6 +73,8 @@ def main():
         check(run(program, project, "opts.json", "-", stdin=b"x" * 4097), 2, stderr=b"line size limit")
         check(run(program, project, "opts.json", "-", stdin=b"food\t2147483648"), 2, stderr=b"signed i32")
         check(run(program, project, "opts.json", "-", stdin="еда\t1".encode()), 2, stderr=b"ASCII category")
+        check(run(program, project, "opts.json", "-", stdin=b"food\t2147483647\nfood\t2147483647"),
+              stdout=b'{"rows":2,"groups":[{"category":"food","count":2,"total_cents":4294967294}]}\n')
         check(run(program, project, "opts.json", "-", stdin=b""), stdout=b'{"rows":0,"groups":[]}\n')
         options(max_groups=1)
         check(run(program, project, "opts.json", "-", stdin=rows), 2, stderr=b"category count limit")
