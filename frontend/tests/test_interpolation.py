@@ -11,13 +11,13 @@ import tempfile
 
 import pytest
 
+from test_arrays import LLC, OPT
+
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 FRONTEND_DIR = os.path.join(ROOT, "frontend")
 CPP_FE = os.path.join(ROOT, "backend", "build", "aevix-frontend")
 BACKEND_BIN = os.path.join(ROOT, "backend", "build", "aevix-backend")
 RUNTIME_OBJ = os.path.join(ROOT, "backend", "build", "runtime.o")
-LLC = "/opt/homebrew/opt/llvm/bin/llc"
-OPT = "/opt/homebrew/opt/llvm/bin/opt"
 
 pytestmark = pytest.mark.skipif(
     not os.path.exists(CPP_FE), reason="c++ frontend binary is not built"

@@ -24,13 +24,13 @@ import os
 import subprocess
 import tempfile
 
+from test_arrays import LLC, OPT
+
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 NATIVE_FRONTEND = os.path.join(ROOT, "backend", "build", "aevix-frontend" + (".exe" if os.name == "nt" else ""))
 FRONTEND_DIR = os.path.join(ROOT, "frontend")
 BACKEND_BIN = os.path.join(ROOT, "backend", "build", "aevix-backend")
 RUNTIME_OBJ = os.path.join(ROOT, "backend", "build", "runtime.o")
-LLC = "/opt/homebrew/opt/llvm/bin/llc"
-OPT = "/opt/homebrew/opt/llvm/bin/opt"
 CORPUS = os.path.join(os.path.dirname(__file__), "corpus")
 
 
