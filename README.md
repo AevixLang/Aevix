@@ -87,6 +87,7 @@ main.aev ──► [frontend: C++] ──► ast.json (schema v6)
 
 ## Using the 0.10 development branch
 
+- [Native distribution](docs/distribution.md) describes the local test bundles, system and user modes, and platform prerequisites.
 - [Project commands](docs/project-cli.md) cover creating a project, choosing a build profile, and checking code.
 - [Locked and offline packages](docs/packages-locked.md) describe how to reproduce an installation without changing its lock.
 - [Aevix Report](examples/aevix-report/README.md) combines a pinned library, bounded TSV streams, and JSON configuration and output.

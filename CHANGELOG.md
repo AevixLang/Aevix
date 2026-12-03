@@ -8,6 +8,7 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Relocatable native toolchains, installation diagnostics, and a versioned installer with per-user and system modes. Public signed artifacts are a separate release step.
 - Project scaffolding with `aevix new`, project build profiles and versioned machine-readable check diagnostics.
 - Frozen and offline package installation with verified caches and transactional replacement; explicit validation of root-pinned dependency graphs.
 - Typed bounded JSON scalar access, JSON output helpers, bounded stdin/file reads and atomic file replacement on POSIX.
