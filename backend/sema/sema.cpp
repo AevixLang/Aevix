@@ -280,7 +280,7 @@ private:
             {"startswith", "bool"},
             {"endswith", "bool"},
             {"char_at", "string"},
-            {"byte_at", "int"},
+            {"byte_at", "int"}, {"string_from_bytes", "string"},
             {"str_hash", "int"},
             {"join",   "string"},
             {"assert", ""},
@@ -849,7 +849,9 @@ std::string Checker::check_call(Call* c) {
                 if (t != "string")
                     constant_fits(conversion_target(c->callee), c->args[0].get());
             } else {
-                if (!is_numeric(t))
+                if ((c->callee == "to_u8" || c->callee == "to_i64") && !is_int_type(t))
+                    error("conversion requires an integer argument", c->line, c->col);
+                else if (!is_numeric(t))
                     error("conversion requires a numeric argument", c->line, c->col);
                 else
                     constant_fits(conversion_target(c->callee), c->args[0].get());
@@ -862,6 +864,19 @@ std::string Checker::check_call(Call* c) {
     if (bi != builtins().end()) {
         // Validate argument counts and types for builtins.
         const std::string& name = c->callee;
+        if (name == "string_from_bytes") {
+            if (c->args.size() != 2) {
+                error("string_from_bytes() expects two arguments", c->line, c->col);
+            } else {
+                auto bytes = infer(c->args[0].get());
+                if (bytes != "u8[]")
+                    error("string_from_bytes() first argument must be u8[]", c->line, c->col);
+                auto count = infer(c->args[1].get());
+                if (count != "int" && count != "i32")
+                    error("string_from_bytes() second argument must be int", c->line, c->col);
+            }
+            return bi->second;
+        }
         if (name == "file_open" || name == "file_create" || name == "file_next" ||
             name == "file_status" || name == "file_close" || name == "file_put" ||
             name == "stderr_line") {
