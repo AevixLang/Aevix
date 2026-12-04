@@ -2496,6 +2496,16 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
         if (!both_numeric && !both_bool) error("Comparison operands must be both numeric or both bool");
         std::string lname = expr_type_name(cmp->left);
         std::string rname = expr_type_name(cmp->right);
+        if (is_int_type_name(lname) && is_int_type_name(rname) &&
+            type_is_unsigned(lname) != type_is_unsigned(rname)) {
+            // A signed wider type represents the full mathematical range of
+            // both inputs, including U64_MAX and negative signed operands.
+            const auto width = static_cast<unsigned>(std::max(type_width_bits(lname), type_width_bits(rname)) + 1);
+            auto* wider = llvm::IntegerType::get(*context, width);
+            left = builder->CreateIntCast(left, wider, !type_is_unsigned(lname), "cmp.wide.left");
+            right = builder->CreateIntCast(right, wider, !type_is_unsigned(rname), "cmp.wide.right");
+            return generate_icmp(cmp->op, left, right, false);
+        }
         promote_binop_operands(left, right, lname, rname);
         if (left->getType()->isDoubleTy() || left->getType()->isFloatTy()) {
             return generate_fcmp(cmp->op, left, right);
