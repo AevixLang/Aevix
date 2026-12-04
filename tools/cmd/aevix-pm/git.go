@@ -129,11 +129,21 @@ func resolveGitLock(root, name string, d Dep) (LockDep, error) {
 		version = "0.0.0"
 	}
 
+	commit := gitRevParse(target, "HEAD")
+	if !gitCommitPattern.MatchString(commit) {
+		return LockDep{}, fmt.Errorf("could not pin %s to an exact Git commit", name)
+	}
+	checksum, err := sourceTreeChecksum(target)
+	if err != nil {
+		return LockDep{}, fmt.Errorf("could not checksum %s: %w", name, err)
+	}
 	return LockDep{
-		Version: version,
-		Path:    rel,
-		Source:  "git+" + d.Git,
-		Rev:     rev,
+		Version:      version,
+		Path:         rel,
+		Source:       "git+" + d.Git,
+		Rev:          commit,
+		RequestedRev: d.Rev,
+		Checksum:     checksum,
 	}, nil
 }
 
@@ -146,9 +156,9 @@ func cloneGit(url, target, rev string) error {
 	}
 	if rev != "" {
 		// Try shallow clone with branch/tag first
-		if _, err := gitOutput("", "clone", "--quiet", "--depth", "1", "--branch", rev, url, target); err != nil {
+		if _, err := gitOutput("", "clone", "--quiet", "--depth", "1", "--branch", rev, "--", url, target); err != nil {
 			// Fall back to full clone + checkout
-			if _, err := gitOutput("", "clone", "--quiet", url, target); err != nil {
+			if _, err := gitOutput("", "clone", "--quiet", "--", url, target); err != nil {
 				return err
 			}
 			if _, err := gitOutput(target, "checkout", "--quiet", rev); err != nil {
@@ -156,7 +166,7 @@ func cloneGit(url, target, rev string) error {
 			}
 		}
 	} else {
-		if _, err := gitOutput("", "clone", "--quiet", url, target); err != nil {
+		if _, err := gitOutput("", "clone", "--quiet", "--", url, target); err != nil {
 			return err
 		}
 	}

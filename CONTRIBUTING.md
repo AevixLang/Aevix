@@ -46,12 +46,13 @@ artifact. The workflow targets macOS ARM64.
 ```
 main   = releases only (merge-commits with `--no-ff` + version tags)
 dev    = the development mainline (all history lives here)
-feat/* = feature branches (fork from dev, merge back with `--no-ff`)
+feat/* = feature branches (fork from dev, merge back with `--ff-only`)
 ```
 
 - Almost all work happens on `dev` or on `feat/*` branches off it.
 - `main` is touched **only** when cutting a release.
-- `dev` is never rewritten or deleted.
+- `dev` is never rewritten or deleted. If it has advanced, rebase your
+  unpublished feature branch onto it and rerun the tests.
 
 ### Commit messages
 
@@ -69,8 +70,10 @@ style: unify code comments
 
 Typical scopes: `(frontend)`, `(backend)`, `(cli)`, `(tools)`.
 
-No multi-line commit messages in regular commits. No Russian in commit
-messages.
+Keep feature branch names and regular commit subjects about the change,
+not the release version. Put the release version only in the
+release commit subject and annotated tag. No multi-line commit
+messages or Russian in regular commit subjects.
 
 ### Releasing
 

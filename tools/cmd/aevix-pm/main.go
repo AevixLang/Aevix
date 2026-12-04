@@ -46,17 +46,19 @@ type Dep struct {
 type Lock struct {
 	Name         string             `json:"name"`
 	Version      string             `json:"version"`
+	ManifestHash string             `json:"manifest_hash,omitempty"`
 	Dependencies map[string]LockDep `json:"dependencies"`
 }
 
 // LockDep is one pinned dependency in the lock. Path is always the materialized
 // directory the compiler reads; Source/Rev are provenance for remote deps.
 type LockDep struct {
-	Version  string `json:"version,omitempty"`  // pinned version
-	Path     string `json:"path,omitempty"`     // materialized dir relative to project
-	Source   string `json:"source,omitempty"`   // git+..., registry+file+..., registry+http+...
-	Rev      string `json:"rev,omitempty"`      // pinned commit/tag
-	Checksum string `json:"checksum,omitempty"` // sha256:... for registry
+	Version      string `json:"version,omitempty"`       // pinned version
+	Path         string `json:"path,omitempty"`          // materialized dir relative to project
+	Source       string `json:"source,omitempty"`        // git+..., registry+file+..., registry+http+...
+	Rev          string `json:"rev,omitempty"`           // pinned commit/tag
+	Checksum     string `json:"checksum,omitempty"`      // sha256:... content digest
+	RequestedRev string `json:"requested_rev,omitempty"` // explicit Git revision in the manifest
 }
 
 const manifestName = "aevix.toml"
@@ -117,7 +119,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "  remove <name>            Remove a dependency and update the lock")
 	fmt.Fprintln(os.Stderr, "  update [name]            Re-resolve deps to match the manifest")
 	fmt.Fprintln(os.Stderr, "  list                     List declared dependencies")
-	fmt.Fprintln(os.Stderr, "  install                  Materialize git deps pinned in aevix.lock")
+	fmt.Fprintln(os.Stderr, "  install [--locked] [--offline]  Materialize dependencies pinned in aevix.lock")
 	fmt.Fprintln(os.Stderr, "  vendor                   Copy dependencies into lib/vendor/")
 	fmt.Fprintln(os.Stderr, "  publish [--registry <dir>]  Pack + index to a directory registry")
 	fmt.Fprintln(os.Stderr, "  tree                     Print the resolved dependency graph")
@@ -494,7 +496,7 @@ func cmdAdd(args []string) error {
 	}
 
 	if gitURL != "" {
-		if !filepath.IsAbs(gitURL) {
+		if !filepath.IsAbs(gitURL) && !strings.Contains(gitURL, "://") && !strings.Contains(gitURL, ":") {
 			absGit, err := filepath.Abs(gitURL)
 			if err == nil {
 				gitURL = filepath.ToSlash(filepath.Clean(absGit))
@@ -534,8 +536,8 @@ func cmdAdd(args []string) error {
 				if !filepath.IsAbs(tgt) {
 					tgt = filepath.Join(root, tgt)
 				}
-				if cached := materializeToCache(name, ld.Version, ld.Rev, tgt); cached != "" {
-					fmt.Printf("cached %s -> %s\n", name, cached)
+				if cachePath, err := frozenCacheDir(name, ld); err == nil {
+					_ = saveVerifiedFrozenCache(cachePath, tgt, ld.Checksum)
 				}
 			}
 		}
@@ -755,7 +757,7 @@ func buildLock(root string, m *Manifest, refresh func(string) bool, overrideName
 	if err != nil && !os.IsNotExist(err) {
 		return nil, fmt.Errorf("cannot read %s: %w", lockName, err)
 	}
-	l := &Lock{Name: m.Name, Version: m.Version, Dependencies: map[string]LockDep{}}
+	l := &Lock{Name: m.Name, Version: m.Version, ManifestHash: manifestFingerprint(m), Dependencies: map[string]LockDep{}}
 	for _, name := range sortedKeys(m.Deps) {
 		if name == overrideName && override != nil {
 			l.Dependencies[name] = *override
@@ -854,9 +856,34 @@ func cmdList(args []string) error {
 // re-resolves versions: the lock is the contract, so an install on another
 // machine produces the same source tree.
 func cmdInstall(args []string) error {
+	locked, offline := false, false
+	for _, arg := range args {
+		switch {
+		case arg == "--locked" && !locked:
+			locked = true
+		case arg == "--offline" && !offline:
+			offline = true
+		default:
+			return fmt.Errorf("unexpected install argument %q", arg)
+		}
+	}
 	root, err := findProjectRoot()
 	if err != nil {
 		return err
+	}
+	if locked || offline {
+		l, err := readFrozenLock(root)
+		if err != nil {
+			return fmt.Errorf("cannot read %s: %w", lockName, err)
+		}
+		m, err := readFrozenManifest(root)
+		if err != nil {
+			return err
+		}
+		if err := validateFrozenLock(root, m, l); err != nil {
+			return err
+		}
+		return installFrozen(root, m, l, offline)
 	}
 	l, err := readLock(root)
 	if err != nil {
@@ -880,12 +907,26 @@ func cmdInstall(args []string) error {
 				return fmt.Errorf("install %s: missing vendored package", name)
 			}
 			if dep.Checksum != "" {
-				if err := verifyRegistryChecksum(abs, dep.Checksum); err != nil {
+				if err := checkInstalledChecksum(abs, dep.Checksum); err != nil {
 					return fmt.Errorf("install %s: %w", name, err)
 				}
 			}
 			installed++
 			continue
+		}
+		if path, err := frozenCacheDir(name, dep); err == nil {
+			if strings.HasPrefix(dep.Source, "git+") && gitCommitPattern.MatchString(dep.Rev) {
+				if err := installRegistryPackage(abs, dep.Checksum, func(dst string) error {
+					_, err := stageFrozenPackage(dst, name, dep, false)
+					return err
+				}); err != nil {
+					return fmt.Errorf("install %s: %w", name, err)
+				}
+				_ = saveVerifiedFrozenCache(path, abs, dep.Checksum)
+				fmt.Printf("installed %s (%s) -> %s\n", name, dep.Version, target)
+				installed++
+				continue
+			}
 		}
 		if strings.HasPrefix(dep.Source, "git+") {
 			url := strings.TrimPrefix(dep.Source, "git+")
@@ -921,7 +962,7 @@ func cmdInstall(args []string) error {
 			if version == "" {
 				version = dep.Version
 			}
-			if _, err := parseVersion(version); err != nil {
+			if !validRegistryVersion(version) {
 				return fmt.Errorf("install %s: invalid pinned registry version %q", name, version)
 			}
 			if err := installLockedRegistry(name, version, abs, dep.Checksum, func(next string) error {
@@ -939,6 +980,9 @@ func cmdInstall(args []string) error {
 				}
 			}); err != nil {
 				return fmt.Errorf("install %s from registry: %w", name, err)
+			}
+			if path, err := frozenCacheDir(name, dep); err == nil {
+				_ = saveVerifiedFrozenCache(path, abs, dep.Checksum)
 			}
 			fmt.Printf("installed %s (%s) from registry -> %s\n", name, version, target)
 			installed++
@@ -1036,6 +1080,12 @@ func cmdVendor(args []string) error {
 		// Point the lock at the vendored copy so the project stays buildable
 		// after the source tree is removed: offline, self-contained builds.
 		dep.Path = filepath.ToSlash(filepath.Join("lib", "vendor", name))
+		if dep.Source == "" {
+			dep.Checksum, err = checksumDir(target)
+			if err != nil {
+				return fmt.Errorf("verify vendored %s: %w", name, err)
+			}
+		}
 		l.Dependencies[name] = dep
 	}
 	return writeLock(root, l)
@@ -1366,10 +1416,14 @@ func cut(s, sep string) (before, after string, found bool) {
 func splitTop(s string, sep byte) []string {
 	var parts []string
 	start := 0
-	inStr := false
+	inStr, escaped := false, false
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		switch {
+		case escaped:
+			escaped = false
+		case c == '\\' && inStr:
+			escaped = true
 		case c == '"':
 			inStr = !inStr
 		case c == sep && !inStr:
