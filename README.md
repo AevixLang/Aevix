@@ -14,7 +14,7 @@ Aevix aims to push beyond existing languages by combining:
 
 ## Key Features
 
-### Implemented (v0.5.0)
+### Implemented
 - **Static type system** — int, float, bool, string, fixed-width types (i8–u64, f32/f64), structs, enums
 - **Arena-based memory (Epochs)** — checkpoint rollback, no GC, no borrow checker
 - **Reference parameters** — `ref` with aliasing and escape safety checks
@@ -85,9 +85,9 @@ main.aev ──► [frontend: C++] ──► ast.json (schema v6)
      ──► [clang + runtime.o] ──► program (executable)
 ```
 
-## Using the 0.10 development branch
+## Install and build with Aevix
 
-- [Native distribution](docs/distribution.md) describes the local test bundles, system and user modes, and platform prerequisites.
+- [Install Aevix in one command](docs/install.md) on macOS ARM64 or Ubuntu x86-64. [Distribution details](docs/distribution.md) cover builder requirements.
 - [Project commands](docs/project-cli.md) cover creating a project, choosing a build profile, and checking code.
 - [Locked and offline packages](docs/packages-locked.md) describe how to reproduce an installation without changing its lock.
 - [Aevix Report](examples/aevix-report/README.md) combines a pinned library, bounded TSV streams, and JSON configuration and output.

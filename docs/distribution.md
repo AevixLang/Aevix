@@ -1,6 +1,6 @@
 # Native Aevix distribution
 
-The supported candidate targets are macOS ARM64 and Linux x86-64. This document describes release engineering; no 0.10.0 download, Homebrew tap, or Aevix signing key is announced here.
+The supported release targets are macOS ARM64 and Linux x86-64. See the [installation guide](install.md) for verified downloads, the release signing key, and system requirements. This document describes release engineering; no Homebrew tap is published.
 
 ## Layout
 
