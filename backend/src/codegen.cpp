@@ -1970,13 +1970,13 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
             if (!number) return nullptr;
             const auto source = expr_type_name(call->args[0]);
             const std::string dest(fixed);
-            if (!is_numeric_type_name(source)) error(call->callee + "() requires a number");
             if (dest == "u8" || dest == "i64") {
                 // Preserve legacy integer-only casts with integer bit semantics.
                 if (!number->getType()->isIntegerTy()) error(call->callee + "() requires an integer");
                 return builder->CreateIntCast(number, llvm_type_from_name(dest),
                     !type_is_unsigned(source), "int.cast");
             }
+            if (!is_numeric_type_name(source)) error(call->callee + "() requires a number");
             if (is_float_type_name(dest)) return coerce_numeric(number, source, dest);
 
             const bool dst_unsigned = type_is_unsigned(dest);
