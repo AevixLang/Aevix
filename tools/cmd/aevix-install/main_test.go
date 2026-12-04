@@ -1,0 +1,144 @@
+package main
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+type testEntry struct {
+	name string
+	mode int64
+	kind byte
+	data string
+}
+
+func makeArchive(t *testing.T, entries []testEntry) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	g := gzip.NewWriter(&b)
+	w := tar.NewWriter(g)
+	for _, e := range entries {
+		if err := w.WriteHeader(&tar.Header{Name: e.name, Size: int64(len(e.data)), Mode: e.mode, Typeflag: e.kind, Linkname: "../../outside"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(e.data)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+func makeBundle(t *testing.T, dir, version, target, contents string) (string, string) {
+	t.Helper()
+	es := []testEntry{{"share/aevix/install.json", 0644, tar.TypeReg,
+		fmt.Sprintf(`{"schema":1,"version":%q,"target":%q}`, version, target)}}
+	for _, name := range commands {
+		es = append(es, testEntry{"bin/" + name, 0755, tar.TypeReg, contents})
+	}
+	data := makeArchive(t, es)
+	p := filepath.Join(dir, version+"-"+contents+".tar.gz")
+	if err := os.WriteFile(p, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return p, fmt.Sprintf("%x", sha256.Sum256(data))
+}
+func TestInstallRollbackAndCollision(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("native installer platform")
+	}
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix := filepath.Join(base, "prefix with spaces")
+	target := runtime.GOOS + "-" + runtime.GOARCH
+	oldArchive, oldDigest := makeBundle(t, base, "0.9.9", target, "one")
+	newArchive, newDigest := makeBundle(t, base, "0.10.0", target, "two")
+	wrong, wrongDigest := makeBundle(t, base, "0.11.0", "wrong-target", "bad")
+	verify := func(want string) {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(prefix, "bin", "aevix"))
+		if err != nil || string(b) != want {
+			t.Fatalf("active executable = %q, %v; want %q", b, err, want)
+		}
+	}
+	install := func(version, archive, sha string) error { return run("install", prefix, version, archive, sha, false) }
+	if err := install("0.9.9", oldArchive, oldDigest); err != nil {
+		t.Fatal(err)
+	}
+	verify("one")
+	if err := install("0.10.0", newArchive, oldDigest); err == nil {
+		t.Fatal("accepted wrong digest")
+	}
+	if err := install("0.11.0", wrong, wrongDigest); err == nil {
+		t.Fatal("accepted wrong target")
+	}
+	verify("one")
+	if err := install("0.10.0", newArchive, newDigest); err != nil {
+		t.Fatal(err)
+	}
+	verify("two")
+	if err := install("0.10.0", newArchive, newDigest); err != nil {
+		t.Fatal(err)
+	}
+	if err := run("switch", prefix, "0.9.9", "", "", false); err != nil {
+		t.Fatal(err)
+	}
+	verify("one")
+	if err := run("uninstall", prefix, "", "", "", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(prefix, "bin", "aevix")); !os.IsNotExist(err) {
+		t.Fatal("uninstall kept command")
+	}
+	conflict := filepath.Join(prefix, "bin", "aevix")
+	if err := os.WriteFile(conflict, []byte("foreign"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := install("0.10.0", newArchive, newDigest); err == nil {
+		t.Fatal("overwrote foreign command")
+	}
+	verify("foreign")
+}
+func TestExtractorRejectsEscapesAndSpecialFiles(t *testing.T) {
+	for _, e := range []testEntry{
+		{"bin/../bad", 0755, tar.TypeReg, "bad"},
+		{"/bin/bad", 0755, tar.TypeReg, "bad"},
+		{"bin/bad", 0755, tar.TypeSymlink, ""},
+		{"bin/bad", 0755, tar.TypeLink, ""},
+		{"bin/bad", 0755, tar.TypeFifo, ""},
+	} {
+		if err := extract(bytes.NewReader(makeArchive(t, []testEntry{e})), t.TempDir()); err == nil {
+			t.Errorf("accepted %+v", e)
+		}
+	}
+}
+func TestSignatureAuthenticatesIdentity(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := strings.Repeat("ab", 32)
+	sig := ed25519.Sign(priv, []byte(releaseIdentity("0.10.0", digest)))
+	if err := verifySignature("0.10.0", digest, hex.EncodeToString(pub), hex.EncodeToString(sig)); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifySignature("0.10.1", digest, hex.EncodeToString(pub), hex.EncodeToString(sig)); err == nil {
+		t.Fatal("accepted substituted version")
+	}
+}

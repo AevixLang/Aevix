@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -175,12 +176,13 @@ func executeBuild(opts buildOptions) error {
 	if err != nil {
 		return err
 	}
-	if opts.output == "" {
-		fmt.Fprintln(os.Stdout, program)
-		return nil
-	}
 	defer os.RemoveAll(filepath.Dir(program))
-	out, err := filepath.Abs(opts.output)
+	var out string
+	if opts.output == "" {
+		out, err = project.defaultExecutable(opts.mode)
+	} else {
+		out, err = filepath.Abs(opts.output)
+	}
 	if err != nil {
 		return err
 	}
@@ -192,6 +194,36 @@ func executeBuild(opts buildOptions) error {
 	}
 	fmt.Fprintln(os.Stdout, out)
 	return nil
+}
+
+// defaultExecutable makes the generated directory without following symlinks.
+// Its path is relative to the project root, not the calling directory.
+func (p projectConfig) defaultExecutable(mode string) (string, error) {
+	if mode == "" {
+		mode = "release"
+	}
+	if mode != "release" && mode != "debug" {
+		return "", fmt.Errorf("unknown build mode %q", mode)
+	}
+	dest := p.root
+	for _, segment := range []string{".aevix", mode} {
+		dest = filepath.Join(dest, segment)
+		if err := os.Mkdir(dest, 0o755); err != nil && !os.IsExist(err) {
+			return "", err
+		}
+		info, err := os.Lstat(dest)
+		if err != nil {
+			return "", err
+		}
+		if !info.IsDir() {
+			return "", fmt.Errorf("build directory %q must be a real directory, not a symlink or file", dest)
+		}
+	}
+	name := "program"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	return filepath.Join(dest, name), nil
 }
 
 func executeRun(opts runOptions) error {

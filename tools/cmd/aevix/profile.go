@@ -12,10 +12,19 @@ import (
 
 type profileOptions struct {
 	generate bool
+	debug    bool
 	use      string
 }
 
 func (profile profileOptions) optimizeArgs(args []string) []string {
+	if profile.debug {
+		for i, arg := range args {
+			if arg == "-passes=default<O2>" {
+				args[i] = "-passes=default<O0>"
+				break
+			}
+		}
+	}
 	if profile.generate {
 		return append(args, "-pgo-kind=pgo-instr-gen-pipeline")
 	}
@@ -26,6 +35,14 @@ func (profile profileOptions) optimizeArgs(args []string) []string {
 }
 
 func linkInstrumented(stdout io.Writer, args []string) error {
+	if installed() {
+		driver, flags, err := nativeLinker()
+		if err != nil {
+			return err
+		}
+		flags = append(flags, "-fprofile-generate")
+		return runToolOutput(stdout, driver, append(flags, args...)...)
+	}
 	// The profile runtime must match the LLVM version that produced the counters.
 	opt, err := findLLVMTool("opt")
 	if err != nil {

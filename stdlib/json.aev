@@ -209,3 +209,325 @@ func json_validate_object(text: string): JsonValidation {
     if (byte_at(text, start) != 123) { return json_invalid_at(start, 7); }
     return value;
 }
+
+// JsonSpan borrows byte offsets in the original, validated document. It contains
+// no pointers. Pass it back with the same text; don't construct spans by hand.
+struct JsonSpan {
+    error: int,
+    start: int,
+    end: int,
+    kind: int
+}
+
+struct JsonStringResult {
+    error: int,
+    value: string
+}
+
+struct JsonI64Result {
+    error: int,
+    value: i64
+}
+
+struct JsonBoolResult {
+    error: int,
+    value: bool
+}
+
+struct JsonCodepoint {
+    error: int,
+    next: int,
+    scalar: int
+}
+
+func json_span_error(code: int, offset: int): JsonSpan {
+    return JsonSpan { code, offset, offset, 0 };
+}
+
+func json_kind(byte: int): int {
+    if (byte == 123) { return 1; }
+    if (byte == 91) { return 2; }
+    if (byte == 34) { return 3; }
+    if (byte == 45 || json_digit(byte)) { return 4; }
+    if (byte == 116 || byte == 102) { return 5; }
+    if (byte == 110) { return 6; }
+    return 0;
+}
+
+func json_span(text: string, start: int, depth: int): JsonSpan {
+    let parsed = json_value(text, start, depth);
+    if (!parsed.ok) { return json_span_error(parsed.error, parsed.offset); }
+    return JsonSpan { 0, start, parsed.offset, json_kind(byte_at(text, start)) };
+}
+
+func json_parse(text: string): JsonSpan {
+    if (len(text) > 1048576) { return json_span_error(6, 1048576); }
+    let start = json_space(text, 0);
+    let parsed = json_span(text, start, 0);
+    if (parsed.error != 0) { return parsed; }
+    let end = json_space(text, parsed.end);
+    if (end != len(text)) { return json_span_error(4, end); }
+    return parsed;
+}
+
+func json_check_span(text: string, span: JsonSpan, kind: int): int {
+    if (span.error != 0) { return span.error; }
+    if (len(text) > 1048576 || span.start < 0 || span.end <= span.start || span.end > len(text)) {
+        return 10;
+    }
+    if (span.kind != kind || json_kind(byte_at(text, span.start)) != kind) { return 9; }
+    return 0;
+}
+
+func json_hex_value(byte: int): int {
+    if (json_digit(byte)) { return byte - 48; }
+    if (byte >= 65 && byte <= 70) { return byte - 55; }
+    if (byte >= 97 && byte <= 102) { return byte - 87; }
+    return -1;
+}
+
+func json_hex_unit(text: string, start: int, end: int): int {
+    if (start + 4 > end) { return -1; }
+    let value = 0;
+    let i = 0;
+    while (i < 4) {
+        let digit = json_hex_value(byte_at(text, start + i));
+        if (digit < 0) { return -1; }
+        value = value * 16 + digit;
+        i += 1;
+    }
+    return value;
+}
+
+func json_escape_scalar(text: string, slash: int, end: int): JsonCodepoint {
+    let next = slash + 2;
+    if (next > end) { return JsonCodepoint { 11, slash, 0 }; }
+    let esc = byte_at(text, slash + 1);
+    if (esc == 34 || esc == 47 || esc == 92) { return JsonCodepoint { 0, next, esc }; }
+    if (esc == 98) { return JsonCodepoint { 0, next, 8 }; }
+    if (esc == 102) { return JsonCodepoint { 0, next, 12 }; }
+    if (esc == 110) { return JsonCodepoint { 0, next, 10 }; }
+    if (esc == 114) { return JsonCodepoint { 0, next, 13 }; }
+    if (esc == 116) { return JsonCodepoint { 0, next, 9 }; }
+    if (esc != 117) { return JsonCodepoint { 11, slash, 0 }; }
+    let high = json_hex_unit(text, next, end);
+    if (high < 0 || (high >= 56320 && high <= 57343)) {
+        return JsonCodepoint { 11, slash, 0 };
+    }
+    next += 4;
+    if (high < 55296 || high > 56319) { return JsonCodepoint { 0, next, high }; }
+    if (next + 6 > end || byte_at(text, next) != 92 || byte_at(text, next + 1) != 117) {
+        return JsonCodepoint { 11, slash, 0 };
+    }
+    let low = json_hex_unit(text, next + 2, end);
+    if (low < 56320 || low > 57343) { return JsonCodepoint { 11, slash, 0 }; }
+    return JsonCodepoint { 0, next + 6, 65536 + (high - 55296) * 1024 + low - 56320 };
+}
+
+// The allocation bound is the encoded string's size. JSON escapes never
+// produce more bytes than they consume. Output belongs to the active epoch.
+func json_as_string(text: string, span: JsonSpan): JsonStringResult {
+    let error = json_check_span(text, span, 3);
+    if (error != 0) { return JsonStringResult { error, "" }; }
+    let end = span.end - 1;
+    if (byte_at(text, end) != 34 || end <= span.start) { return JsonStringResult { 11, "" }; }
+    let i = span.start + 1;
+    if (i == end) { return JsonStringResult { 0, "" }; }
+    let bytes = new u8[end - i];
+    let n = 0;
+    while (i < end) {
+        let b = byte_at(text, i);
+        if (b != 92) {
+            if (b < 32 || b == 34) { return JsonStringResult { 11, "" }; }
+            let width = 1;
+            if (b >= 128) { width = json_utf8_width(text, i, b); }
+            if (width == 0 || i + width > end) { return JsonStringResult { 11, "" }; }
+            let j = 0;
+            while (j < width) {
+                bytes[n] = to_u8(byte_at(text, i + j));
+                n += 1;
+                j += 1;
+            }
+            i += width;
+        } else {
+            let decoded = json_escape_scalar(text, i, end);
+            if (decoded.error != 0) { return JsonStringResult { decoded.error, "" }; }
+            let scalar = decoded.scalar;
+            if (scalar < 128) {
+                bytes[n] = to_u8(scalar);
+                n += 1;
+            } else {
+                if (scalar < 2048) {
+                    bytes[n] = to_u8(192 + scalar / 64);
+                    n += 1;
+                } else {
+                    if (scalar < 65536) {
+                        bytes[n] = to_u8(224 + scalar / 4096);
+                        n += 1;
+                    } else {
+                        bytes[n] = to_u8(240 + scalar / 262144);
+                        bytes[n + 1] = to_u8(128 + scalar / 4096 % 64);
+                        n += 2;
+                    }
+                    bytes[n] = to_u8(128 + scalar / 64 % 64);
+                    n += 1;
+                }
+                bytes[n] = to_u8(128 + scalar % 64);
+                n += 1;
+            }
+            i = decoded.next;
+        }
+    }
+    return JsonStringResult { 0, string_from_bytes(bytes, n) };
+}
+
+func json_key_match(text: string, span: JsonSpan, key: string): int {
+    epoch {
+        let decoded = json_as_string(text, span);
+        if (decoded.error != 0) { return -1; }
+        if (decoded.value == key) { return 1; }
+    }
+    return 0;
+}
+
+// An ambiguous lookup is an error, including aliases such as "a" and "\u0061".
+func json_field(text: string, object: JsonSpan, key: string): JsonSpan {
+    let error = json_check_span(text, object, 1);
+    if (error != 0) { return json_span_error(error, object.start); }
+    let end = object.end - 1;
+    let i = json_space(text, object.start + 1);
+    let found = json_span_error(8, object.start);
+    while (i < end) {
+        if (byte_at(text, i) != 34) { return json_span_error(1, i); }
+        let label = json_span(text, i, 1);
+        if (label.error != 0) { return label; }
+        let colon = json_space(text, label.end);
+        if (byte_at(text, colon) != 58) { return json_span_error(1, colon); }
+        let value = json_span(text, json_space(text, colon + 1), 1);
+        if (value.error != 0) { return value; }
+        if (value.end > end) { return json_span_error(1, end); }
+        let same = json_key_match(text, label, key);
+        if (same < 0) { return json_span_error(11, label.start); }
+        if (same == 1) {
+            if (found.error == 0) { return json_span_error(12, label.start); }
+            found = value;
+        }
+        i = json_space(text, value.end);
+        if (i == end) { break; }
+        if (byte_at(text, i) != 44) { return json_span_error(1, i); }
+        i = json_space(text, i + 1);
+    }
+    return found;
+}
+
+func json_index(text: string, array: JsonSpan, index: int): JsonSpan {
+    let error = json_check_span(text, array, 2);
+    if (error != 0) { return json_span_error(error, array.start); }
+    if (index < 0) { return json_span_error(8, array.start); }
+    let end = array.end - 1;
+    let i = json_space(text, array.start + 1);
+    let n = 0;
+    while (i < end) {
+        let value = json_span(text, i, 1);
+        if (value.error != 0) { return value; }
+        if (value.end > end) { return json_span_error(1, end); }
+        if (index == n) { return value; }
+        n += 1;
+        i = json_space(text, value.end);
+        if (i == end) { break; }
+        if (byte_at(text, i) != 44) { return json_span_error(1, i); }
+        i = json_space(text, i + 1);
+    }
+    return json_span_error(8, array.start);
+}
+
+func json_as_i64(text: string, span: JsonSpan): JsonI64Result {
+    let error = json_check_span(text, span, 4);
+    if (error != 0) { return JsonI64Result { error, to_i64(0) }; }
+    let i = span.start;
+    let negative = byte_at(text, i) == 45;
+    let max_digit = 7;
+    if (negative) {
+        i += 1;
+        max_digit = 8;
+    }
+    if (i == span.end) { return JsonI64Result { 10, to_i64(0) }; }
+    let threshold: i64 = -922337203685477580;
+    let value: i64 = 0;
+    while (i < span.end) {
+        let digit = byte_at(text, i) - 48;
+        if (digit < 0 || digit > 9 || value < threshold || (value == threshold && digit > max_digit)) {
+            return JsonI64Result { 10, to_i64(0) };
+        }
+        value = value * to_i64(10) - to_i64(digit);
+        i += 1;
+    }
+    if (negative) { return JsonI64Result { 0, value }; }
+    return JsonI64Result { 0, -value };
+}
+
+func json_as_bool(text: string, span: JsonSpan): JsonBoolResult {
+    let error = json_check_span(text, span, 5);
+    if (error != 0) { return JsonBoolResult { error, false }; }
+    return JsonBoolResult { 0, byte_at(text, span.start) == 116 };
+}
+
+func json_i64(value: i64): string {
+    return to_str(value);
+}
+
+func json_bool(value: bool): string {
+    if (value) { return "true"; }
+    return "false";
+}
+
+// Linear-time quoting with validated UTF-8 and a one-MiB encoded limit.
+func json_quote(value: string): JsonStringResult {
+    if (len(value) > 1048574) { return JsonStringResult { 6, "" }; }
+    let encoded = 2;
+    let i = 0;
+    while (i < len(value)) {
+        let b = byte_at(value, i);
+        if (b >= 128) {
+            let width = json_utf8_width(value, i, b);
+            if (width == 0) { return JsonStringResult { 11, "" }; }
+            encoded += width;
+            i += width;
+        } else {
+            if (b < 32) { encoded += 6; }
+            else {
+                if (b == 34 || b == 92) { encoded += 2; }
+                else { encoded += 1; }
+            }
+            i += 1;
+        }
+        if (encoded > 1048576) { return JsonStringResult { 6, "" }; }
+    }
+    let bytes = new u8[encoded];
+    let n = 1;
+    bytes[0] = to_u8(34);
+    i = 0;
+    let hex = "0123456789abcdef";
+    while (i < len(value)) {
+        let b = byte_at(value, i);
+        if (b < 32) {
+            bytes[n] = to_u8(92);
+            bytes[n + 1] = to_u8(117);
+            bytes[n + 2] = to_u8(48);
+            bytes[n + 3] = to_u8(48);
+            bytes[n + 4] = to_u8(byte_at(hex, b / 16));
+            bytes[n + 5] = to_u8(byte_at(hex, b % 16));
+            n += 6;
+        } else {
+            if (b == 34 || b == 92) {
+                bytes[n] = to_u8(92);
+                n += 1;
+            }
+            bytes[n] = to_u8(b);
+            n += 1;
+        }
+        i += 1;
+    }
+    bytes[n] = to_u8(34);
+    return JsonStringResult { 0, string_from_bytes(bytes, encoded) };
+}

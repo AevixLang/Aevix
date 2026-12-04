@@ -1,0 +1,72 @@
+import "std:json" as json;
+import "report_format:parse" as format;
+
+struct ReportConfig {
+    ok: bool,
+    group_limit: int,
+    line_limit: int,
+    minimum_cents: i64,
+    amount_first: bool,
+    category: string
+}
+
+func config_error(field: string): ReportConfig {
+    stderr_line(f"report: invalid config: {field}");
+    return ReportConfig { false, 0, 0, to_i64(0), false, "" };
+}
+
+func parse_config(source: string): ReportConfig {
+    let root = json.json_parse(source);
+    if (root.error != 0 || root.kind != 1) { return config_error("expected a JSON object"); }
+    let groups = json.json_field(source, root, "max_groups");
+    let lines = json.json_field(source, root, "max_line_bytes");
+    let minimum = json.json_field(source, root, "min_cents");
+    let order = json.json_field(source, root, "amount_first");
+    let filter = json.json_field(source, root, "category");
+    let max_groups = 256;
+    let max_line = 4096;
+    let min_cents = to_i64(-2147483647 - 1);
+    let amount_first = false;
+    let category = "";
+    if (groups.error != 8) {
+        let value = json.json_as_i64(source, groups);
+        if (value.error != 0 || value.value < 1 || value.value > 512) { return config_error("max_groups (1..512)"); }
+        max_groups = to_int(value.value);
+    }
+    if (lines.error != 8) {
+        let value = json.json_as_i64(source, lines);
+        if (value.error != 0 || value.value < 1 || value.value > 65536) { return config_error("max_line_bytes (1..65536)"); }
+        max_line = to_int(value.value);
+    }
+    if (minimum.error != 8) {
+        let value = json.json_as_i64(source, minimum);
+        if (value.error != 0 || value.value < to_i64(-2147483647 - 1) || value.value > to_i64(2147483647)) {
+            return config_error("min_cents (signed i32)");
+        }
+        min_cents = value.value;
+    }
+    if (order.error != 8) {
+        let value = json.json_as_bool(source, order);
+        if (value.error != 0) { return config_error("amount_first (boolean)"); }
+        amount_first = value.value;
+    }
+    if (filter.error != 8) {
+        let value = json.json_as_string(source, filter);
+        if (value.error != 0 || !format.report_category_valid(value.value)) {
+            return config_error("category (ASCII slug)");
+        }
+        category = value.value;
+    }
+    return ReportConfig { true, max_groups, max_line, min_cents, amount_first, category };
+}
+
+func read_config(path: string): ReportConfig {
+    let handle = file_open(path);
+    if (handle == 0) { return config_error("cannot open config file"); }
+    let source = file_contents(handle, 16384);
+    let status = file_status(handle);
+    let closed = file_close(handle);
+    if (status == 3) { return config_error("config exceeds 16 KiB"); }
+    if (status != 0 || !closed) { return config_error("cannot read config file"); }
+    return parse_config(source);
+}

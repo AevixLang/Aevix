@@ -1,0 +1,59 @@
+# Reproducible Aevix packages
+
+Use `aevix-pm install --locked` in a project whose `aevix.toml` and
+`aevix.lock` you already have. It validates the declaration against the lock
+without rewriting either file. A stale lock is an error; review the change
+and explicitly add/update the dependency before committing its new lock.
+Build and run do not download dependencies.
+
+```sh
+aevix-pm install --locked
+# Later, with the verified cache already populated:
+aevix-pm install --locked --offline
+```
+
+Frozen installs stage and validate the complete dependency set before moving
+new packages into `lib/`. A bad download, stale or corrupt cache entry, or
+invalid graph leaves the previous package set in place. An interrupted process
+or machine failure during a multi-directory replacement is not a durable
+filesystem transaction.
+
+`--offline` implies `--locked`. It never starts Git fetch or contacts a registry.
+The first online frozen install populates the verified source cache when
+possible. Override the default user cache with `AEVIX_CACHE_DIR`. An offline
+miss names the package instead of downloading it automatically. A Git lock needs
+a full commit and tree digest for offline restoration; re-add older Git pins
+that lack a digest. Legacy locks can be installed when their pins agree with
+the current manifest, but they cannot detect a declaration edit that still
+satisfies every old pin. Locks written by current commands record a fingerprint
+of the package identity and dependency declarations, ignoring comments,
+ordering, and build/test settings.
+
+A working-tree path is not immutable. Use `aevix-pm vendor` to create a
+checked snapshot, or use a Git/registry dependency for unattended builds.
+Distribute only source for a reusable package: pin all dependencies, including
+transitive ones, in the consumer's root manifest and lock. One version and
+one source are allowed per name. The installer follows package manifests in
+sorted order and errors on cycles, missing transitive pins and conflicting
+requirements. It never silently re-resolves the graph. Packages with their
+own nonempty nested lock need to be republished without it, so the compiler
+uses the same root lock as the package manager.
+
+## Publishing to a test registry
+
+1. In a package with its own `aevix.toml` and `.aev` sources, run:
+   `aevix-pm publish --registry /path/to/registry`.
+2. In each consumer, run `aevix-pm add my-lib --registry /path/to/registry --version 1.0.0`
+   and add any indirect dependency pins the same way.
+3. In each consumer, run `aevix-pm install --locked`, import the library
+   (for example `import "my-lib:lib";`), and build.
+4. Reuse the same cache to run `aevix-pm install --locked --offline`
+   without the registry. Portable teams should use a shared registry URL
+   instead of personal absolute directory paths.
+
+A directory registry refuses to overwrite an existing package version.
+Publish exports `.aev` sources, the root manifest, and conventional root
+licensing/readme files. It excludes hidden files, downloaded dependencies,
+the lock, unrelated files and normal build output; review all included source
+before publishing. This flow uses a private directory registry. It does not
+publish to a public service.

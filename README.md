@@ -14,7 +14,7 @@ Aevix aims to push beyond existing languages by combining:
 
 ## Key Features
 
-### Implemented (v0.5.0)
+### Implemented
 - **Static type system** — int, float, bool, string, fixed-width types (i8–u64, f32/f64), structs, enums
 - **Arena-based memory (Epochs)** — checkpoint rollback, no GC, no borrow checker
 - **Reference parameters** — `ref` with aliasing and escape safety checks
@@ -84,6 +84,15 @@ main.aev ──► [frontend: C++] ──► ast.json (schema v6)
      ──► [llc] ──► output.o
      ──► [clang + runtime.o] ──► program (executable)
 ```
+
+## Install and build with Aevix
+
+- [Install Aevix in one command](docs/install.md) on macOS ARM64 or Ubuntu x86-64. [Distribution details](docs/distribution.md) cover builder requirements.
+- [Project commands](docs/project-cli.md) cover creating a project, choosing a build profile, and checking code.
+- [Locked and offline packages](docs/packages-locked.md) describe how to reproduce an installation without changing its lock.
+- [Aevix Report](examples/aevix-report/README.md) combines a pinned library, bounded TSV streams, and JSON configuration and output.
+- [JSON diagnostics](docs/cli-json-diagnostics.md) define the editor-facing format and its source-location limits.
+- [Typed JSON](docs/stdlib-json.md) describes spans, scalar conversion and output.
 
 ## Getting Started
 

@@ -1,0 +1,13 @@
+[package]
+name = "aevix_report"
+version = "0.1.0"
+entry = "main.aev"
+
+[dependencies]
+report_format = { path = "../report-format" }
+
+[build]
+entry = "main.aev"
+
+[test]
+files = ["tests/config.aev"]

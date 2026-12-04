@@ -1,0 +1,66 @@
+#!/bin/sh
+# Consume a built archive from a clean directory, never a compiler checkout.
+set -eu
+if [ "$#" -lt 4 ] || [ "$#" -gt 5 ]; then
+    printf '%s\n' 'usage: check_installed.sh INSTALLER ARCHIVE SHA256 VERSION [REPORT_FIXTURES_ROOT]' >&2
+    exit 2
+fi
+installer=$(cd "$(dirname "$1")" && printf '%s/%s\n' "$(pwd -P)" "$(basename "$1")")
+archive=$(cd "$(dirname "$2")" && printf '%s/%s\n' "$(pwd -P)" "$(basename "$2")")
+hash=$3
+version=$4
+report_root=${5:-}
+if [ -n "$report_root" ]; then
+    report_root=$(cd "$report_root" && pwd -P)
+    report_python=$(command -v python3)
+    test -n "$report_python"
+fi
+t=$(mktemp -d "${TMPDIR:-/tmp}/aevix-consumer.XXXXXXXX")
+t=$(cd "$t" && pwd -P)
+trap 'rm -rf "$t"' EXIT
+trap 'exit 1' HUP INT TERM
+prefix="$t/установленный Aevix"
+mkdir -p "$t/home" "$t/проект с пробелами"
+cd "$t/проект с пробелами"
+unset SDKROOT DYLD_LIBRARY_PATH DYLD_FALLBACK_LIBRARY_PATH LD_LIBRARY_PATH
+HOME="$t/home"
+XDG_CACHE_HOME="$HOME/.cache"
+PATH="$prefix/bin:/usr/bin:/bin"
+export HOME XDG_CACHE_HOME PATH
+"$installer" install --prefix "$prefix" --archive "$archive" --sha256 "$hash" --version "$version"
+test "$(aevix --version)" = "Aevix $version"
+aevix doctor
+cat > main.aev <<'AEV'
+import "std:math";
+print 42;
+AEV
+aevix check main.aev
+test "$(aevix run main.aev)" = 42
+cat > aevix.toml <<'TOML'
+[package]
+name = "installed_smoke"
+version = "0.1.0"
+[build]
+entry = "main.aev"
+[test]
+files = ["main.aev"]
+TOML
+aevix test
+aevix build -o "./hello"
+test "$(./hello)" = 42
+printf 'print missing;\n' > bad.aev
+if aevix check bad.aev >out.log 2>err.log; then
+    printf '%s\n' 'Unresolved symbol was accepted' >&2
+    exit 1
+fi
+grep -F 'undefined variable' err.log
+test -x "$prefix/bin/aevix-pm"
+test -x "$prefix/bin/aevix-family"
+if [ -n "$report_root" ]; then
+    "$report_python" "$report_root/examples/acceptance/test_report.py"         --aevix "$prefix/bin/aevix" --aevix-pm "$prefix/bin/aevix-pm"
+fi
+"$installer" install --prefix "$prefix" --archive "$archive" --sha256 "$hash" --version "$version"
+"$installer" uninstall --prefix "$prefix"
+test ! -e "$prefix/bin/aevix"
+test -f main.aev
+printf '%s\n' 'Installed toolchain smoke checks passed'

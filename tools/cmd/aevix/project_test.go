@@ -130,3 +130,44 @@ func TestPublishExecutable(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildMode(t *testing.T) {
+	opts, err := parseBuildFlags([]string{"--mode", "debug"})
+	if err != nil || !opts.profile.debug {
+		t.Fatalf("debug mode: %+v: %v", opts, err)
+	}
+	got := opts.profile.optimizeArgs([]string{"-passes=default<O2>", "-S"})
+	if !reflect.DeepEqual(got, []string{"-passes=default<O0>", "-S"}) {
+		t.Fatalf("debug optimized with %v", got)
+	}
+	for _, args := range [][]string{
+		{"--mode", "none"}, {"--mode", "debug", "--sos"},
+		{"--mode", "debug", "--profile", "data"},
+		{"--mode", "release", "--mode", "debug"},
+	} {
+		if _, err := parseBuildFlags(args); err == nil {
+			t.Errorf("accepted invalid flags %v", args)
+		}
+	}
+}
+
+func TestDefaultProjectExecutable(t *testing.T) {
+	dir := t.TempDir()
+	p := projectConfig{root: dir}
+	for _, mode := range []string{"", "debug", "release"} {
+		path, err := p.defaultExecutable(mode)
+		if err != nil || filepath.Dir(filepath.Dir(path)) != filepath.Join(dir, ".aevix") {
+			t.Fatalf("invalid path for mode %q: %q, %v", mode, path, err)
+		}
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	p.root = t.TempDir()
+	if err := os.Symlink(dir, filepath.Join(p.root, ".aevix")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.defaultExecutable("debug"); err == nil {
+		t.Fatal("followed a build directory symlink")
+	}
+}
