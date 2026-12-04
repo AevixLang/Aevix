@@ -7,6 +7,7 @@
 // ============================================================
 #include "json_reader.hpp"
 #include "diagnostic.hpp"
+#include "conversions.hpp"
 
 #include <iostream>
 #include <map>
@@ -235,7 +236,7 @@ private:
 
     // Builtin explicit conversions (narrowing is only reachable through these).
     static bool is_conversion(const std::string& name) {
-        return builtin_conversions().count(name) != 0;
+        return name == "to_int" || name == "to_float" || !aevix::fixed_conversion_target(name).empty();
     }
 
     // True when `variant` is declared by enum type `en`.
@@ -243,14 +244,6 @@ private:
 
     // True when `e` is a bare enum variant reference (e.g. `Color.red`).
     bool is_enum_variant_expr(Expr* e) const;
-
-    static const std::set<std::string>& builtin_conversions() {
-        static const std::set<std::string> s = {
-            "to_int",  "to_float", "to_i8", "to_i16", "to_i32", "to_i64",
-            "to_u8",   "to_u16",   "to_u32", "to_u64", "to_f32", "to_f64",
-        };
-        return s;
-    }
 
     // Known builtin functions and their return types.
     // These are not declared via func — they are provided by the runtime.
@@ -303,7 +296,7 @@ private:
     static const std::string conversion_target(const std::string& name) {
         if (name == "to_int") return "int";
         if (name == "to_float") return "float";
-        return name.substr(3); // to_i64 -> i64
+        return std::string(aevix::fixed_conversion_target(name));
     }
 
     static bool is_slice(const std::string& t) {
@@ -839,7 +832,7 @@ void Checker::check_struct_lit(StructLiteral* sl) {
 std::string Checker::check_call(Call* c) {
     // Explicit conversions are builtins: any numeric may be converted, and a
     // constant argument is range-checked against the target type.
-    if (builtin_conversions().count(c->callee)) {
+    if (is_conversion(c->callee)) {
         if (c->args.size() != 1)
             error("conversion function expects one argument", c->line, c->col);
         else {

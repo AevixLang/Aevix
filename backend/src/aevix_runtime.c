@@ -103,6 +103,12 @@ void __aevix_invalid_integer_arithmetic(int32_t reason) {
     exit(1);
 }
 
+/* Internal compiler guard for checked fixed-width conversions. */
+void __aevix_invalid_numeric_conversion(void) {
+    fputs("numeric conversion out of range\n", stderr);
+    exit(1);
+}
+
 void __aevix_invalid_array_length(void) {
     fputs("invalid array length or allocation too large\n", stderr);
     exit(1);
