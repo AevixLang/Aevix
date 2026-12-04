@@ -57,6 +57,12 @@ def mac_dep(binary, llvm):
 
 def elf_dep(binary):
     report = output("ldd", str(binary))
+    if report == "statically linked":
+        # A dynamically loadable data-only ELF (e.g. ICU) can have no DT_NEEDED.
+        # Independently verify the empty dependency table before accepting it.
+        if output("patchelf", "--print-needed", str(binary)):
+            raise RuntimeError(f"ldd did not resolve declared dependencies of {binary}")
+        return
     for line in report.splitlines():
         parts = line.strip().split()
         if not parts or parts[0].startswith("linux-vdso"):
@@ -104,8 +110,9 @@ def relocate(initial, native, llvm, linux):
         fixed.append((dest, is_library, replacements))
     for dest, is_library, deps in fixed:
         if linux:
-            libpath = "$ORIGIN/" + os.path.relpath(lib, dest.parent)
-            subprocess.run(["patchelf", "--set-rpath", libpath, str(dest)], check=True)
+            if deps:
+                libpath = "$ORIGIN/" + os.path.relpath(lib, dest.parent)
+                subprocess.run(["patchelf", "--set-rpath", libpath, str(dest)], check=True)
         else:
             args = ["install_name_tool"]
             if is_library:
@@ -133,16 +140,34 @@ def digest(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def source_commit(root, given):
+    if given is not None and not re.fullmatch(r"[a-f0-9]{40}", given):
+        raise ValueError("source commit must be a full lowercase Git SHA-1")
+    if (root / ".git").exists():
+        head = output("git", "-C", str(root), "rev-parse", "HEAD")
+        if given is not None and given != head:
+            raise ValueError("source commit does not match the Git checkout")
+        return head
+    if given is None:
+        raise ValueError("pass --source-commit for a verified Git source archive")
+    return given
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--llvm-prefix", type=Path, required=True)
     p.add_argument("--license", action="append", metavar="NAME=PATH", default=[])
     p.add_argument("--license-for", action="append", metavar="SONAME=PATH", default=[],
                    help="license attribution for a bundled dependency from an unpacked toolchain")
+    p.add_argument("--source-commit", help="full commit ID verified from an exported Git archive")
     p.add_argument("--version", required=True)
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--stage-only", action="store_true", help="create output directory rather than archive")
     a = p.parse_args()
+    try:
+        commit = source_commit(ROOT, a.source_commit)
+    except ValueError as exc:
+        p.error(str(exc))
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", a.version):
         p.error("invalid release version")
     system = platform.system().lower()
@@ -190,7 +215,6 @@ def main():
         shutil.copytree(ROOT / "stdlib", native / "stdlib")
         share = stage / "share" / "aevix"
         copy(ROOT / "examples" / "quick_start.aev", share / "examples" / "quick_start.aev")
-        commit = output("git", "-C", str(ROOT), "rev-parse", "HEAD")
         (share / "install.json").write_text(
             json.dumps({"schema": 1, "version": a.version, "target": target, "commit": commit}) + "\n")
         notices = share / "licenses"
