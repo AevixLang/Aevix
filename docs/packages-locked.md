@@ -6,6 +6,11 @@ without rewriting either file. A stale lock is an error; review the change
 and explicitly add/update the dependency before committing its new lock.
 Build and run do not download dependencies.
 
+HTTP registry downloads have a 30-second deadline per request, including
+reading the body. Indexes are limited to 1 MiB, downloaded package archives
+to 32 MiB, and expanded tar streams to 256 MiB and 30,000 entries. Failed
+HTTP downloads do not replace an already installed package.
+
 ```sh
 aevix-pm install --locked
 # Later, with the verified cache already populated:
