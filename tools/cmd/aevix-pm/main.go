@@ -576,13 +576,9 @@ func cmdAdd(args []string) error {
 			}
 			bestStr := best.String()
 			target := filepath.Join(root, "lib", name)
-			if err := os.RemoveAll(target); err != nil {
-				return err
-			}
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-				return err
-			}
-			if err := httpFetchTarball(registry, name, bestStr, target); err != nil {
+			if err := installRegistryPackage(target, "", func(next string) error {
+				return httpFetchTarball(registry, name, bestStr, next)
+			}); err != nil {
 				return fmt.Errorf("fetch registry package: %w", err)
 			}
 			if err := recordRegistryAdd(root, m, name, version, bestStr, registry, "registry+"+registryScheme(registry)+"+"+registry, target); err != nil {

@@ -1,0 +1,95 @@
+import "std:args" as cli;
+import "table_format:parse" as table;
+import "diagnostics.aev" as diag;
+import "lookup.aev" as lookup;
+
+func usage(): string {
+    return "Usage: aevix-join [--skip-missing] <lookup.tsv> <input.tsv|-> <output.tsv>";
+}
+
+func stop_join(reader: int, writer: int, path: string, line: int, message: string) {
+    file_close(reader);
+    file_close(writer);
+    diag.fail(path, line, message);
+}
+
+func run_join(lookup_path: string, input_path: string, output_path: string, skip_missing: bool) {
+    let index = lookup.load_index(lookup_path);
+    let reader = 0;
+    if (input_path == "-") { reader = file_stdin(); }
+    else { reader = file_open(input_path); }
+    if (reader == 0) { diag.fail(input_path, 0, "cannot open input table"); }
+    let writer = file_atomic_open(output_path);
+    if (writer == 0) {
+        file_close(reader);
+        diag.fail(output_path, 0, "cannot stage output");
+    }
+
+    let row_number = 0;
+    while (true) {
+        let status = 0;
+        epoch {
+            let line = file_next(reader, 4096);
+            status = file_status(reader);
+            if (status == 0) {
+                row_number += 1;
+                if (row_number > 1000000) {
+                    stop_join(reader, writer, input_path, row_number, "input row limit exceeded (1000000)");
+                }
+                let row = table.tsv_record(line, 2, 2048);
+                if (row.code != 0) {
+                    file_close(reader);
+                    file_close(writer);
+                    diag.fail_record(input_path, row_number, row.code, row.column, row.byte_offset);
+                }
+                if (row.cells[0] == "") {
+                    stop_join(reader, writer, input_path, row_number, "empty key at column 1");
+                }
+                let position = lookup.lookup_position(index, row.cells[0]);
+                if (position == 0) {
+                    if (!skip_missing) {
+                        stop_join(reader, writer, input_path, row_number, "unknown key at column 1");
+                    }
+                } else {
+                    let joined = line + "\t" + lookup.lookup_value(index, position) + "\n";
+                    if (!file_put(writer, joined)) {
+                        stop_join(reader, writer, output_path, row_number, "cannot write staged output");
+                    }
+                }
+            }
+        }
+        if (status == 1) { break; }
+        if (status != 0) {
+            file_close(reader);
+            file_close(writer);
+            diag.fail_read(input_path, row_number + 1, status);
+        }
+    }
+
+    if (!file_close(reader)) {
+        file_close(writer);
+        diag.fail(input_path, 0, "cannot close input table");
+    }
+    if (!file_atomic_commit(writer)) {
+        diag.fail(output_path, 0, "cannot commit output");
+    }
+}
+
+let opts = cli.parse_args(["--skip-missing", "--help"], [false, false]);
+if (opts.code != 0) {
+    let token = opts.token;
+    let position = opts.index + 1;
+    let code = opts.code;
+    stderr_line(f"join: invalid option at argument {position}: {token} (code {code})");
+    stderr_line(usage());
+    exit(2);
+}
+if (opts.seen[1]) {
+    print usage();
+    exit(0);
+}
+if (opts.positional_count != 3 || opts.positionals[0] == "-" || opts.positionals[2] == "-") {
+    stderr_line(usage());
+    exit(2);
+}
+run_join(opts.positionals[0], opts.positionals[1], opts.positionals[2], opts.seen[0]);

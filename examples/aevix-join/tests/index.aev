@@ -1,0 +1,9 @@
+import "../lookup.aev" as lookup;
+
+let index = lookup.load_index("tests/lookup.tsv");
+let first = lookup.lookup_position(index, "Ключ");
+let second = lookup.lookup_position(index, "b");
+assert(first == 1 && second == 2);
+assert(lookup.lookup_value(index, first) == "Имя");
+assert(lookup.lookup_value(index, second) == "Bob");
+assert(lookup.lookup_position(index, "missing") == 0);

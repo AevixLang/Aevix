@@ -1,0 +1,10 @@
+{
+  "name": "aevix_join",
+  "version": "0.1.0",
+  "dependencies": {
+    "table_format": {
+      "version": "0.1.0",
+      "path": "../table-format"
+    }
+  }
+}

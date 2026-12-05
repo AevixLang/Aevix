@@ -6,6 +6,7 @@
 // the final machine-executable code.
 // ============================================================================
 #include "codegen.hpp"
+#include "conversions.hpp"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Module.h"
@@ -16,6 +17,7 @@
 #include "llvm/TargetParser/Triple.h"
 #include <algorithm>
 #include <cstdlib>
+#include <cmath>
 #include <iostream>
 #include <limits>
 #include <map>
@@ -70,6 +72,25 @@ llvm::Value* checked_integer_divrem(llvm::IRBuilder<>& b, llvm::Value* lhs,
         return is_unsigned ? b.CreateURem(lhs, rhs, name) : b.CreateSRem(lhs, rhs, name);
     }
     return is_unsigned ? b.CreateUDiv(lhs, rhs, name) : b.CreateSDiv(lhs, rhs, name);
+}
+
+// Branch before emitting any potentially invalid LLVM float-to-integer cast.
+bool guard_numeric_conversion(llvm::IRBuilder<>& b, llvm::Value* valid) {
+    auto* known = llvm::dyn_cast<llvm::ConstantInt>(valid);
+    if (known && !known->isZero()) return true;
+    auto* fn = b.GetInsertBlock()->getParent();
+    auto& ctx = b.getContext();
+    auto* good = llvm::BasicBlock::Create(ctx, "cast.ok", fn);
+    auto* bad = llvm::BasicBlock::Create(ctx, "cast.fail", fn);
+    b.CreateCondBr(valid, good, bad);
+    b.SetInsertPoint(bad);
+    auto report = fn->getParent()->getOrInsertFunction(
+        "__aevix_invalid_numeric_conversion",
+        llvm::FunctionType::get(b.getVoidTy(), {}, false));
+    b.CreateCall(report, {});
+    b.CreateUnreachable();
+    b.SetInsertPoint(good);
+    return !known;
 }
 
 }  // namespace
@@ -1004,11 +1025,14 @@ std::string CodeGenerator::expr_type_name(const std::shared_ptr<Expr>& e) {
     if (auto call = std::dynamic_pointer_cast<Call>(e)) {
         auto it = return_type_names_.find(call->callee);
         if (it != return_type_names_.end()) return it->second;
+        if (const auto fixed = aevix::fixed_conversion_target(call->callee); !fixed.empty())
+            return std::string(fixed);
         static const std::map<std::string, std::string> builtin_returns = {
             {"len", "int"}, {"argc", "int"}, {"arg", "string"}, {"read", "string"},
             {"file_open", "int"}, {"file_create", "int"}, {"file_next", "string"},
             {"file_status", "int"}, {"file_close", "bool"}, {"file_put", "bool"},
             {"file_stdin", "int"}, {"stdout_put", "bool"}, {"file_replace", "bool"},
+            {"file_atomic_open", "int"}, {"file_atomic_commit", "bool"},
             {"file_contents", "string"},
             {"stderr_line", "bool"},
             {"input", "string"}, {"trim", "string"}, {"contains", "bool"},
@@ -1017,7 +1041,6 @@ std::string CodeGenerator::expr_type_name(const std::shared_ptr<Expr>& e) {
             {"sqrt", "float"}, {"sin", "float"}, {"cos", "float"}, {"tan", "float"},
             {"log", "float"}, {"exp", "float"}, {"floor", "float"}, {"ceil", "float"},
             {"to_str", "string"}, {"to_int", "int"}, {"to_float", "float"},
-            {"to_u8", "u8"}, {"to_i64", "i64"},
             {"substr", "string"}, {"split", "string[]"},
         };
         auto bit = builtin_returns.find(call->callee);
@@ -1942,13 +1965,51 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
             return builder->CreateCall(byte_at_func, {ptr, len, iv}, "byte_at");
         }
 
-        if ((call->callee == "to_u8" || call->callee == "to_i64") && call->args.size() == 1) {
+        if (const auto fixed = aevix::fixed_conversion_target(call->callee); !fixed.empty()) {
+            if (call->args.size() != 1) error(call->callee + "() expects one argument");
             auto* number = generate_expr(call->args[0]);
             if (!number) return nullptr;
-            if (!number->getType()->isIntegerTy()) error(call->callee + "() requires an integer");
-            auto* target = call->callee == "to_u8" ? builder->getInt8Ty() : builder->getInt64Ty();
-            return builder->CreateIntCast(number, target,
-                !type_is_unsigned(expr_type_name(call->args[0])), "int.cast");
+            const auto source = expr_type_name(call->args[0]);
+            const std::string dest(fixed);
+            if (dest == "u8" || dest == "i64") {
+                // Preserve legacy integer-only casts with integer bit semantics.
+                if (!number->getType()->isIntegerTy()) error(call->callee + "() requires an integer");
+                return builder->CreateIntCast(number, llvm_type_from_name(dest),
+                    !type_is_unsigned(source), "int.cast");
+            }
+            if (!is_numeric_type_name(source)) error(call->callee + "() requires a number");
+            if (is_float_type_name(dest)) return coerce_numeric(number, source, dest);
+
+            const bool dst_unsigned = type_is_unsigned(dest);
+            const unsigned width = type_width_bits(dest);
+            auto* target = llvm_type_from_name(dest);
+            if (number->getType()->isIntegerTy()) {
+                auto* wide = builder->CreateIntCast(number, builder->getInt128Ty(),
+                    !type_is_unsigned(source), "cast.wide");
+                const llvm::APInt minimum = dst_unsigned ? llvm::APInt(128, 0)
+                    : llvm::APInt::getSignedMinValue(width).sext(128);
+                const llvm::APInt maximum = (dst_unsigned ? llvm::APInt::getMaxValue(width)
+                    : llvm::APInt::getSignedMaxValue(width)).zext(128);
+                auto* valid = builder->CreateAnd(
+                    builder->CreateICmpSGE(wide, builder->getInt(minimum)),
+                    builder->CreateICmpSLE(wide, builder->getInt(maximum)));
+                if (!guard_numeric_conversion(*builder, valid)) return llvm::Constant::getNullValue(target);
+                return builder->CreateIntCast(number, target, !type_is_unsigned(source), "int.cast");
+            }
+
+            // Floating input is truncated toward zero before a range check.
+            // Ordered comparisons reject both NaN and infinity. Powers of two
+            // are exactly representable even when an integer maximum is not.
+            auto* floating = number->getType();
+            auto* trunc = llvm::Intrinsic::getOrInsertDeclaration(module.get(), llvm::Intrinsic::trunc, {floating});
+            auto* integral = builder->CreateCall(trunc, {number}, "cast.integral");
+            const double endpoint = std::ldexp(1.0, dst_unsigned ? width : width - 1);
+            auto* valid = builder->CreateAnd(
+                builder->CreateFCmpOGE(integral, llvm::ConstantFP::get(floating, dst_unsigned ? 0.0 : -endpoint)),
+                builder->CreateFCmpOLT(integral, llvm::ConstantFP::get(floating, endpoint)));
+            if (!guard_numeric_conversion(*builder, valid)) return llvm::Constant::getNullValue(target);
+            return dst_unsigned ? builder->CreateFPToUI(integral, target, "fptoui")
+                                : builder->CreateFPToSI(integral, target, "fptosi");
         }
 
         // Copy exactly count bytes into a fresh arena string.
@@ -2052,7 +2113,8 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
             call->callee == "file_close" || call->callee == "file_put" ||
             call->callee == "stderr_line" || call->callee == "stdout_put" ||
             call->callee == "file_replace" || call->callee == "file_stdin" ||
-            call->callee == "file_contents") {
+            call->callee == "file_contents" || call->callee == "file_atomic_open" ||
+            call->callee == "file_atomic_commit") {
             auto* pty = llvm::PointerType::getUnqual(*context);
             auto* i32 = builder->getInt32Ty();
             auto runtime_call = [&](llvm::Type* result_type, std::vector<llvm::Value*> args) {
@@ -2069,12 +2131,15 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
             if (call->callee == "file_stdin") return runtime_call(i32, {});
             auto* first = generate_expr(call->args[0]);
             if (!first) return nullptr;
-            if (call->callee == "file_open" || call->callee == "file_create")
+            if (call->callee == "file_open" || call->callee == "file_create" ||
+                call->callee == "file_atomic_open")
                 return runtime_call(i32, {str_ptr(first), str_len(first)});
             if (call->callee == "stderr_line" || call->callee == "stdout_put")
                 return as_bool(runtime_call(i32, {str_ptr(first), str_len(first)}));
             if (call->callee == "file_status") return runtime_call(i32, {first});
-            if (call->callee == "file_close") return as_bool(runtime_call(i32, {first}));
+            if (call->callee == "file_close" || call->callee == "file_atomic_commit") {
+                return as_bool(runtime_call(i32, {first}));
+            }
 
             auto* second = generate_expr(call->args[1]);
             if (!second) return nullptr;
@@ -2436,6 +2501,16 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
         if (!both_numeric && !both_bool) error("Comparison operands must be both numeric or both bool");
         std::string lname = expr_type_name(cmp->left);
         std::string rname = expr_type_name(cmp->right);
+        if (is_int_type_name(lname) && is_int_type_name(rname) &&
+            type_is_unsigned(lname) != type_is_unsigned(rname)) {
+            // A signed wider type represents the full mathematical range of
+            // both inputs, including U64_MAX and negative signed operands.
+            const auto width = static_cast<unsigned>(std::max(type_width_bits(lname), type_width_bits(rname)) + 1);
+            auto* wider = llvm::IntegerType::get(*context, width);
+            left = builder->CreateIntCast(left, wider, !type_is_unsigned(lname), "cmp.wide.left");
+            right = builder->CreateIntCast(right, wider, !type_is_unsigned(rname), "cmp.wide.right");
+            return generate_icmp(cmp->op, left, right, false);
+        }
         promote_binop_operands(left, right, lname, rname);
         if (left->getType()->isDoubleTy() || left->getType()->isFloatTy()) {
             return generate_fcmp(cmp->op, left, right);
