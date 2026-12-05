@@ -50,7 +50,7 @@ private:
     struct LoopContext {
         llvm::BasicBlock* break_target;
         llvm::BasicBlock* continue_target;
-        std::size_t kept_epochs;
+        std::size_t kept_cleanup_frames;
     };
     std::vector<LoopContext> loop_ctx;
 
@@ -119,7 +119,18 @@ private:
     // at a smaller depth would survive the arena rollback and dangle.
     std::vector<llvm::Value*> epoch_tokens;
     int epoch_depth() const { return static_cast<int>(epoch_tokens.size()); }
-    void leave_epochs(std::size_t kept);
+    struct DeferredCall {
+        llvm::FunctionCallee function;
+        std::vector<llvm::Value*> args;
+    };
+    struct CleanupFrame {
+        llvm::Value* epoch_token = nullptr;
+        std::vector<DeferredCall> actions;
+    };
+    std::vector<CleanupFrame> cleanup_frames_;
+    void emit_scope_exit(std::size_t kept);
+    void finish_cleanup_frame();
+    void generate_defer(const Call& call);
     std::map<std::string, int> open_epochs;
 
     // Struct handling

@@ -3002,25 +3002,77 @@ void CodeGenerator::generate_hot(const Hot& hot) {
     if (auto* fn = builder->GetInsertBlock()->getParent()) {
         fn->addFnAttr(llvm::Attribute::Hot);
     }
+    cleanup_frames_.emplace_back();
     for (const auto& stmt : hot.body) generate_stmt(stmt);
+    finish_cleanup_frame();
     hot_depth_--;
 }
 
-void CodeGenerator::leave_epochs(std::size_t kept) {
-    // The runtime restores the first exited checkpoint and discards all inner ones.
-    if (kept < epoch_tokens.size()) {
-        builder->CreateCall(epoch_end_func, {epoch_tokens[kept]});
+void CodeGenerator::emit_scope_exit(std::size_t kept) {
+    // Coalesce epoch restores only when no deferred call can observe them
+    // in between. Restoring an outer checkpoint removes all inner frames.
+    llvm::Value* restore = nullptr;
+    for (std::size_t i = cleanup_frames_.size(); i > kept; --i) {
+        const auto& frame = cleanup_frames_[i - 1];
+        if (!frame.actions.empty()) {
+            if (restore) builder->CreateCall(epoch_end_func, {restore});
+            restore = nullptr;
+            for (auto call = frame.actions.rbegin(); call != frame.actions.rend(); ++call) {
+                builder->CreateCall(call->function, call->args);
+            }
+        }
+        if (frame.epoch_token) restore = frame.epoch_token;
     }
+    if (restore) builder->CreateCall(epoch_end_func, {restore});
+}
+
+void CodeGenerator::finish_cleanup_frame() {
+    if (!block_has_terminator(builder->GetInsertBlock())) {
+        emit_scope_exit(cleanup_frames_.size() - 1);
+    }
+    cleanup_frames_.pop_back();
+}
+
+void CodeGenerator::generate_defer(const Call& call) {
+    // Only the arguments are evaluated now. SSA values dominate each exit
+    // emitted inside this lexical frame, including exits from nested blocks.
+    if (call.callee == "file_close") {
+        auto* i32 = builder->getInt32Ty();
+        auto close = module->getOrInsertFunction("__aevix_file_close",
+                                                llvm::FunctionType::get(i32, {i32}, false));
+        auto* handle = coerce_expr_to(call.args.at(0), "int");
+        if (!handle) error("defer file_close requires a handle");
+        cleanup_frames_.back().actions.push_back({close, {handle}});
+        return;
+    }
+    auto function = functions.find(call.callee);
+    auto params = func_params_.find(call.callee);
+    if (function == functions.end() || params == func_params_.end() ||
+        !function->second->getReturnType()->isVoidTy() ||
+        params->second.size() != call.args.size()) {
+        error("defer requires a declared void function or file_close");
+    }
+    std::vector<llvm::Value*> captured;
+    for (std::size_t i = 0; i < call.args.size(); ++i) {
+        const auto& param = params->second[i];
+        auto* type = function->second->getArg(i)->getType();
+        if (param.is_ref || !(type->isIntegerTy() || type->isFloatingPointTy())) {
+            error("defer parameters must be numeric or bool and passed by value");
+        }
+        auto* arg = coerce_expr_to(call.args[i], param.var_type);
+        if (!arg || arg->getType() != type) error("invalid defer argument");
+        captured.push_back(arg);
+    }
+    cleanup_frames_.back().actions.push_back({function->second, std::move(captured)});
 }
 
 void CodeGenerator::generate_epoch(const Epoch& ep) {
     auto save = builder->CreateCall(epoch_begin_func, {}, "epoch.save");
     epoch_tokens.push_back(save);
+    cleanup_frames_.push_back({save, {}});
     push_scope();
     for (const auto& stmt : ep.body) generate_stmt(stmt);
-    if (!block_has_terminator(builder->GetInsertBlock())) {
-        leave_epochs(epoch_tokens.size() - 1);
-    }
+    finish_cleanup_frame();
     pop_scope();
     epoch_tokens.pop_back();
 }
@@ -3254,7 +3306,9 @@ void CodeGenerator::emit_print_struct_inline(llvm::Value* val, const std::string
 void CodeGenerator::generate_block(const std::shared_ptr<Block>& block) {
     if (!block) return;
     push_scope();
+    cleanup_frames_.emplace_back();
     for (const auto& stmt : block->body) generate_stmt(stmt);
+    finish_cleanup_frame();
     pop_scope();
 }
 
@@ -3301,14 +3355,18 @@ void CodeGenerator::generate_match(const Match& m) {
         }
         builder->CreateCondBr(eq, then_blocks[i], next_blocks[i]);
         builder->SetInsertPoint(then_blocks[i]);
+        cleanup_frames_.emplace_back();
         if (c.body) for (const auto& st : c.body->body) generate_stmt(st);
+        finish_cleanup_frame();
         if (!block_has_terminator(builder->GetInsertBlock())) builder->CreateBr(merge_block);
         builder->SetInsertPoint(next_blocks[i]);
     }
 
     builder->CreateBr(default_block);
     builder->SetInsertPoint(default_block);
+    cleanup_frames_.emplace_back();
     if (m.default_body) for (const auto& st : m.default_body->body) generate_stmt(st);
+    finish_cleanup_frame();
     if (!block_has_terminator(builder->GetInsertBlock())) builder->CreateBr(merge_block);
 
     builder->SetInsertPoint(merge_block);
@@ -3458,7 +3516,7 @@ void CodeGenerator::generate_while(const While& w) {
     builder->CreateCondBr(cond, body_block, merge_block);
 
     builder->SetInsertPoint(body_block);
-    loop_ctx.push_back({merge_block, cond_block, epoch_tokens.size()});
+    loop_ctx.push_back({merge_block, cond_block, cleanup_frames_.size()});
     generate_block(w.body);
     loop_ctx.pop_back();
     if (!block_has_terminator(builder->GetInsertBlock())) {
@@ -3494,7 +3552,7 @@ void CodeGenerator::generate_for(const For& f) {
     }
 
     builder->SetInsertPoint(body_block);
-    loop_ctx.push_back({merge_block, step_block, epoch_tokens.size()});
+    loop_ctx.push_back({merge_block, step_block, cleanup_frames_.size()});
     generate_block(f.body);
     loop_ctx.pop_back();
     if (!block_has_terminator(builder->GetInsertBlock())) builder->CreateBr(step_block);
@@ -3571,7 +3629,7 @@ void CodeGenerator::generate_for_in(const ForIn& fi) {
     }
     auto ev = builder->CreateLoad(elem, eptr, "forin.val");
     builder->CreateStore(ev, xalloc);
-    loop_ctx.push_back({merge_block, step_block, epoch_tokens.size()});
+    loop_ctx.push_back({merge_block, step_block, cleanup_frames_.size()});
     generate_block(fi.body);
     loop_ctx.pop_back();
     if (!block_has_terminator(builder->GetInsertBlock())) builder->CreateBr(step_block);
@@ -3594,7 +3652,7 @@ void CodeGenerator::generate_break(const Break& b) {
         error("Cannot use 'break' outside a loop");
     }
     const auto& loop = loop_ctx.back();
-    leave_epochs(loop.kept_epochs);
+    emit_scope_exit(loop.kept_cleanup_frames);
     builder->CreateBr(loop.break_target);
 }
 
@@ -3603,7 +3661,7 @@ void CodeGenerator::generate_continue(const Continue& c) {
         error("Cannot use 'continue' outside a loop");
     }
     const auto& loop = loop_ctx.back();
-    leave_epochs(loop.kept_epochs);
+    emit_scope_exit(loop.kept_cleanup_frames);
     builder->CreateBr(loop.continue_target);
 }
 
@@ -3645,10 +3703,10 @@ void CodeGenerator::generate_return(const Return& r) {
         } else if (ret_ty && ret_ty->isDoubleTy() && val->getType()->isIntegerTy(32)) {
             val = builder->CreateSIToFP(val, builder->getDoubleTy());
         }
-        leave_epochs(0);
+        emit_scope_exit(0);
         builder->CreateRet(val);
     } else {
-        leave_epochs(0);
+        emit_scope_exit(0);
         if (ret_ty && !ret_ty->isVoidTy())
             error("Non-void return requires a value");
         builder->CreateRetVoid();
@@ -3781,6 +3839,7 @@ void CodeGenerator::generate_stmt(const std::shared_ptr<Stmt>& stmt) {
         case Stmt::Kind::Assign:   if (stmt->assign_stmt) generate_assign(*stmt->assign_stmt); break;
         case Stmt::Kind::FuncDecl: generate_func_decl(*stmt->func_decl); break;
         case Stmt::Kind::CallStmt: if (stmt->call_stmt) generate_expr(stmt->call_stmt); break;
+        case Stmt::Kind::Defer: if (stmt->deferred_call) generate_defer(*stmt->deferred_call); break;
         case Stmt::Kind::StructDecl: break; // already registered in pass 1
         case Stmt::Kind::EnumDecl:   break; // already registered in pass 1
         case Stmt::Kind::Break:    generate_break(stmt->break_stmt); break;
@@ -3836,9 +3895,11 @@ void CodeGenerator::generate_program(const Program& program,
     // Persist argc/argv for argc()/arg() anywhere in the program.
     builder->CreateStore(main_func->getArg(0), argc_global);
     builder->CreateStore(main_func->getArg(1), argv_global);
+    cleanup_frames_.emplace_back();
     for (const auto& stmt : program.body) {
         if (stmt->kind != Stmt::Kind::FuncDecl && stmt->kind != Stmt::Kind::StructDecl) generate_stmt(stmt);
     }
+    finish_cleanup_frame();
     // Close main while the builder still points at its trailing block. The
     // function bodies below move the insert point into their own blocks, so
     // finalize() would no longer be able to terminate main and the verifier

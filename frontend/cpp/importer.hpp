@@ -172,6 +172,8 @@ inline void rename_stmt(StmtPtr& s, const RenameFn& fn) {
     } else if (auto* e = std::get_if<EnumDecl>(&s->node)) {
         std::string mapped = fn(e->name);
         if (!mapped.empty()) e->name = mapped;
+    } else if (auto* d = std::get_if<Defer>(&s->node)) {
+        rename_expr(d->call, fn);
     } else if (auto* e = std::get_if<Expr>(&s->node)) {
         rename_expr_node(e->node, fn);
     }

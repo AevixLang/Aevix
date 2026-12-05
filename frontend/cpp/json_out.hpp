@@ -32,7 +32,7 @@ public:
     }
 
 private:
-    static constexpr int SCHEMA_VERSION = 6;
+    static constexpr int SCHEMA_VERSION = 7;
 
     static void indent(std::ostringstream& os, int depth) {
         os << std::string(depth, ' ');
@@ -106,6 +106,12 @@ private:
         os << "{\"type\": \"Let\", \"name\": \"" << escape(n.name) << "\"";
         if (n.var_type) os << ", \"var_type\": \"" << escape(*n.var_type) << "\"";
         os << ", \"value\": "; write_expr(os, *n.value, d);
+        os << "}";
+    }
+
+    static void write_stmt_node(std::ostringstream& os, const Defer& n, int d) {
+        os << "{\"type\": \"Defer\", \"call\": ";
+        write_expr(os, *n.call, d);
         os << "}";
     }
 

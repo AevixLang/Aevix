@@ -10,7 +10,7 @@
 
 // Version of the frontend -> backend AST JSON schema. The frontend stamps
 // every ast.json with this value; anything else is rejected up front.
-constexpr int SCHEMA_VERSION = 6;
+constexpr int SCHEMA_VERSION = 7;
 
 static std::shared_ptr<Expr> parse_expr(const json& j);
 
@@ -338,6 +338,11 @@ static std::shared_ptr<Stmt> parse_stmt(const json& j) {
         }
         fd->body = parse_block(j["body"]);
         stmt->func_decl = fd;
+    }
+    else if (type == "Defer") {
+        stmt->kind = Stmt::Kind::Defer;
+        stmt->deferred_call = std::dynamic_pointer_cast<Call>(parse_expr(j.at("call")));
+        if (!stmt->deferred_call) throw std::runtime_error("Defer node requires a Call");
     }
     else if (type == "Call") {
         stmt->kind = Stmt::Kind::CallStmt;

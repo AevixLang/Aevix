@@ -92,7 +92,7 @@ When adding a new language feature:
 | Component | Technology | Role |
 | :--- | :--- | :--- |
 | Frontend | C++20 | Lexing, parsing, AST generation |
-| Intermediate | JSON (schema v6) | Frontend ↔ Backend bridge |
+| Intermediate | JSON (schema v7) | Frontend ↔ Backend bridge |
 | Static Analysis | C++17 | Type/scope/escape validation |
 | Code Generation | C++17 + LLVM | IR generation |
 | Runtime | C | Arena, epochs, builtins, I/O |

@@ -1362,6 +1362,27 @@ void Checker::check_stmt(Stmt& s) {
         scope_depth_--;
         break;
     }
+    case Stmt::Kind::Defer: {
+        auto* call = s.deferred_call.get();
+        if (!call) {
+            error("defer requires a direct function call", s.line, s.col);
+            break;
+        }
+        const auto result = infer(call);
+        if (call->callee == "file_close") break;
+        auto found = funcs_.find(call->callee);
+        if (builtins().count(call->callee) || found == funcs_.end() || !result.empty()) {
+            error("defer requires a declared void function or file_close", s.line, s.col);
+            break;
+        }
+        for (const auto& param : found->second.params) {
+            if (param.is_ref || (!is_numeric(param.var_type) && param.var_type != "bool")) {
+                error("defer parameters must be numeric or bool and passed by value", s.line, s.col);
+                break;
+            }
+        }
+        break;
+    }
     case Stmt::Kind::CallStmt:
         if (s.call_stmt) check_call(s.call_stmt.get());
         break;
