@@ -90,6 +90,7 @@ main.aev ──► [frontend: C++] ──► ast.json (schema v6)
 - [Install Aevix in one command](docs/install.md) on macOS ARM64 or Ubuntu x86-64. [Distribution details](docs/distribution.md) cover builder requirements.
 - [Project commands](docs/project-cli.md) cover creating a project, choosing a build profile, and checking code.
 - [Locked and offline packages](docs/packages-locked.md) describe how to reproduce an installation without changing its lock.
+- [Aevix Join](examples/aevix-join/README.md) streams large TSV tables into an atomic output file.
 - [Aevix Report](examples/aevix-report/README.md) combines a pinned library, bounded TSV streams, and JSON configuration and output.
 - [JSON diagnostics](docs/cli-json-diagnostics.md) define the editor-facing format and its source-location limits.
 - [Typed JSON](docs/stdlib-json.md) describes spans, scalar conversion and output.
