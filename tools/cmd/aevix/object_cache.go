@@ -19,7 +19,7 @@ import (
 // objectCacheInputs describes the compiler stages after a fresh frontend run
 // and before linking. Callers must still run the linker on cache hits.
 type objectCacheInputs struct {
-	ProjectRoot, Source, AST, Manifest            string
+	ProjectRoot, Source, AST, IR, Manifest        string
 	Tools, ToolchainFiles, ToolchainDirs, Options []string
 }
 
@@ -37,18 +37,16 @@ const (
 	objectCacheMaxInput   = 384 << 20
 	objectCacheMaxInputs  = 1024 << 20
 	objectCacheMaxFiles   = 4096
+	objectCacheMaxEntries = 256
+	objectCacheMaxBytes   = 512 << 20
 )
 
 func prepareObjectCache(inputs objectCacheInputs) (*objectCache, error) {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		return nil, fmt.Errorf("object caching is unsupported on %s", runtime.GOOS)
 	}
-	for _, binding := range os.Environ() {
-		name, _, _ := strings.Cut(binding, "=")
-		switch {
-		case strings.HasPrefix(name, "LD_"), strings.HasPrefix(name, "DYLD_"), name == "GLIBC_TUNABLES":
-			return nil, fmt.Errorf("cannot fingerprint redirected compiler libraries")
-		}
+	if err := checkObjectCacheLoader(); err != nil {
+		return nil, err
 	}
 	key, err := fingerprintObjectInputs(inputs)
 	if err != nil {
@@ -63,6 +61,17 @@ func prepareObjectCache(inputs objectCacheInputs) (*objectCache, error) {
 	inputs.ToolchainDirs = append([]string(nil), inputs.ToolchainDirs...)
 	inputs.Options = append([]string(nil), inputs.Options...)
 	return &objectCache{dir: dir, key: key, inputs: &inputs}, nil
+}
+
+func checkObjectCacheLoader() error {
+	for _, binding := range os.Environ() {
+		name, _, _ := strings.Cut(binding, "=")
+		switch {
+		case strings.HasPrefix(name, "LD_"), strings.HasPrefix(name, "DYLD_"), name == "GLIBC_TUNABLES":
+			return fmt.Errorf("cannot fingerprint redirected compiler libraries")
+		}
+	}
+	return nil
 }
 
 func objectCacheLocation() (string, error) {
@@ -162,6 +171,11 @@ func fingerprintObjectInputs(inputs objectCacheInputs) ([sha256.Size]byte, error
 	// Its generated path is different every invocation. Only AST bytes matter.
 	if err := add("fresh frontend AST", inputs.AST, false); err != nil {
 		return key, err
+	}
+	if inputs.IR != "" {
+		if err := add("fresh backend IR", inputs.IR, false); err != nil {
+			return key, err
+		}
 	}
 	if err := add("project manifest", inputs.Manifest, true); err != nil {
 		return key, err
@@ -286,6 +300,9 @@ func (c *objectCache) store(object string) error {
 	if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > objectCacheMaxObject {
 		return fmt.Errorf("unsupported object cache payload")
 	}
+	if !c.roomFor(info.Size() + int64(objectCacheHeaderSize)) {
+		return fmt.Errorf("object cache is full")
+	}
 	in, err := os.Open(object)
 	if err != nil {
 		return err
@@ -323,4 +340,32 @@ func (c *objectCache) store(object string) error {
 		return err
 	}
 	return os.Rename(out.Name(), c.entry())
+}
+
+// Once full, keep using verified hits but stop inserting new entries. The
+// limits are advisory for concurrent writers; no lookup or build deletes files.
+func (c *objectCache) roomFor(size int64) bool {
+	dir, err := os.Open(c.dir)
+	if err != nil {
+		return false
+	}
+	defer dir.Close()
+	entries, err := dir.ReadDir(objectCacheMaxEntries + 1)
+	if err != nil && err != io.EOF || len(entries) > objectCacheMaxEntries {
+		return false
+	}
+	key := filepath.Base(c.entry())
+	n := 0
+	for _, entry := range entries {
+		if entry.Name() == key || strings.HasPrefix(entry.Name(), ".entry-") {
+			continue
+		}
+		n++
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() || info.Size() > objectCacheMaxBytes-size {
+			return false
+		}
+		size += info.Size()
+	}
+	return n < objectCacheMaxEntries && size <= objectCacheMaxBytes
 }

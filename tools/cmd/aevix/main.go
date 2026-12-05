@@ -165,9 +165,15 @@ func buildProject(srcFile string, verbose bool, only string, sos bool, profile p
 		}
 		return "", fmt.Errorf("prepare native signatures: %w", err)
 	}
-	stages := makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe, progress, profile, inputs.linkFiles, nativeFlags)
-
-	if _, err := runStages(stages, verbose, only, progress); err != nil {
+	if objectCacheEligible(isolated, only, profile) {
+		trace := new(objectStageTrace)
+		stages := makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe, progress, profile, inputs.linkFiles, nativeFlags, trace.run)
+		err = runObjectCacheStages(stages, trace, absSrc, astPath, irPath, objPath, profile, verbose, progress)
+	} else {
+		stages := makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe, progress, profile, inputs.linkFiles, nativeFlags)
+		_, err = runStages(stages, verbose, only, progress)
+	}
+	if err != nil {
 		if isolated {
 			_ = os.RemoveAll(buildDir)
 		}
@@ -298,7 +304,11 @@ func bench() {
 
 // makeStages returns the build pipeline stages for a source file.
 // CLI compilation logs go to progress; benchmarks use io.Discard.
-func makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe string, progress io.Writer, profile profileOptions, linkFiles, nativeFlags []string) []stage {
+func makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe string, progress io.Writer, profile profileOptions, linkFiles, nativeFlags []string, llvmStage ...func(io.Writer, string, ...string) error) []stage {
+	runLLVM := runLLVMTool
+	if len(llvmStage) != 0 {
+		runLLVM = llvmStage[0]
+	}
 	// Optimized IR sits next to the backend output so `aevix clean` removes it.
 	optPath := filepath.Join(filepath.Dir(irPath),
 		strings.TrimSuffix(filepath.Base(irPath), ".ll")+".opt.ll")
@@ -318,7 +328,7 @@ func makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe s
 		}},
 		{"opt", func() error {
 			args := []string{"-passes=default<O2>", "-S", irPath, "-o", optPath}
-			return runLLVMTool(progress, "opt", profile.optimizeArgs(args)...)
+			return runLLVM(progress, "opt", profile.optimizeArgs(args)...)
 		}},
 		{"llc", func() error {
 			// llc: optimized IR -> object file
@@ -326,7 +336,7 @@ func makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe s
 			if runtime.GOOS == "linux" {
 				args = append(args, "-relocation-model=pic")
 			}
-			return runLLVMTool(progress, "llc", append(args, optPath, "-o", objPath)...)
+			return runLLVM(progress, "llc", append(args, optPath, "-o", objPath)...)
 		}},
 		{"link", func() error {
 			runtimeObj := nativeComponent("runtime.o")
