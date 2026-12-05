@@ -85,3 +85,30 @@ func pi() : float {
 func e() : float {
     return 2.71828182845904523536;
 }
+// A checked arithmetic failure leaves value zero; callers must inspect ok.
+struct CheckedI64 {
+    ok: bool,
+    value: i64
+}
+
+func checked_add_i64(lhs: i64, rhs: i64) : CheckedI64 {
+    let high: i64 = 9223372036854775807;
+    let low: i64 = -9223372036854775808;
+    if (rhs > 0 && lhs > high - rhs) { return CheckedI64 { false, to_i64(0) }; }
+    if (rhs < 0 && lhs < low - rhs) { return CheckedI64 { false, to_i64(0) }; }
+    return CheckedI64 { true, lhs + rhs };
+}
+
+func checked_mul_i64(lhs: i64, rhs: i64) : CheckedI64 {
+    let high: i64 = 9223372036854775807;
+    let low: i64 = -9223372036854775808;
+    if (lhs == 0 || rhs == 0) { return CheckedI64 { true, to_i64(0) }; }
+    if (lhs > 0) {
+        if (rhs > 0 && lhs > high / rhs) { return CheckedI64 { false, to_i64(0) }; }
+        if (rhs < 0 && rhs < low / lhs) { return CheckedI64 { false, to_i64(0) }; }
+    } else {
+        if (rhs > 0 && lhs < low / rhs) { return CheckedI64 { false, to_i64(0) }; }
+        if (rhs < 0 && lhs < high / rhs) { return CheckedI64 { false, to_i64(0) }; }
+    }
+    return CheckedI64 { true, lhs * rhs };
+}

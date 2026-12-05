@@ -70,6 +70,9 @@ int main(int argc, char** argv) {
         std::cout << "AST saved to " << out_path << "\n";
     } catch (const aevix::ImportError& e) {
         std::cerr << "Import error: " << e.what() << "\n";
+        if (!e.source.empty() && e.line > 0 && e.column > 0) {
+            std::cerr << "  --> " << e.source << ":" << e.line << ":" << e.column << "\n";
+        }
         return 1;
     } catch (const std::exception& e) {
         std::cerr << "Parse error: " << e.what() << "\n";

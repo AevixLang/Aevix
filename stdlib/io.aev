@@ -22,6 +22,14 @@
 // rename after successful close. Existing output is intact on failure; a new
 // inode is installed with owner-only permissions (does not preserve metadata).
 // Atomic visibility is not a promise of durability after power loss.
+// file_atomic_open(path) stages streaming output in the destination directory
+// and returns a positive write handle, or 0. Use a directory whose entries
+// cannot be modified by untrusted processes. Write chunks with file_put.
+// file_atomic_commit(handle) consumes the staged handle and replaces the final
+// entry only after a successful close; a prior write error prevents replacement.
+// file_close aborts a staged handle instead. This is POSIX only, creates a new
+// owner-only file, and does not guarantee durability after power loss. Normal
+// exit cleans abandoned stages; abrupt termination can leave a sibling temp.
 
 // Read entire file as string; returns an empty string on failure.
 func read_file(path: string) : string {

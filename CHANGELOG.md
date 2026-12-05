@@ -6,6 +6,19 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.11.0] — 2026-12-05
+
+### Added
+
+- Aevix Join combines large TSV tables by key using a pinned parser and atomic output. The million-row acceptance test compares bytes against Python.
+- Schema-driven command-line argument parsing, checked i64 arithmetic, additional fixed-width conversions, and POSIX staged streaming output.
+
+### Fixed
+
+- Lower compatible mixed-width integer comparisons without invalid LLVM IR.
+- Bound HTTP registry responses, archive extraction and request times; failed downloads leave the previous package and its pins in place.
+- Point JSON import errors at the actual importing file and position, including nested imports.
+
 ## [0.10.0] — 2026-12-05
 
 ### Added

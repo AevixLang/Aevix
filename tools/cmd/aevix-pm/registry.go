@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 )
 
 // defaultRegistryDir is where publish refuses to bypass explicit flags.
@@ -242,6 +244,10 @@ func packTarball(src, dst string) error {
 // unpackTarball extracts a gzip tarball at src into dst and validates path
 // traversal.
 func unpackTarball(src, dst string) error {
+	return unpackBoundedTarball(src, dst, registryExpandedLimit)
+}
+
+func unpackBoundedTarball(src, dst string, limit int64) error {
 	f, err := os.Open(src)
 	if err != nil {
 		return err
@@ -252,17 +258,24 @@ func unpackTarball(src, dst string) error {
 		return err
 	}
 	defer gr.Close()
-	tr := tar.NewReader(gr)
+	expanded := &io.LimitedReader{R: gr, N: limit + 1}
+	tr := tar.NewReader(expanded)
 	if err := os.MkdirAll(dst, 0o755); err != nil {
 		return err
 	}
-	for {
+	for entries := 0; ; entries++ {
 		hdr, err := tr.Next()
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
 			return err
+		}
+		if entries == registryEntryLimit {
+			return fmt.Errorf("package archive exceeds %d entries", registryEntryLimit)
+		}
+		if hdr.Size >= expanded.N {
+			return fmt.Errorf("expanded package exceeds %d bytes", limit)
 		}
 		name := filepath.Clean(hdr.Name)
 		if name == "" {
@@ -288,11 +301,22 @@ func unpackTarball(src, dst string) error {
 		if err != nil {
 			return err
 		}
-		if _, err := io.Copy(out, tr); err != nil {
-			out.Close()
-			return err
+		_, writeErr := io.Copy(out, tr)
+		closeErr := out.Close()
+		if writeErr != nil {
+			return writeErr
 		}
-		out.Close()
+		if closeErr != nil {
+			return closeErr
+		}
+	}
+	// Reading to the end checks the gzip trailer, while the same limit
+	// also bounds any expanded bytes following the tar end marker.
+	if _, err := io.Copy(io.Discard, expanded); err != nil {
+		return fmt.Errorf("finish gzip archive: %w", err)
+	}
+	if expanded.N == 0 {
+		return fmt.Errorf("expanded package exceeds %d bytes", limit)
 	}
 	return nil
 }
@@ -481,50 +505,96 @@ func isHTTPUrl(s string) bool {
 	return strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://")
 }
 
+const (
+	registryIndexLimit    = 1 << 20
+	registryDownloadLimit = 32 << 20
+	registryExpandedLimit = 256 << 20
+	registryEntryLimit    = 30000
+	registryTimeout       = 30 * time.Second
+)
+
+var registryHTTPClient = func() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.MaxResponseHeaderBytes = 1 << 20
+	return &http.Client{Transport: transport, Timeout: registryTimeout}
+}()
+
+func registryResponse(client *http.Client, url, resource string, limit int64) (*http.Response, error) {
+	resp, err := client.Get(url)
+	if err != nil {
+		return nil, fmt.Errorf("request registry %s: %w", resource, err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
+		return nil, fmt.Errorf("registry %s: %s", resource, resp.Status)
+	}
+	if resp.ContentLength > limit {
+		resp.Body.Close()
+		return nil, fmt.Errorf("registry %s exceeds %d bytes", resource, limit)
+	}
+	return resp, nil
+}
+
+func copyRegistryBody(dst io.Writer, src io.Reader, resource string, limit int64) error {
+	n, err := io.Copy(dst, io.LimitReader(src, limit+1))
+	if err != nil {
+		return fmt.Errorf("read registry %s: %w", resource, err)
+	}
+	if n > limit {
+		return fmt.Errorf("registry %s exceeds %d bytes", resource, limit)
+	}
+	return nil
+}
+
 func httpRegistryIndex(reg, name string) (map[string]any, error) {
 	url := strings.TrimRight(reg, "/") + "/packages/" + name
-	resp, err := http.Get(url)
+	resp, err := registryResponse(registryHTTPClient, url, "index", registryIndexLimit)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("http %d: %s", resp.StatusCode, resp.Status)
+	var data bytes.Buffer
+	if err := copyRegistryBody(&data, resp.Body, "index", registryIndexLimit); err != nil {
+		return nil, err
 	}
 	var out map[string]any
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return nil, err
+	if err := json.Unmarshal(data.Bytes(), &out); err != nil {
+		return nil, fmt.Errorf("decode registry index: %w", err)
 	}
 	return out, nil
 }
 
 func httpFetchTarball(reg, name, version, target string) error {
 	url := strings.TrimRight(reg, "/") + "/packages/" + name + "/versions/" + version
-	resp, err := http.Get(url)
+	return fetchRegistryTarball(registryHTTPClient, url, target, registryDownloadLimit)
+}
+
+func fetchRegistryTarball(client *http.Client, url, target string, limit int64) error {
+	resp, err := registryResponse(client, url, "archive", limit)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("http %d: %s", resp.StatusCode, resp.Status)
+	parent := filepath.Dir(target)
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return err
 	}
-	os.MkdirAll(filepath.Dir(target+".tmp"), 0o755)
-	tmp := target + ".tar.gz.tmp"
-	f, err := os.Create(tmp)
+	f, err := os.CreateTemp(parent, ".aevix-download-*.tar.gz")
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(f, resp.Body); err != nil {
-		f.Close()
-		os.Remove(tmp)
-		return err
+	defer os.Remove(f.Name())
+	copyErr := copyRegistryBody(f, resp.Body, "archive", limit)
+	closeErr := f.Close()
+	if copyErr != nil {
+		return copyErr
 	}
-	f.Close()
-	if err := unpackTarball(tmp, target); err != nil {
-		os.Remove(tmp)
-		return err
+	if closeErr != nil {
+		return closeErr
 	}
-	os.Remove(tmp)
+	if err := unpackTarball(f.Name(), target); err != nil {
+		return fmt.Errorf("unpack registry archive: %w", err)
+	}
 	return nil
 }
 

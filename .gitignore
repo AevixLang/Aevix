@@ -43,6 +43,8 @@ AGENTS.md
 *.json
 ast.json
 /examples/*
+!/examples/table-format/
+!/examples/aevix-join/
 !/examples/quick_start.aev
 !/examples/range_match.aev
 
