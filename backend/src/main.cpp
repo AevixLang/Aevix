@@ -6,24 +6,23 @@
 // ============================================================================
 #include "json_reader.hpp"
 #include "codegen.hpp"
+#include "native_signatures.hpp"
 #include <iostream>
 #include <stdexcept>
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::cerr << "Usage: aevix-backend <ast.json> [source.aev]" << std::endl;
+        std::cerr << "Usage: aevix-backend <ast.json> [source.aev] [--native-signatures <path>]" << std::endl;
         return 1;
     }
 
-    // Step 1: Parse AST from JSON
-    Program program = parse_json(argv[1]);
-
     try {
-        // Step 2: Generate LLVM IR
+        const auto args = aevix::parse_native_driver_args(argc, argv);
+        const auto signatures = aevix::read_native_signatures(args.signatures);
+        Program program = parse_json(argv[1]);
         CodeGenerator generator;
-        if (argc >= 3)
-            generator.set_file(argv[2]);
-        generator.generate_program(program);
+        if (!args.source.empty()) generator.set_file(args.source);
+        generator.generate_program(program, signatures);
         generator.finalize();
     } catch (const std::runtime_error& e) {
         std::cerr << "❌ Codegen error: " << e.what() << std::endl;

@@ -1,5 +1,6 @@
 #pragma once
 #include "json_reader.hpp"
+#include "native_signatures.hpp"
 #include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
@@ -19,6 +20,7 @@ private:
     llvm::BasicBlock* main_entry_block;
     llvm::Function* oob_func;
     std::map<std::string, llvm::Function*> functions;
+    std::set<std::string> native_functions_;
     std::vector<std::map<std::string, llvm::Value*>> named_values;
     std::vector<std::map<std::string, llvm::Type*>> named_types;
     // Semantic type names for variables (e.g. "int", "i64", "u8", "Color").
@@ -268,7 +270,8 @@ public:
     // points at the "input.aev" placeholder.
     void set_file(const std::string& f) { current_file = f; }
 
-    void generate_program(const Program& program);
+    void generate_program(const Program& program,
+                          const aevix::NativeSignatures& native = {});
     llvm::Value* generate_expr(const std::shared_ptr<Expr>& expr);
     llvm::Value* generate_icmp(const std::string& op, llvm::Value* left, llvm::Value* right);
     llvm::Value* generate_icmp(const std::string& op, llvm::Value* left, llvm::Value* right, bool is_unsigned);

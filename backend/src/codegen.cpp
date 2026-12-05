@@ -2362,6 +2362,22 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
         auto it = functions.find(call->callee);
         if (it == functions.end()) error("Unknown function: " + call->callee);
         llvm::Function* func = it->second;
+        if (native_functions_.count(call->callee)) {
+            if (call->args.size() != func->arg_size())
+                error("wrong number of arguments for native function '" + call->callee + "'");
+            std::vector<llvm::Value*> arguments;
+            for (size_t i = 0; i < call->args.size(); ++i) {
+                auto* value = generate_expr(call->args[i]);
+                if (!value || value->getType() != func->getArg(i)->getType()) {
+                    error("native function '" + call->callee + "' argument " +
+                          std::to_string(i + 1) + " has the wrong scalar type");
+                }
+                arguments.push_back(value);
+            }
+            auto* result = builder->CreateCall(func, arguments);
+            if (func->getReturnType()->isVoidTy()) return nullptr;
+            return result;
+        }
         std::vector<llvm::Value*> args;
         auto callee_params_it = func_params_.find(call->callee);
         for (std::size_t i = 0; i < call->args.size(); ++i) {
@@ -3786,7 +3802,8 @@ void CodeGenerator::finalize() {
     module->print(llvm::outs(), nullptr);
 }
 
-void CodeGenerator::generate_program(const Program& program) {
+void CodeGenerator::generate_program(const Program& program,
+                                     const aevix::NativeSignatures& native) {
     // Pass 1: register struct types and enum names (needed before function signatures)
     for (const auto& stmt : program.body) {
         if (stmt->kind == Stmt::Kind::StructDecl && stmt->struct_decl) register_struct(*stmt->struct_decl);
@@ -3796,6 +3813,24 @@ void CodeGenerator::generate_program(const Program& program) {
     }
     for (const auto& stmt : program.body) {
         if (stmt->kind == Stmt::Kind::FuncDecl && stmt->func_decl) declare_func(*stmt->func_decl);
+    }
+    for (const auto& declaration : native) {
+        const auto& name = declaration.first;
+        const auto& signature = declaration.second;
+        if (module->getNamedValue(name) || struct_types.count(name) || enum_variants_.count(name) ||
+            aevix::reserved_native_symbol(name)) {
+            error("native symbol '" + name + "' conflicts with an existing declaration");
+        }
+        std::vector<llvm::Type*> parameters;
+        for (const auto& param : signature.params) parameters.push_back(llvm_type_from_name(param));
+        auto* result = signature.result.empty() ? builder->getVoidTy()
+                                               : llvm_type_from_name(signature.result);
+        auto* type = llvm::FunctionType::get(result, parameters, false);
+        auto* func = llvm::Function::Create(type, llvm::Function::ExternalLinkage, name, module.get());
+        func->setCallingConv(llvm::CallingConv::C);
+        functions.emplace(name, func);
+        return_type_names_.emplace(name, signature.result);
+        native_functions_.insert(name);
     }
     builder->SetInsertPoint(main_entry_block);
     // Persist argc/argv for argc()/arg() anywhere in the program.

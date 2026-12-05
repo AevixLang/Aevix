@@ -8,6 +8,7 @@
 #include "json_reader.hpp"
 #include "diagnostic.hpp"
 #include "conversions.hpp"
+#include "native_signatures.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -147,7 +148,8 @@ static bool unbox_int_literal(Expr* e, unsigned long long& v, bool& negated) {
 
 class Checker {
 public:
-    explicit Checker(Program& program) : program_(program) {}
+    explicit Checker(Program& program, const aevix::NativeSignatures& signatures)
+        : program_(program), native_signatures_(signatures) {}
 
     bool run();
     void set_file(const std::string& f) {
@@ -162,6 +164,7 @@ public:
 
 private:
     Program& program_;
+    const aevix::NativeSignatures& native_signatures_;
     DiagnosticCollector diags_;
     std::string current_file_;
     std::string fallback_file_ = "input.aev";
@@ -687,8 +690,14 @@ std::string Checker::infer(Expr* e) {
         }
         return elem + "[]";
     }
-    if (auto* c = dynamic_cast<Call*>(e))
-        return check_call(c);
+    if (auto* c = dynamic_cast<Call*>(e)) {
+        auto result = check_call(c);
+        if (result.empty() && native_signatures_.count(c->callee)) {
+            error("void native function '" + c->callee + "' cannot be used as a value",
+                  c->line, c->col);
+        }
+        return result;
+    }
     error("could not determine expression type", e->line, e->col);
     return "";
 }
@@ -880,6 +889,27 @@ void Checker::check_struct_lit(StructLiteral* sl) {
 }
 
 std::string Checker::check_call(Call* c) {
+    if (auto native = native_signatures_.find(c->callee); native != native_signatures_.end()) {
+        const auto& signature = native->second;
+        if (signature.params.size() != c->args.size()) {
+            error("wrong number of arguments for native function '" + c->callee + "'",
+                  c->line, c->col);
+            return signature.result;
+        }
+        for (size_t i = 0; i < signature.params.size(); ++i) {
+            auto* argument = c->args[i].get();
+            const auto& expected = signature.params[i];
+            const std::string actual = infer(argument);
+            if (aevix::canonical_native_scalar(actual) != expected) {
+                error("native function '" + c->callee + "' argument " + std::to_string(i + 1) +
+                      " must be " + expected + " (use an explicit conversion)",
+                      argument->line, argument->col);
+            } else {
+                constant_fits(expected, argument);
+            }
+        }
+        return signature.result;
+    }
     // Explicit conversions are builtins: any numeric may be converted, and a
     // constant argument is range-checked against the target type.
     if (is_conversion(c->callee)) {
@@ -1333,7 +1363,7 @@ void Checker::check_stmt(Stmt& s) {
         break;
     }
     case Stmt::Kind::CallStmt:
-        infer(s.call_stmt.get());
+        if (s.call_stmt) check_call(s.call_stmt.get());
         break;
     case Stmt::Kind::StructDecl:
         break; // collected in pass 1
@@ -1393,6 +1423,12 @@ bool Checker::check_func_placement(const Stmt& s, bool top_level) {
 }
 
 bool Checker::run() {
+    for (const auto& declaration : native_signatures_) {
+        const auto& name = declaration.first;
+        if (builtins().count(name) || is_conversion(name)) {
+            error("native symbol '" + name + "' conflicts with a builtin", 0, 0);
+        }
+    }
     for (size_t i = 0; i < program_.body.size(); ++i) {
         current_file_ = source_for(i);
         if (!check_func_placement(*program_.body[i], true)) {
@@ -1403,8 +1439,17 @@ bool Checker::run() {
     for (size_t i = 0; i < program_.body.size(); ++i) {
         current_file_ = source_for(i);
         auto& s = program_.body[i];
+        auto check_native_collision = [&](const std::string& name, const char* kind) {
+            if (native_signatures_.count(name)) {
+                error("native symbol '" + name + "' conflicts with " + kind, s->line, s->col);
+            }
+        };
         switch (s->kind) {
+        case Stmt::Kind::Let:
+            check_native_collision(s->let.name, "a global binding");
+            break;
         case Stmt::Kind::FuncDecl:
+            check_native_collision(s->func_decl->name, "an Aevix function");
             for (const Param& p : s->func_decl->params)
                 if (p.is_ref && is_slice(p.var_type))
                     error("open array parameters cannot be passed by reference", s->line, s->col);
@@ -1421,6 +1466,7 @@ bool Checker::run() {
             }
             break;
         case Stmt::Kind::StructDecl:
+            check_native_collision(s->struct_decl->name, "an Aevix struct");
             {
                 auto result = structs_.emplace(s->struct_decl->name,
                             SemaStruct{s->struct_decl->fields, s->line, s->col});
@@ -1436,6 +1482,7 @@ bool Checker::run() {
         case Stmt::Kind::EnumDecl: {
             if (!s->enum_decl) break;
             const EnumDecl* e = s->enum_decl.get();
+            check_native_collision(e->name, "an Aevix enum");
             if (!enums_.emplace(e->name, e->variants).second) {
                 error("redeclaration of enum '" + e->name + "'", s->line, s->col);
                 break;
@@ -1488,14 +1535,29 @@ static std::vector<std::string> read_sources(const std::string& ast_path, size_t
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::cerr << "usage: aevix-sema <ast.json> [source.aev] [--json-diagnostics]\n";
+        std::cerr << "usage: aevix-sema <ast.json> [source.aev] "
+                     "[--json-diagnostics] [--native-signatures <path>]\n";
         return 2;
     }
-    Program program = parse_json(argv[1]); // exits on parse/schema failure
-    Checker checker(program);
-    checker.set_sources(read_sources(argv[1], program.body.size()));
-    checker.set_machine_output(argc >= 4 && std::string(argv[3]) == "--json-diagnostics");
-    if (argc >= 3)
-        checker.set_file(argv[2]);
-    return checker.run() ? 0 : 1;
+    bool machine_output = false;
+    try {
+        const auto args = aevix::parse_native_driver_args(argc, argv, true);
+        machine_output = args.json_diagnostics;
+        const auto signatures = aevix::read_native_signatures(args.signatures);
+        Program program = parse_json(argv[1]); // exits on parse/schema failure
+        Checker checker(program, signatures);
+        checker.set_sources(read_sources(argv[1], program.body.size()));
+        checker.set_machine_output(machine_output);
+        if (!args.source.empty()) checker.set_file(args.source);
+        return checker.run() ? 0 : 1;
+    } catch (const std::exception& e) {
+        if (machine_output) {
+            const json diagnostic = {{"severity", "error"}, {"message", e.what()}};
+            const json report = {{"diagnostics", json::array({diagnostic})}};
+            std::cerr << report.dump(-1, ' ', false, json::error_handler_t::replace) << '\n';
+        } else {
+            std::cerr << "error: " << e.what() << '\n';
+        }
+        return 1;
+    }
 }
