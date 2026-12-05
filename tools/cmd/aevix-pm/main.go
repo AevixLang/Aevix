@@ -117,7 +117,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "  add <name> --path <dir>  Add a local path dependency and update the lock")
 	fmt.Fprintln(os.Stderr, "  add <name> --git <url>   Add a git dependency, newest tag in range")
 	fmt.Fprintln(os.Stderr, "  remove <name>            Remove a dependency and update the lock")
-	fmt.Fprintln(os.Stderr, "  update [name]            Re-resolve deps to match the manifest")
+	fmt.Fprintln(os.Stderr, "  update [name] [--dry-run] Re-resolve deps or preview without changing the project")
 	fmt.Fprintln(os.Stderr, "  list                     List declared dependencies")
 	fmt.Fprintln(os.Stderr, "  install [--locked] [--offline]  Materialize dependencies pinned in aevix.lock")
 	fmt.Fprintln(os.Stderr, "  vendor                   Copy dependencies into lib/vendor/")
@@ -1157,16 +1157,9 @@ func cmdUpdate(args []string) error {
 	if err != nil {
 		return fmt.Errorf("cannot read %s: %w", manifestName, err)
 	}
-	var only string
-	for i := 0; i < len(args); i++ {
-		if args[i] == "--name" && i+1 < len(args) {
-			only = args[i+1]
-			i++
-		} else if !strings.HasPrefix(args[i], "--") {
-			only = args[i]
-		} else {
-			return fmt.Errorf("unknown option %s", args[i])
-		}
+	only, preview, err := updateArgs(args)
+	if err != nil {
+		return err
 	}
 	if only != "" {
 		d, ok := m.Deps[only]
@@ -1176,6 +1169,9 @@ func cmdUpdate(args []string) error {
 		if d.Registry != "" {
 			return fmt.Errorf("updating registry dependency %s is not supported; use add with --registry to select a new version", only)
 		}
+	}
+	if preview {
+		return previewUpdate(root, m, only, os.Stdout)
 	}
 	// Re-materialize selected Git dependencies; refresh selected local paths
 	// from their tags. Registry pins stay unchanged.
@@ -1193,21 +1189,9 @@ func cmdUpdate(args []string) error {
 		if d.Git == "" {
 			continue
 		}
-		ref := d.Rev
-		if ref == "" {
-			tags := remoteTagVersions(d.Git)
-			if len(tags) == 0 {
-				return fmt.Errorf("no semver tags found in %s", d.Git)
-			}
-			best, ok := PickNewest(tags, parseRange(d.Version))
-			if !ok {
-				return fmt.Errorf("no tag of %s satisfies %q", name, d.Version)
-			}
-			tag, err := remoteTagForVersion(d.Git, best)
-			if err != nil {
-				return err
-			}
-			ref = tag
+		ref, err := gitUpdateRef(name, d)
+		if err != nil {
+			return err
 		}
 		if err := cloneGit(d.Git, filepath.Join(root, "lib", name), ref); err != nil {
 			return fmt.Errorf("update %s: %w", name, err)

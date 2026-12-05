@@ -81,7 +81,10 @@ func gitRevParse(dir, rev string) string {
 
 // cloneGit materializes url at target, checking out rev when given.
 func resolveGitLock(root, name string, d Dep) (LockDep, error) {
-	target := filepath.Join(root, "lib", name)
+	return resolveGitLockAt(filepath.Join(root, "lib", name), name, d)
+}
+
+func resolveGitLockAt(target, name string, d Dep) (LockDep, error) {
 	rel := filepath.ToSlash(filepath.Join("lib", name))
 
 	rangeStr := d.Version
