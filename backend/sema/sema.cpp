@@ -258,6 +258,7 @@ private:
             {"file_open", "int"}, {"file_create", "int"}, {"file_next", "string"},
             {"file_status", "int"}, {"file_close", "bool"}, {"file_put", "bool"},
             {"file_stdin", "int"}, {"stdout_put", "bool"}, {"file_replace", "bool"},
+            {"file_atomic_open", "int"}, {"file_atomic_commit", "bool"},
             {"file_contents", "string"},
             {"stderr_line", "bool"},
             {"to_str", "string"},
@@ -875,9 +876,11 @@ std::string Checker::check_call(Call* c) {
         if (name == "file_open" || name == "file_create" || name == "file_next" ||
             name == "file_status" || name == "file_close" || name == "file_put" ||
             name == "stderr_line" || name == "stdout_put" || name == "file_replace" ||
-            name == "file_contents") {
+            name == "file_contents" || name == "file_atomic_open" ||
+            name == "file_atomic_commit") {
             bool first_string = name == "file_open" || name == "file_create" ||
-                                name == "stderr_line" || name == "stdout_put" || name == "file_replace";
+                                name == "stderr_line" || name == "stdout_put" ||
+                                name == "file_replace" || name == "file_atomic_open";
             bool two_args = name == "file_next" || name == "file_put" ||
                             name == "file_replace" || name == "file_contents";
             if (c->args.size() != (two_args ? 2 : 1)) {
