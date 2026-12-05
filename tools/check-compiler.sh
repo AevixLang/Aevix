@@ -36,6 +36,9 @@ grep -F 'sema stage failed' "$report_dir/invalid.log"
 python3 examples/acceptance/test_projects.py --aevix ./aevix --aevix-pm ./aevix-pm \
     | tee "$report_dir/projects.log"
 
+python3 examples/acceptance/test_join.py --aevix ./aevix --aevix-pm ./aevix-pm \
+    | tee "$report_dir/join-project.log"
+
 python3 examples/acceptance/test_report.py --aevix ./aevix --aevix-pm ./aevix-pm     | tee "$report_dir/report-project.log"
 
 ./aevix selftest -q frontend/tests --junitxml="$report_dir/selftest.xml"
