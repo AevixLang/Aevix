@@ -89,3 +89,31 @@ def test_native_input_cannot_be_overwritten_through_directory_alias(tmp_path):
     assert result.returncode != 0
     assert "would overwrite native link input" in result.stderr
     assert (tmp_path / "native init.o").read_bytes() == original
+
+
+def test_native_signatures_apply_to_project_check_and_run(tmp_path):
+    import json
+
+    (tmp_path / "main.aev").write_text("emit_result(calc_sum(to_i32(2), to_i64(40)));\n")
+    (tmp_path / "calc.c").write_text(
+        "#include <stdint.h>\n"
+        "#include <inttypes.h>\n"
+        "#include <stdio.h>\n"
+        "int64_t calc_sum(int32_t a, int64_t b) { return a + b; }\n"
+        'void emit_result(int64_t value) { printf("%" PRId64 "\\n", value); }\n'
+    )
+    checked(tmp_path, "clang", "-c", "calc.c", "-o", "calc.o")
+    checked(tmp_path, "ar", "rcs", "libcalc.a", "calc.o")
+    (tmp_path / "aevix.toml").write_text(
+        '[package]\nname = "native_calls"\nversion = "1.0.0"\n'
+        '[build]\nlink_files = ["libcalc.a"]\n'
+        '[native]\ncalc_sum = "i64(i32, i64)"\nemit_result = "void(i64)"\n'
+    )
+
+    checked(tmp_path, CLI, "check")
+    report = checked(tmp_path, CLI, "check", "--format", "json")
+    assert json.loads(report.stdout)["diagnostics"] == []
+    assert checked(tmp_path, CLI, "run").stdout == "42\n"
+    separate = command(tmp_path, CLI, "check", "main.aev", "--format", "json")
+    assert separate.returncode != 0
+    assert json.loads(separate.stdout)["diagnostics"]
