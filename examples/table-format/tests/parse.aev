@@ -1,0 +1,17 @@
+import "../parse.aev" as table;
+let a = table.tsv_record("ключ\t\tvalue\t", 4, 16);
+let b = table.tsv_record("one\ttwo", 3, 10);
+let c = table.tsv_record("one\ttwo\tthree", 2, 10);
+let d = table.tsv_record("one\ttoo-long", 2, 4);
+let e = table.tsv_record("one\ttwo\r", 2, 5);
+let f = table.tsv_record("", 1, 10);
+let g = table.tsv_record("value", 0, 10);
+if (a.code != 0 || a.cells[0] != "ключ" || a.cells[1] != "" ||
+    a.cells[2] != "value" || a.cells[3] != "" ||
+    b.code != 5 || b.column != 3 || b.byte_offset != 7 ||
+    c.code != 4 || c.column != 3 || c.byte_offset != 7 ||
+    d.code != 6 || d.column != 2 || d.byte_offset != 8 ||
+    e.code != 3 || e.column != 2 || e.byte_offset != 7 ||
+    f.code != 0 || f.cells[0] != "" || g.code != 1) {
+    exit(1);
+}
