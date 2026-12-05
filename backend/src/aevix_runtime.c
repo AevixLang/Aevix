@@ -40,6 +40,7 @@ _Static_assert(sizeof(arena_chunk) <= ARENA_ALIGN, "arena header exceeds its ali
 typedef struct arena_frame {
     arena_chunk* chunk;
     size_t off;
+    int64_t identity;
 } arena_frame;
 
 static arena_chunk* cur_chunk = NULL;
@@ -47,6 +48,7 @@ static size_t cur_off = 0;
 
 static arena_frame frames[ARENA_MAX_EPOCHS];
 static size_t frame_depth = 0;
+static int64_t last_epoch_identity = 0;
 
 #if defined(_WIN32)
 /* VirtualAlloc commits eagerly; Windows does not overcommit, so the arena is
@@ -130,9 +132,10 @@ void* __aevix_alloc(int32_t bytes) {
 
 int32_t __aevix_epoch_begin(void) {
     if (cur_chunk == NULL) ensure_capacity(ARENA_CHUNK);
-    if (frame_depth >= ARENA_MAX_EPOCHS) arena_oom();
+    if (frame_depth >= ARENA_MAX_EPOCHS || last_epoch_identity == INT64_MAX) arena_oom();
     frames[frame_depth].chunk = cur_chunk;
     frames[frame_depth].off = cur_off;
+    frames[frame_depth].identity = ++last_epoch_identity;
     return (int32_t)++frame_depth;
 }
 
@@ -146,6 +149,12 @@ void __aevix_epoch_end(int32_t saved) {
         release_chunk(discarded);
     }
     cur_off = frame.off;
+}
+
+/* A backing allocation belongs to a particular frame, not its reused depth.
+ * Zero is reserved for allocations outside explicit epochs. */
+int64_t __aevix_arena_epoch_id(void) {
+    return frame_depth == 0 ? 0 : frames[frame_depth - 1].identity;
 }
 
 /* Content equality for string slices: returns 1 if both slices hold the same

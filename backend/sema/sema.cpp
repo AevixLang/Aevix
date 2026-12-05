@@ -300,6 +300,7 @@ private:
         static const std::map<std::string, std::string> m = {
             {"len",    "int"},
             {"argc",   "int"},
+            {"arena_epoch_id", "i64"},
             {"arg",    "string"},
             {"read",   "string"},
             {"write",  "bool"},
@@ -982,7 +983,8 @@ std::string Checker::check_call(Call* c) {
         }
         if (name == "len" && c->args.size() != 1)
             error("len() expects one argument", c->line, c->col);
-        else if ((name == "argc" || name == "input" || name == "file_stdin") && c->args.size() != 0)
+        else if ((name == "argc" || name == "input" || name == "file_stdin" ||
+                  name == "arena_epoch_id") && c->args.size() != 0)
             error(name + "() expects no arguments", c->line, c->col);
         else if (name == "arg" && c->args.size() != 1)
             error("arg() expects one argument", c->line, c->col);

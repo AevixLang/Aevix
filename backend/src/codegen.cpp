@@ -1029,6 +1029,7 @@ std::string CodeGenerator::expr_type_name(const std::shared_ptr<Expr>& e) {
             return std::string(fixed);
         static const std::map<std::string, std::string> builtin_returns = {
             {"len", "int"}, {"argc", "int"}, {"arg", "string"}, {"read", "string"},
+            {"arena_epoch_id", "i64"},
             {"file_open", "int"}, {"file_create", "int"}, {"file_next", "string"},
             {"file_status", "int"}, {"file_close", "bool"}, {"file_put", "bool"},
             {"file_stdin", "int"}, {"stdout_put", "bool"}, {"file_replace", "bool"},
@@ -1732,6 +1733,12 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
                 return builder->CreateExtractValue(av, 1, "len");
             }
             error("len() requires an array variable");
+        }
+
+        if (call->callee == "arena_epoch_id" && call->args.empty()) {
+            auto* signature = llvm::FunctionType::get(builder->getInt64Ty(), {}, false);
+            auto callee = module->getOrInsertFunction("__aevix_arena_epoch_id", signature);
+            return builder->CreateCall(callee);
         }
 
         // argc() -> int (arguments after the program name)
