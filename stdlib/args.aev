@@ -1,13 +1,13 @@
 // std:args — bounded, schema-driven long options for command-line programs.
 
 struct CliArguments {
-    code: int;
-    index: int;
-    token: string;
-    positional_count: int;
-    positionals: string[];
-    option_values: string[];
-    seen: bool[];
+    code: int,
+    index: int,
+    token: string,
+    positional_count: int,
+    positionals: string[],
+    option_values: string[],
+    seen: bool[]
 }
 
 func parse_args(names: string[], takes_value: bool[]) : CliArguments {
