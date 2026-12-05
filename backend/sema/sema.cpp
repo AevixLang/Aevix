@@ -150,7 +150,12 @@ public:
     explicit Checker(Program& program) : program_(program) {}
 
     bool run();
-    void set_file(const std::string& f) { fallback_file_ = f; }
+    void set_file(const std::string& f) {
+        fallback_file_ = f;
+        std::error_code ec;
+        auto canonical = std::filesystem::canonical(f, ec);
+        if (!ec) canonical_fallback_ = canonical.string();
+    }
     void set_sources(std::vector<std::string> sources) { sources_ = std::move(sources); }
     void set_machine_output(bool enabled) { machine_output_ = enabled; }
     const DiagnosticCollector& diagnostics() const { return diags_; }
@@ -160,11 +165,20 @@ private:
     DiagnosticCollector diags_;
     std::string current_file_;
     std::string fallback_file_ = "input.aev";
+    std::string canonical_fallback_;
     std::vector<std::string> sources_;
     bool machine_output_ = false;
 
     const std::string& source_for(size_t index) const {
-        return index < sources_.size() ? sources_[index] : fallback_file_;
+        if (index >= sources_.size()) return fallback_file_;
+        const auto& original = sources_[index];
+        // Preserve the entry path spelling already used by the caller, but
+        // never apply it to a subtree originating in an imported file.
+        if (original == canonical_fallback_ &&
+            (!machine_output_ || std::filesystem::path(fallback_file_).is_absolute())) {
+            return fallback_file_;
+        }
+        return original;
     }
 
     void emit_diagnostics() const {

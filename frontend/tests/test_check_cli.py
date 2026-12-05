@@ -152,7 +152,7 @@ def test_unattributed_sema_ast_does_not_invent_coordinates(tmp_path):
         text=True, capture_output=True, timeout=30,
     )
     assert frontend.returncode == 0, (frontend.stdout, frontend.stderr)
-    assert json.loads(out.read_text())["schemaVersion"] == 6
+    assert set(json.loads(out.read_text())) == {"schemaVersion", "type", "body"}
     sidecar = tmp_path / "program.json.sources.json"
     assert json.loads(sidecar.read_text())["sources"] == [str(entry.resolve())]
 
