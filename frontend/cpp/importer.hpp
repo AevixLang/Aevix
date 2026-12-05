@@ -16,6 +16,13 @@ namespace aevix {
 class ImportError : public std::runtime_error {
 public:
     using std::runtime_error::runtime_error;
+
+    ImportError(const std::string& message, const std::string& source, int line, int column)
+        : std::runtime_error(message), source(source), line(line), column(column) {}
+
+    std::string source;
+    int line = 0;
+    int column = 0;
 };
 
 // ============================================================================
@@ -290,25 +297,31 @@ private:
 
         for (auto& s : prog.body) {
             if (auto* imp = std::get_if<Import>(&s->node)) {
-                std::string sub = resolve_import(imp->spec, dir, real);
-                std::string sub_real = std::filesystem::canonical(sub).string();
-                if (imp->alias.empty()) {
-                    if (loaded.count(sub_real)) continue;
-                    std::vector<StmtPtr> decls = visit(sub, stack, loaded, origins, checked, false);
-                    loaded.insert(sub_real);
-                    for (auto& d : decls) {
-                        check_name_conflict(d, sub_real, origins, checked);
-                        own.push_back(d);
+                try {
+                    std::string sub = resolve_import(imp->spec, dir, real);
+                    std::string sub_real = std::filesystem::canonical(sub).string();
+                    if (imp->alias.empty()) {
+                        if (loaded.count(sub_real)) continue;
+                        std::vector<StmtPtr> decls = visit(sub, stack, loaded, origins, checked, false);
+                        loaded.insert(sub_real);
+                        for (auto& d : decls) {
+                            check_name_conflict(d, sub_real, origins, checked);
+                            own.push_back(d);
+                        }
+                    } else {
+                        std::vector<StmtPtr> decls = visit(sub, stack, loaded, origins, checked, false);
+                        std::unordered_map<std::string, std::string> exported;
+                        prefix_module(decls, imp->alias, exported);
+                        nsmap[imp->alias] = exported;
+                        for (auto& d : decls) {
+                            check_name_conflict(d, sub_real, origins, checked);
+                            own.push_back(d);
+                        }
                     }
-                } else {
-                    std::vector<StmtPtr> decls = visit(sub, stack, loaded, origins, checked, false);
-                    std::unordered_map<std::string, std::string> exported;
-                    prefix_module(decls, imp->alias, exported);
-                    nsmap[imp->alias] = exported;
-                    for (auto& d : decls) {
-                        check_name_conflict(d, sub_real, origins, checked);
-                        own.push_back(d);
-                    }
+                } catch (const ImportError& error) {
+                    // A nested import already identifies the actual failing edge.
+                    if (!error.source.empty()) throw;
+                    throw ImportError(error.what(), real, s->line, s->col);
                 }
             } else if (is_decl_stmt(s)) {
                 // Imported declarations are checked by the caller after any
@@ -373,7 +386,7 @@ private:
         for (auto& s : body) {
             if (std::holds_alternative<Import>(s->node)) {
                 throw ImportError("import is only allowed at the top level of a file: '" +
-                    std::filesystem::path(file).filename().string() + "'");
+                    std::filesystem::path(file).filename().string() + "'", file, s->line, s->col);
             }
         }
     }
