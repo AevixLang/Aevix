@@ -17,6 +17,20 @@ public:
         return os.str();
     }
 
+    // This companion file keeps source paths out of the stable AST schema.
+    // Once imports are flattened, each top-level subtree still belongs to
+    // one original file; its descendants keep their original byte positions.
+    static std::string sources_json(const Program& prog) {
+        std::ostringstream os;
+        os << "{\"version\": 1, \"sources\": [";
+        for (size_t i = 0; i < prog.sources.size(); ++i) {
+            if (i != 0) os << ", ";
+            os << "\"" << escape(prog.sources[i]) << "\"";
+        }
+        os << "]}\n";
+        return os.str();
+    }
+
 private:
     static constexpr int SCHEMA_VERSION = 6;
 

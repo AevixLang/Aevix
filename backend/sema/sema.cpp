@@ -1,7 +1,7 @@
 // ============================================================
 // Aevix Sema — single source of truth for static checks.
 //
-// Consumes the frontend's ast.json (schema v1) and enforces the
+// Consumes the frontend's ast.json (schema v6) and enforces the
 // type/scoping rules of the memory model before codegen runs.
 // Exit code: 0 on success, 1 when any diagnostic was emitted.
 // ============================================================
@@ -9,6 +9,8 @@
 #include "diagnostic.hpp"
 #include "conversions.hpp"
 
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <set>
@@ -148,13 +150,43 @@ public:
     explicit Checker(Program& program) : program_(program) {}
 
     bool run();
-    void set_file(const std::string& f) { current_file_ = f; }
+    void set_file(const std::string& f) { fallback_file_ = f; }
+    void set_sources(std::vector<std::string> sources) { sources_ = std::move(sources); }
+    void set_machine_output(bool enabled) { machine_output_ = enabled; }
     const DiagnosticCollector& diagnostics() const { return diags_; }
 
 private:
     Program& program_;
     DiagnosticCollector diags_;
-    std::string current_file_ = "input.aev";
+    std::string current_file_;
+    std::string fallback_file_ = "input.aev";
+    std::vector<std::string> sources_;
+    bool machine_output_ = false;
+
+    const std::string& source_for(size_t index) const {
+        return index < sources_.size() ? sources_[index] : fallback_file_;
+    }
+
+    void emit_diagnostics() const {
+        if (!machine_output_) {
+            diags_.emit();
+            return;
+        }
+        json report = json::object();
+        report["diagnostics"] = json::array();
+        for (const auto& d : diags_.all()) {
+            const char* level = d.level == Diagnostic::Warning ? "warning" :
+                                d.level == Diagnostic::Note ? "note" : "error";
+            json row = {{"severity", level}, {"message", d.message}};
+            if (!sources_.empty() && !d.file.empty() && d.line > 0 && d.col > 0) {
+                row["source"] = d.file;
+                row["line"] = d.line;
+                row["column"] = d.col;
+            }
+            report["diagnostics"].push_back(std::move(row));
+        }
+        std::cerr << report.dump(-1, ' ', false, json::error_handler_t::replace) << '\n';
+    }
 
     std::map<std::string, SemaFn> funcs_;
     std::map<std::string, SemaStruct> structs_;
@@ -1347,11 +1379,16 @@ bool Checker::check_func_placement(const Stmt& s, bool top_level) {
 }
 
 bool Checker::run() {
-    if (!check_func_placement(program_.body, true)) {
-        diags_.emit();
-        return false;
+    for (size_t i = 0; i < program_.body.size(); ++i) {
+        current_file_ = source_for(i);
+        if (!check_func_placement(*program_.body[i], true)) {
+            emit_diagnostics();
+            return false;
+        }
     }
-    for (auto& s : program_.body) {
+    for (size_t i = 0; i < program_.body.size(); ++i) {
+        current_file_ = source_for(i);
+        auto& s = program_.body[i];
         switch (s->kind) {
         case Stmt::Kind::FuncDecl:
             for (const Param& p : s->func_decl->params)
@@ -1407,19 +1444,43 @@ bool Checker::run() {
         }
     }
     scopes_.push_back({});
-    for (auto& s : program_.body) check_stmt(*s);
+    for (size_t i = 0; i < program_.body.size(); ++i) {
+        current_file_ = source_for(i);
+        check_stmt(*program_.body[i]);
+    }
     scopes_.pop_back();
-    diags_.emit();
+    emit_diagnostics();
     return !diags_.has_errors();
+}
+
+// Legacy ASTs can still be checked without a companion file. Reject malformed
+// metadata rather than attaching positions from a partially decoded map.
+static std::vector<std::string> read_sources(const std::string& ast_path, size_t count) {
+    std::ifstream raw(ast_path + ".sources.json");
+    if (!raw) return {};
+    try {
+        const auto data = json::parse(raw);
+        if (!data.is_object() || data.value("version", 0) != 1 ||
+            !data.contains("sources") || !data["sources"].is_array() ||
+            data["sources"].size() != count) return {};
+        auto sources = data["sources"].get<std::vector<std::string>>();
+        for (const auto& source : sources)
+            if (!std::filesystem::path(source).is_absolute()) return {};
+        return sources;
+    } catch (const json::exception&) {
+        return {};
+    }
 }
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::cerr << "usage: aevix-sema <ast.json> [source.aev]\n";
+        std::cerr << "usage: aevix-sema <ast.json> [source.aev] [--json-diagnostics]\n";
         return 2;
     }
     Program program = parse_json(argv[1]); // exits on parse/schema failure
     Checker checker(program);
+    checker.set_sources(read_sources(argv[1], program.body.size()));
+    checker.set_machine_output(argc >= 4 && std::string(argv[3]) == "--json-diagnostics");
     if (argc >= 3)
         checker.set_file(argv[2]);
     return checker.run() ? 0 : 1;

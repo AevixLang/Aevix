@@ -219,6 +219,7 @@ struct Stmt {
 
 struct Program {
     std::vector<StmtPtr> body;
+    std::vector<std::string> sources; // parallel to the resolved top-level body
 };
 
 } // namespace aevix
