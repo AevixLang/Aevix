@@ -1,0 +1,7 @@
+// A lexical POSIX join. The right operand replaces the base if it is absolute.
+func path_join(base: string, right: string) : string {
+    if (len(right) == 0) { return base; }
+    if (len(base) == 0 || startswith(right, "/")) { return right; }
+    if (endswith(base, "/")) { return base + right; }
+    return base + "/" + right;
+}
