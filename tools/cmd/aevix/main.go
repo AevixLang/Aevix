@@ -117,7 +117,7 @@ func joinStrings(s []string, sep string) string {
 // buildProject compiles srcFile into an executable and returns its path.
 // All intermediate artifacts are written under buildDirFor(src); the repo
 // root is never touched. `only` re-runs a single pipeline stage.
-func buildProject(srcFile string, verbose bool, only string, sos bool, profile profileOptions, progress io.Writer, isolated bool) (string, error) {
+func buildProject(srcFile string, verbose bool, only string, sos bool, profile profileOptions, progress io.Writer, isolated bool, linkFiles ...string) (string, error) {
 	backendExe := nativeComponent("aevix-backend")
 	semaExe := nativeComponent("aevix-sema")
 
@@ -154,7 +154,7 @@ func buildProject(srcFile string, verbose bool, only string, sos bool, profile p
 		progOut += ".exe"
 	}
 
-	stages := makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe, progress, profile)
+	stages := makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe, progress, profile, linkFiles...)
 
 	if _, err := runStages(stages, verbose, only, progress); err != nil {
 		if isolated {
@@ -287,7 +287,7 @@ func bench() {
 
 // makeStages returns the build pipeline stages for a source file.
 // CLI compilation logs go to progress; benchmarks use io.Discard.
-func makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe string, progress io.Writer, profile profileOptions) []stage {
+func makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe string, progress io.Writer, profile profileOptions, linkFiles ...string) []stage {
 	// Optimized IR sits next to the backend output so `aevix clean` removes it.
 	optPath := filepath.Join(filepath.Dir(irPath),
 		strings.TrimSuffix(filepath.Base(irPath), ".ll")+".opt.ll")
@@ -319,7 +319,8 @@ func makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe s
 		}},
 		{"link", func() error {
 			runtimeObj := nativeComponent("runtime.o")
-			args := []string{objPath, runtimeObj, "-lm", "-o", progOut}
+			args := append([]string{objPath, runtimeObj}, linkFiles...)
+			args = append(args, "-lm", "-o", progOut)
 			if !profile.generate {
 				driver, flags, err := nativeLinker()
 				if err != nil {

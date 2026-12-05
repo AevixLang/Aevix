@@ -14,9 +14,10 @@ import (
 const projectManifest = "aevix.toml"
 
 type projectConfig struct {
-	root  string
-	entry string
-	tests []string
+	root      string
+	entry     string
+	tests     []string
+	linkFiles []string
 }
 
 func loadProject(dir string) (projectConfig, error) {
@@ -93,9 +94,9 @@ func parseProjectManifest(data []byte) (projectConfig, error) {
 			if !strings.HasPrefix(value, "\"") || json.Unmarshal([]byte(value), &cfg.entry) != nil || cfg.entry == "" {
 				return cfg, fmt.Errorf("line %d: build.entry must be a double-quoted source path", row)
 			}
-		case "test.files":
+		case "test.files", "build.link_files":
 			if !strings.HasPrefix(value, "[") {
-				return cfg, fmt.Errorf("line %d: test.files must be an array of double-quoted paths", row)
+				return cfg, fmt.Errorf("line %d: %s must be an array of double-quoted paths", row, label)
 			}
 			for !strings.HasSuffix(value, "]") && i+1 < len(lines) {
 				i++
@@ -107,8 +108,14 @@ func parseProjectManifest(data []byte) (projectConfig, error) {
 				inside := strings.TrimSpace(strings.TrimSuffix(value, "]"))
 				value = strings.TrimSuffix(inside, ",") + "]"
 			}
-			if json.Unmarshal([]byte(value), &cfg.tests) != nil {
-				return cfg, fmt.Errorf("line %d: test.files must be an array of double-quoted paths", row)
+			var files []string
+			if json.Unmarshal([]byte(value), &files) != nil {
+				return cfg, fmt.Errorf("line %d: %s must be an array of double-quoted paths", row, label)
+			}
+			if label == "build.link_files" {
+				cfg.linkFiles = files
+			} else {
+				cfg.tests = files
 			}
 		default:
 			return cfg, fmt.Errorf("line %d: unknown project setting %q", row, label)
@@ -152,6 +159,47 @@ func (p projectConfig) resolveSource(path string) (string, error) {
 	return resolved, nil
 }
 
+func (p projectConfig) resolveLinkFiles() ([]string, error) {
+	if len(p.linkFiles) == 0 {
+		return nil, nil
+	}
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		return nil, fmt.Errorf("build.link_files is not supported on %s", runtime.GOOS)
+	}
+	if len(p.linkFiles) > 64 {
+		return nil, fmt.Errorf("build.link_files supports at most 64 inputs")
+	}
+	files := make([]string, 0, len(p.linkFiles))
+	seen := map[string]bool{}
+	for _, entry := range p.linkFiles {
+		ext := filepath.Ext(entry)
+		if !filepath.IsLocal(entry) || (ext != ".o" && ext != ".a") {
+			return nil, fmt.Errorf("native link input %q must be a project-relative .o or .a file", entry)
+		}
+		candidate := filepath.Join(p.root, entry)
+		resolved, err := filepath.EvalSymlinks(candidate)
+		if err != nil {
+			return nil, fmt.Errorf("native link input %q: %w", entry, err)
+		}
+		rel, err := filepath.Rel(p.root, resolved)
+		if err != nil || !filepath.IsLocal(rel) {
+			return nil, fmt.Errorf("native link input %q resolves outside the project", entry)
+		}
+		if info, err := os.Stat(resolved); err != nil || !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("native link input %q must be a regular file", entry)
+		}
+		if seen[resolved] {
+			return nil, fmt.Errorf("duplicate native link input %q", entry)
+		}
+		if err := validateNativeLinkFile(resolved, ext); err != nil {
+			return nil, fmt.Errorf("native link input %q: %w", entry, err)
+		}
+		files = append(files, resolved)
+		seen[resolved] = true
+	}
+	return files, nil
+}
+
 func executeBuild(opts buildOptions) error {
 	if opts.source != "" {
 		if opts.output != "" {
@@ -171,8 +219,12 @@ func executeBuild(opts buildOptions) error {
 	if err != nil {
 		return err
 	}
+	linkFiles, err := project.resolveLinkFiles()
+	if err != nil {
+		return err
+	}
 	workDir = project.root
-	program, err := buildProject(source, opts.verbose, "", opts.sos, opts.profile, os.Stderr, true)
+	program, err := buildProject(source, opts.verbose, "", opts.sos, opts.profile, os.Stderr, true, linkFiles...)
 	if err != nil {
 		return err
 	}
@@ -188,6 +240,15 @@ func executeBuild(opts buildOptions) error {
 	}
 	if strings.EqualFold(filepath.Ext(out), ".aev") || filepath.Base(out) == projectManifest || filepath.Base(out) == "aevix.lock" {
 		return fmt.Errorf("output path %q would overwrite project input", out)
+	}
+	parent, parentErr := filepath.EvalSymlinks(filepath.Dir(out))
+	if len(linkFiles) != 0 && parentErr != nil {
+		return fmt.Errorf("resolve output directory: %w", parentErr)
+	}
+	for _, input := range linkFiles {
+		if filepath.Join(parent, filepath.Base(out)) == input {
+			return fmt.Errorf("output path %q would overwrite native link input", out)
+		}
 	}
 	if err := publishExecutable(program, out); err != nil {
 		return fmt.Errorf("write executable %q: %w", out, err)
@@ -228,6 +289,7 @@ func (p projectConfig) defaultExecutable(mode string) (string, error) {
 
 func executeRun(opts runOptions) error {
 	isolated := opts.source == ""
+	var linkFiles []string
 	if isolated {
 		p, err := loadProject(workDir)
 		if err != nil {
@@ -237,13 +299,17 @@ func executeRun(opts runOptions) error {
 		if err != nil {
 			return err
 		}
+		linkFiles, err = p.resolveLinkFiles()
+		if err != nil {
+			return err
+		}
 		workDir = p.root
 	}
 	var progress io.Writer = io.Discard
 	if opts.verbose {
 		progress = os.Stderr
 	}
-	program, err := buildProject(opts.source, opts.verbose, "", opts.sos, profileOptions{}, progress, isolated)
+	program, err := buildProject(opts.source, opts.verbose, "", opts.sos, profileOptions{}, progress, isolated, linkFiles...)
 	if err != nil {
 		// Do not confuse the compiler subprocess status with an app exit status.
 		return fmt.Errorf("build failed: %v", err)
@@ -275,11 +341,15 @@ func executeProjectTests() error {
 		seen[source] = true
 		sources = append(sources, source)
 	}
+	linkFiles, err := project.resolveLinkFiles()
+	if err != nil {
+		return err
+	}
 	workDir = project.root
 	failures := 0
 	for i, source := range sources {
 		label := project.tests[i]
-		program, err := buildProject(source, false, "", false, profileOptions{}, os.Stderr, true)
+		program, err := buildProject(source, false, "", false, profileOptions{}, os.Stderr, true, linkFiles...)
 		if err == nil {
 			cmd := exec.Command(program)
 			cmd.Dir, cmd.Stdout, cmd.Stderr = project.root, os.Stdout, os.Stderr
