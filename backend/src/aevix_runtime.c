@@ -15,11 +15,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <errno.h>
 
 #if defined(_WIN32)
 #include <windows.h>
 #else
-#include <errno.h>
+#include <dirent.h>
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -227,7 +228,7 @@ void __aevix_read_line(uint8_t** out_ptr, int32_t* out_len) {
 /* Streams own FILE objects, not arena data; close explicitly. A handle is
  * never reused during a process, so stale handles cannot target a new file.
  * The current runtime (including the arena) is single-threaded. */
-enum { FILE_OK, FILE_EOF, FILE_ERROR, FILE_LIMIT };
+enum { FILE_OK, FILE_EOF, FILE_ERROR, FILE_LIMIT, FILE_MISSING, FILE_DENIED };
 enum { FILE_READ = 1, FILE_WRITE = 2, FILE_SLOT_COUNT = 64 };
 struct aevix_file_stream {
     FILE* file;
@@ -251,29 +252,49 @@ static struct aevix_file_stream* stream_by_handle(int32_t handle) {
     return NULL;
 }
 
-static int32_t open_stream(const uint8_t* path, int32_t len, int mode) {
-    if (!path || len <= 0 || memchr(path, 0, (size_t)len)) return 0;
-    size_t slot = 0;
-    while (slot < FILE_SLOT_COUNT && file_slots[slot].file) ++slot;
-    if (slot == FILE_SLOT_COUNT || next_file_handle > INT32_MAX) return 0;
+static int file_error_code(int error) {
+    if (error == ENOENT || error == ENOTDIR) return FILE_MISSING;
+    if (error == EACCES || error == EPERM) return FILE_DENIED;
+    if (error == ENAMETOOLONG) return FILE_LIMIT;
+    return FILE_ERROR;
+}
+
+static char* stream_name(const uint8_t* path, int32_t len) {
+    if (!path || len <= 0 || memchr(path, 0, (size_t)len)) return NULL;
     char* name = malloc((size_t)len + 1);
-    if (!name) return 0;
+    if (!name) return NULL;
     memcpy(name, path, (size_t)len);
     name[len] = '\0';
+    return name;
+}
+
+static int32_t open_stream(const uint8_t* path, int32_t len, int mode) {
+    size_t slot = 0;
+    while (slot < FILE_SLOT_COUNT && file_slots[slot].file) ++slot;
+    if (slot == FILE_SLOT_COUNT || next_file_handle > INT32_MAX) return -FILE_LIMIT;
+    char* name = stream_name(path, len);
+    if (!name) return -FILE_ERROR;
     FILE* f = fopen(name, mode == FILE_READ ? "rb" : "wb");
+    int error = errno;
     free(name);
-    if (!f) return 0;
+    if (!f) return -file_error_code(error);
     int32_t handle = (int32_t)next_file_handle++;
     file_slots[slot] = (struct aevix_file_stream){.file = f, .handle = handle, .status = FILE_OK, .mode = mode};
     return handle;
 }
 
 int32_t __aevix_file_open(const uint8_t* path, int32_t len) {
+    int32_t handle = open_stream(path, len, FILE_READ);
+    return handle > 0 ? handle : 0;
+}
+
+int32_t __aevix_file_open_checked(const uint8_t* path, int32_t len) {
     return open_stream(path, len, FILE_READ);
 }
 
 int32_t __aevix_file_create(const uint8_t* path, int32_t len) {
-    return open_stream(path, len, FILE_WRITE);
+    int32_t handle = open_stream(path, len, FILE_WRITE);
+    return handle > 0 ? handle : 0;
 }
 
 /* Borrow stdio's buffered stream so bytes buffered by input() are not lost. */
@@ -579,6 +600,133 @@ void __aevix_file_contents(int32_t handle, int32_t limit, uint8_t** out_ptr, int
         *out_len = (int32_t)len;
     }
     free(bytes);
+}
+
+/* Return a positive terminal-sized chunk before publishing EOF, even if
+ * fread already reached it. Never return partial data after an I/O error. */
+void __aevix_file_chunk(int32_t handle, int32_t limit, uint8_t** out_ptr, int32_t* out_len) {
+    *out_ptr = NULL;
+    *out_len = 0;
+    struct aevix_file_stream* slot = stream_by_handle(handle);
+    if (!slot || slot->status != FILE_OK) return;
+    if (slot->mode != FILE_READ || limit <= 0) {
+        slot->status = FILE_ERROR;
+        return;
+    }
+    if (limit > 65536) {
+        slot->status = FILE_LIMIT;
+        return;
+    }
+    uint8_t bytes[65536];
+    errno = 0;
+    size_t got = fread(bytes, 1, (size_t)limit, slot->file);
+    if (ferror(slot->file)) {
+        slot->status = file_error_code(errno);
+        return;
+    }
+    if (!got) {
+        slot->status = feof(slot->file) ? FILE_EOF : FILE_ERROR;
+        return;
+    }
+    *out_ptr = __aevix_alloc((int32_t)got);
+    memcpy(*out_ptr, bytes, got);
+    *out_len = (int32_t)got;
+}
+
+#if !defined(_WIN32)
+enum { DIRECTORY_SLOT_COUNT = 32 };
+struct aevix_directory {
+    DIR* dir;
+    int32_t handle;
+    int32_t remaining;
+    int status;
+};
+static struct aevix_directory directory_slots[DIRECTORY_SLOT_COUNT];
+
+static struct aevix_directory* directory_by_handle(int32_t handle) {
+    if (handle <= 0) return NULL;
+    for (size_t i = 0; i < DIRECTORY_SLOT_COUNT; ++i) {
+        if (directory_slots[i].handle == handle) return &directory_slots[i];
+    }
+    return NULL;
+}
+#endif
+
+int32_t __aevix_dir_open(const uint8_t* path, int32_t len, int32_t max_entries) {
+#if defined(_WIN32)
+    (void)path;
+    (void)len;
+    (void)max_entries;
+    return -FILE_ERROR;
+#else
+    if (max_entries < 0 || max_entries > 65536) return -FILE_LIMIT;
+    size_t index = 0;
+    while (index < DIRECTORY_SLOT_COUNT && directory_slots[index].dir) ++index;
+    if (index == DIRECTORY_SLOT_COUNT || next_file_handle > INT32_MAX) return -FILE_LIMIT;
+    char* name = stream_name(path, len);
+    if (!name) return -FILE_ERROR;
+    DIR* dir = opendir(name);
+    int error = errno;
+    free(name);
+    if (!dir) return -file_error_code(error);
+    int32_t handle = (int32_t)next_file_handle++;
+    directory_slots[index] = (struct aevix_directory){dir, handle, max_entries, FILE_OK};
+    return handle;
+#endif
+}
+
+int32_t __aevix_dir_close(int32_t handle) {
+#if defined(_WIN32)
+    (void)handle;
+    return 0;
+#else
+    struct aevix_directory* slot = directory_by_handle(handle);
+    if (!slot) return 0;
+    int ok = closedir(slot->dir) == 0;
+    *slot = (struct aevix_directory){0};
+    return ok;
+#endif
+}
+
+int32_t __aevix_dir_status(int32_t handle) {
+#if defined(_WIN32)
+    (void)handle;
+    return FILE_ERROR;
+#else
+    struct aevix_directory* slot = directory_by_handle(handle);
+    return slot ? slot->status : FILE_ERROR;
+#endif
+}
+
+void __aevix_dir_next(int32_t handle, uint8_t** out_ptr, int32_t* out_len) {
+    *out_ptr = NULL;
+    *out_len = 0;
+#if defined(_WIN32)
+    (void)handle;
+#else
+    struct aevix_directory* slot = directory_by_handle(handle);
+    if (!slot || slot->status != FILE_OK) return;
+    for (;;) {
+        errno = 0;
+        struct dirent* entry = readdir(slot->dir);
+        if (!entry) {
+            slot->status = errno ? file_error_code(errno) : FILE_EOF;
+            return;
+        }
+        const char* name = entry->d_name;
+        if (!strcmp(name, ".") || !strcmp(name, "..")) continue;
+        if (slot->remaining == 0) {
+            slot->status = FILE_LIMIT;
+            return;
+        }
+        size_t length = strlen(name);
+        *out_ptr = __aevix_alloc((int32_t)length);
+        memcpy(*out_ptr, name, length);
+        *out_len = (int32_t)length;
+        --slot->remaining;
+        return;
+    }
+#endif
 }
 
 /* to_int(s): parses the leading decimal integer of a slice. Leading whitespace
