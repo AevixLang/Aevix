@@ -129,10 +129,14 @@ var parseLocation = regexp.MustCompile(`^Parse error: (.+?): (.+) at line ([0-9]
 var semaLocation = regexp.MustCompile(`^  --> (.+):([0-9]+):([0-9]+)$`)
 
 func frontendDiagnostic(out string) checkDiagnostic {
-	line, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
+	line, body, _ := strings.Cut(strings.TrimSpace(out), "\n")
 	d := checkDiagnostic{Code: "AEVIX_PARSE", Severity: "error", Message: strings.TrimPrefix(line, "Parse error: ")}
 	if strings.HasPrefix(line, "Import error: ") {
 		d.Code, d.Message = "AEVIX_IMPORT", strings.TrimPrefix(line, "Import error: ")
+		location, _, _ := strings.Cut(body, "\n")
+		if m := semaLocation.FindStringSubmatch(strings.TrimSuffix(location, "\r")); len(m) != 0 {
+			setCheckLocation(&d, m[1], m[2], m[3])
+		}
 	}
 	if m := parseLocation.FindStringSubmatch(line); len(m) != 0 {
 		d.Message = m[2]
