@@ -10,7 +10,19 @@ struct CliArguments {
     seen: bool[]
 }
 
+struct CliSchema {
+    names: string[],
+    takes_value: bool[]
+}
+
+struct CliBuffers {
+    values: string[],
+    seen: bool[],
+    words: string[]
+}
+
 func parse_args(names: string[], takes_value: bool[]) : CliArguments {
+    let schema = CliSchema { names, takes_value };
     let count = argc();
     let schema_count = len(names);
     let empty = new string[1];
@@ -20,13 +32,13 @@ func parse_args(names: string[], takes_value: bool[]) : CliArguments {
     }
     let i = 0;
     while (i < schema_count) {
-        let name = names[i];
+        let name = schema.names[i];
         if (len(name) < 3 || !startswith(name, "--") || contains(name, "=")) {
             return CliArguments { 1, i, name, 0, empty, empty, no_flags };
         }
         let j = 0;
         while (j < i) {
-            if (names[j] == name) {
+            if (schema.names[j] == name) {
                 return CliArguments { 1, i, name, 0, empty, empty, no_flags };
             }
             j += 1;
@@ -38,15 +50,13 @@ func parse_args(names: string[], takes_value: bool[]) : CliArguments {
     if (option_slots == 0) { option_slots = 1; }
     let word_slots = count;
     if (word_slots == 0) { word_slots = 1; }
-    let values = new string[option_slots];
-    let seen = new bool[option_slots];
+    let buffers = CliBuffers { new string[option_slots], new bool[option_slots], new string[word_slots] };
     i = 0;
     while (i < option_slots) {
-        values[i] = "";
-        seen[i] = false;
+        buffers.values[i] = "";
+        buffers.seen[i] = false;
         i += 1;
     }
-    let words = new string[word_slots];
     let used = 0;
     let trailing = false;
     i = 0;
@@ -55,22 +65,22 @@ func parse_args(names: string[], takes_value: bool[]) : CliArguments {
         if (!trailing && token == "--") { trailing = true; }
         else if (!trailing && startswith(token, "--")) {
             let at = 0;
-            while (at < schema_count && names[at] != token) { at += 1; }
+            while (at < schema_count && schema.names[at] != token) { at += 1; }
             if (at == schema_count) { return CliArguments { 3, i, token, 0, empty, empty, no_flags }; }
-            if (seen[at]) { return CliArguments { 4, i, token, 0, empty, empty, no_flags }; }
-            if (takes_value[at]) {
+            if (buffers.seen[at]) { return CliArguments { 4, i, token, 0, empty, empty, no_flags }; }
+            if (schema.takes_value[at]) {
                 if (i + 1 == count || startswith(arg(i + 1), "--")) {
                     return CliArguments { 5, i, token, 0, empty, empty, no_flags };
                 }
-                values[at] = arg(i + 1);
+                buffers.values[at] = arg(i + 1);
                 i += 1;
             }
-            seen[at] = true;
+            buffers.seen[at] = true;
         } else {
-            words[used] = token;
+            buffers.words[used] = token;
             used += 1;
         }
         i += 1;
     }
-    return CliArguments { 0, -1, "", used, words, values, seen };
+    return CliArguments { 0, -1, "", used, buffers.words, buffers.values, buffers.seen };
 }
