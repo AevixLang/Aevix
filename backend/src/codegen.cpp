@@ -1032,6 +1032,7 @@ std::string CodeGenerator::expr_type_name(const std::shared_ptr<Expr>& e) {
             {"file_open", "int"}, {"file_create", "int"}, {"file_next", "string"},
             {"file_status", "int"}, {"file_close", "bool"}, {"file_put", "bool"},
             {"file_stdin", "int"}, {"stdout_put", "bool"}, {"file_replace", "bool"},
+            {"file_atomic_open", "int"}, {"file_atomic_commit", "bool"},
             {"file_contents", "string"},
             {"stderr_line", "bool"},
             {"input", "string"}, {"trim", "string"}, {"contains", "bool"},
@@ -2112,7 +2113,8 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
             call->callee == "file_close" || call->callee == "file_put" ||
             call->callee == "stderr_line" || call->callee == "stdout_put" ||
             call->callee == "file_replace" || call->callee == "file_stdin" ||
-            call->callee == "file_contents") {
+            call->callee == "file_contents" || call->callee == "file_atomic_open" ||
+            call->callee == "file_atomic_commit") {
             auto* pty = llvm::PointerType::getUnqual(*context);
             auto* i32 = builder->getInt32Ty();
             auto runtime_call = [&](llvm::Type* result_type, std::vector<llvm::Value*> args) {
@@ -2129,12 +2131,15 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
             if (call->callee == "file_stdin") return runtime_call(i32, {});
             auto* first = generate_expr(call->args[0]);
             if (!first) return nullptr;
-            if (call->callee == "file_open" || call->callee == "file_create")
+            if (call->callee == "file_open" || call->callee == "file_create" ||
+                call->callee == "file_atomic_open")
                 return runtime_call(i32, {str_ptr(first), str_len(first)});
             if (call->callee == "stderr_line" || call->callee == "stdout_put")
                 return as_bool(runtime_call(i32, {str_ptr(first), str_len(first)}));
             if (call->callee == "file_status") return runtime_call(i32, {first});
-            if (call->callee == "file_close") return as_bool(runtime_call(i32, {first}));
+            if (call->callee == "file_close" || call->callee == "file_atomic_commit") {
+                return as_bool(runtime_call(i32, {first}));
+            }
 
             auto* second = generate_expr(call->args[1]);
             if (!second) return nullptr;

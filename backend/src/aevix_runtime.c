@@ -19,6 +19,8 @@
 #if defined(_WIN32)
 #include <windows.h>
 #else
+#include <errno.h>
+#include <fcntl.h>
 #include <sys/mman.h>
 #include <unistd.h>
 #endif
@@ -232,6 +234,11 @@ struct aevix_file_stream {
     int32_t handle;
     int status;
     int mode;
+#if !defined(_WIN32)
+    char* atomic_target; /* Non-null only for staged output. */
+    int atomic_parent;
+    char atomic_stage[64];
+#endif
 };
 static struct aevix_file_stream file_slots[FILE_SLOT_COUNT];
 static uint32_t next_file_handle = 1;
@@ -257,7 +264,7 @@ static int32_t open_stream(const uint8_t* path, int32_t len, int mode) {
     free(name);
     if (!f) return 0;
     int32_t handle = (int32_t)next_file_handle++;
-    file_slots[slot] = (struct aevix_file_stream){f, handle, FILE_OK, mode};
+    file_slots[slot] = (struct aevix_file_stream){.file = f, .handle = handle, .status = FILE_OK, .mode = mode};
     return handle;
 }
 
@@ -278,13 +285,125 @@ int32_t __aevix_file_stdin(void) {
     }
     if (free_slot == FILE_SLOT_COUNT || next_file_handle > INT32_MAX) return 0;
     int32_t handle = (int32_t)next_file_handle++;
-    file_slots[free_slot] = (struct aevix_file_stream){stdin, handle, FILE_OK, FILE_READ};
+    file_slots[free_slot] = (struct aevix_file_stream){.file = stdin, .handle = handle, .status = FILE_OK, .mode = FILE_READ};
     return handle;
+}
+
+#if !defined(_WIN32)
+static int finish_atomic(struct aevix_file_stream* slot, int commit) {
+    int clean = slot->status == FILE_OK && !ferror(slot->file);
+    int closed = fclose(slot->file) == 0;
+    int changed = commit && clean && closed
+        && renameat(slot->atomic_parent, slot->atomic_stage,
+                    slot->atomic_parent, slot->atomic_target) == 0;
+    int removed = changed || unlinkat(slot->atomic_parent, slot->atomic_stage, 0) == 0;
+    close(slot->atomic_parent);
+    free(slot->atomic_target);
+    *slot = (struct aevix_file_stream){0};
+    return commit ? changed : closed && removed;
+}
+
+static void discard_atomic_streams(void) {
+    for (size_t i = 0; i < FILE_SLOT_COUNT; ++i) {
+        if (file_slots[i].atomic_target) finish_atomic(&file_slots[i], 0);
+    }
+}
+#endif
+
+int32_t __aevix_file_atomic_open(const uint8_t* path, int32_t len) {
+#if defined(_WIN32)
+    (void)path;
+    (void)len;
+    return 0;
+#else
+    if (!path || len <= 0 || memchr(path, 0, (size_t)len)) return 0;
+    size_t index = 0;
+    while (index < FILE_SLOT_COUNT && file_slots[index].file) ++index;
+    if (index == FILE_SLOT_COUNT || next_file_handle > INT32_MAX) return 0;
+
+    size_t parent_len = (size_t)len;
+    while (parent_len && path[parent_len - 1] != '/') --parent_len;
+    if (parent_len == (size_t)len) return 0;
+    char* name = malloc((size_t)len + 1);
+    if (!name) return 0;
+    memcpy(name, path, (size_t)len);
+    name[len] = '\0';
+
+    char* target = strdup(name + parent_len);
+    if (!target || !strcmp(target, ".") || !strcmp(target, "..")) {
+        free(target);
+        free(name);
+        return 0;
+    }
+    name[parent_len] = '\0';
+    int parent = open(parent_len ? name : ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    free(name);
+    if (parent < 0) {
+        free(target);
+        return 0;
+    }
+
+    /* Anchor output to the opened directory, not to the current working
+     * directory or a symlink re-resolved at commit. O_EXCL prevents reuse
+     * of an existing entry; a different prefix prevents creating target. */
+    const char* prefix = strncmp(target, ".aevix-output.", 14) == 0
+        ? ".aevix-stage." : ".aevix-output.";
+    static unsigned long long sequence;
+    struct aevix_file_stream slot = {0};
+    int fd = -1;
+    for (int attempt = 0; attempt < 64; ++attempt) {
+        int n = snprintf(slot.atomic_stage, sizeof(slot.atomic_stage), "%s%ld.%llu",
+                         prefix, (long)getpid(), ++sequence);
+        if (n < 0 || (size_t)n >= sizeof(slot.atomic_stage)) break;
+        fd = openat(parent, slot.atomic_stage,
+                    O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+        if (fd >= 0 || errno != EEXIST) break;
+    }
+    if (fd < 0) {
+        close(parent);
+        free(target);
+        return 0;
+    }
+
+    FILE* file = fdopen(fd, "wb");
+    static int exit_hook;
+    if (!file || (!exit_hook && atexit(discard_atomic_streams) != 0)) {
+        if (file) fclose(file);
+        else close(fd);
+        unlinkat(parent, slot.atomic_stage, 0);
+        close(parent);
+        free(target);
+        return 0;
+    }
+    exit_hook = 1;
+    slot.file = file;
+    slot.handle = (int32_t)next_file_handle++;
+    slot.status = FILE_OK;
+    slot.mode = FILE_WRITE;
+    slot.atomic_target = target;
+    slot.atomic_parent = parent;
+    file_slots[index] = slot;
+    return slot.handle;
+#endif
+}
+
+int32_t __aevix_file_atomic_commit(int32_t handle) {
+#if defined(_WIN32)
+    (void)handle;
+    return 0;
+#else
+    struct aevix_file_stream* slot = stream_by_handle(handle);
+    if (!slot || !slot->atomic_target) return 0;
+    return finish_atomic(slot, 1);
+#endif
 }
 
 int32_t __aevix_file_close(int32_t handle) {
     struct aevix_file_stream* slot = stream_by_handle(handle);
     if (!slot) return 0;
+#if !defined(_WIN32)
+    if (slot->atomic_target) return finish_atomic(slot, 0);
+#endif
     FILE* f = slot->file;
     *slot = (struct aevix_file_stream){0};
     return f == stdin || fclose(f) == 0;
