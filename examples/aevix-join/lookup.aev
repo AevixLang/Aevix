@@ -1,0 +1,63 @@
+import "std:collections";
+import "table_format:parse" as table;
+import "diagnostics.aev" as diag;
+
+struct JoinIndex {
+    positions: MapStrInt,
+    values: string[]
+}
+
+func load_index(path: string): JoinIndex {
+    let reader = file_open(path);
+    if (reader == 0) { diag.fail(path, 0, "cannot open lookup table"); }
+    let positions = map_str_int_new();
+    let values = new string[8192];
+    let row_number = 0;
+    let bytes = 0;
+    while (true) {
+        let line = file_next(reader, 4096);
+        let status = file_status(reader);
+        if (status == 1) { break; }
+        row_number += 1;
+        if (status != 0) {
+            file_close(reader);
+            diag.fail_read(path, row_number, status);
+        }
+        if (row_number > 8192) {
+            file_close(reader);
+            diag.fail(path, row_number, "lookup row limit exceeded (8192)");
+        }
+        bytes += len(line) + 1;
+        if (bytes > 4194304) {
+            file_close(reader);
+            diag.fail(path, row_number, "lookup record budget exceeded (4 MiB)");
+        }
+        let row = table.tsv_record(line, 2, 2048);
+        if (row.code != 0) {
+            file_close(reader);
+            diag.fail_record(path, row_number, row.code, row.column, row.byte_offset);
+        }
+        let key = row.cells[0];
+        if (key == "") {
+            file_close(reader);
+            diag.fail(path, row_number, "empty key at column 1");
+        }
+        if (map_str_int_get(positions, key) != 0) {
+            file_close(reader);
+            diag.fail(path, row_number, "duplicate key at column 1");
+        }
+        // Zero remains the missing-key sentinel; stored positions are one-based.
+        map_str_int_put(positions, key, row_number);
+        values[row_number - 1] = row.cells[1];
+    }
+    if (!file_close(reader)) { diag.fail(path, 0, "cannot close lookup table"); }
+    return JoinIndex { positions, values };
+}
+
+func lookup_position(index: JoinIndex, key: string): int {
+    return map_str_int_get(index.positions, key);
+}
+
+func lookup_value(index: JoinIndex, position: int): string {
+    return index.values[position - 1];
+}

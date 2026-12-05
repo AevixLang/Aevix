@@ -1,0 +1,20 @@
+// Report line and column as one-based; byte offsets inside a row are zero-based.
+func fail(path: string, line: int, message: string) {
+    if (line > 0) { stderr_line(f"join: {path}:{line}: {message}"); }
+    else { stderr_line(f"join: {path}: {message}"); }
+    exit(2);
+}
+
+func fail_record(path: string, line: int, code: int, column: int, offset: int) {
+    let message = "invalid TSV record";
+    if (code == 3) { message = "NUL or embedded line terminator"; }
+    else if (code == 4) { message = "too many columns"; }
+    else if (code == 5) { message = "missing column"; }
+    else if (code == 6) { message = "field exceeds byte limit"; }
+    fail(path, line, f"{message} at column {column}, byte {offset}");
+}
+
+func fail_read(path: string, line: int, status: int) {
+    if (status == 3) { fail(path, line, "line exceeds 4096 bytes"); }
+    fail(path, line, "cannot read input");
+}
