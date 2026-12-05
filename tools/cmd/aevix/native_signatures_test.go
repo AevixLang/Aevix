@@ -35,3 +35,21 @@ func TestNativeSignatureContract(t *testing.T) {
 		t.Fatalf("wrong sidecar: %s (%v)", body, err)
 	}
 }
+
+func TestNativeManifestSection(t *testing.T) {
+	cfg, err := parseProjectManifest([]byte("[build]\nlink_files = [\"calc.o\"]\n[native]\ncalc_sum = \"i64(i32, i64)\"\n"))
+	want := nativeSignature{Params: []string{"i32", "i64"}, Result: "i64"}
+	if err != nil || !reflect.DeepEqual(cfg.signatures["calc_sum"], want) || len(cfg.linkFiles) != 1 {
+		t.Fatalf("bad manifest: %+v: %v", cfg, err)
+	}
+	for _, spec := range []string{
+		"[native]\nmain = \"i32()\"",
+		"[native]\nduplicate = \"i32()\"\nduplicate = \"i64()\"",
+		"[native]\nnot_a_type = \"i64(string)\"",
+		"[native]\n[native]",
+	} {
+		if _, err := parseProjectManifest([]byte(spec)); err == nil {
+			t.Errorf("accepted invalid native section %q", spec)
+		}
+	}
+}

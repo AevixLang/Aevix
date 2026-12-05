@@ -11,6 +11,11 @@ import (
 
 const maxNativeSignatures = 64
 
+type nativeBuildInputs struct {
+	linkFiles  []string
+	signatures map[string]nativeSignature
+}
+
 type nativeSignature struct {
 	Params []string `json:"params"`
 	Result string   `json:"result"`

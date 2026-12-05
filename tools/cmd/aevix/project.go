@@ -14,10 +14,11 @@ import (
 const projectManifest = "aevix.toml"
 
 type projectConfig struct {
-	root      string
-	entry     string
-	tests     []string
-	linkFiles []string
+	root       string
+	entry      string
+	tests      []string
+	linkFiles  []string
+	signatures map[string]nativeSignature
 }
 
 func loadProject(dir string) (projectConfig, error) {
@@ -70,7 +71,7 @@ func parseProjectManifest(data []byte) (projectConfig, error) {
 		}
 		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
 			section = strings.TrimSpace(line[1 : len(line)-1])
-			if section == "build" || section == "test" {
+			if section == "build" || section == "test" || section == "native" {
 				if seen[section] {
 					return cfg, fmt.Errorf("line %d: duplicate [%s] section", i+1, section)
 				}
@@ -78,7 +79,7 @@ func parseProjectManifest(data []byte) (projectConfig, error) {
 			}
 			continue
 		}
-		if section != "build" && section != "test" {
+		if section != "build" && section != "test" && section != "native" {
 			continue
 		}
 		key, value, ok := strings.Cut(line, "=")
@@ -89,6 +90,20 @@ func parseProjectManifest(data []byte) (projectConfig, error) {
 			return cfg, fmt.Errorf("line %d: missing or duplicate setting %q", row, label)
 		}
 		seen[label] = true
+		if section == "native" {
+			if cfg.signatures == nil {
+				cfg.signatures = make(map[string]nativeSignature)
+			}
+			if len(cfg.signatures) == maxNativeSignatures {
+				return cfg, fmt.Errorf("line %d: too many native symbols", row)
+			}
+			signature, err := parseNativeSignature(key, value)
+			if err != nil {
+				return cfg, fmt.Errorf("line %d: %w", row, err)
+			}
+			cfg.signatures[key] = signature
+			continue
+		}
 		switch label {
 		case "build.entry":
 			if !strings.HasPrefix(value, "\"") || json.Unmarshal([]byte(value), &cfg.entry) != nil || cfg.entry == "" {
@@ -224,7 +239,7 @@ func executeBuild(opts buildOptions) error {
 		return err
 	}
 	workDir = project.root
-	program, err := buildProject(source, opts.verbose, "", opts.sos, opts.profile, os.Stderr, true, linkFiles...)
+	program, err := buildProject(source, opts.verbose, "", opts.sos, opts.profile, os.Stderr, true, nativeBuildInputs{linkFiles, project.signatures})
 	if err != nil {
 		return err
 	}
@@ -289,7 +304,7 @@ func (p projectConfig) defaultExecutable(mode string) (string, error) {
 
 func executeRun(opts runOptions) error {
 	isolated := opts.source == ""
-	var linkFiles []string
+	var inputs nativeBuildInputs
 	if isolated {
 		p, err := loadProject(workDir)
 		if err != nil {
@@ -299,17 +314,18 @@ func executeRun(opts runOptions) error {
 		if err != nil {
 			return err
 		}
-		linkFiles, err = p.resolveLinkFiles()
+		inputs.linkFiles, err = p.resolveLinkFiles()
 		if err != nil {
 			return err
 		}
+		inputs.signatures = p.signatures
 		workDir = p.root
 	}
 	var progress io.Writer = io.Discard
 	if opts.verbose {
 		progress = os.Stderr
 	}
-	program, err := buildProject(opts.source, opts.verbose, "", opts.sos, profileOptions{}, progress, isolated, linkFiles...)
+	program, err := buildProject(opts.source, opts.verbose, "", opts.sos, profileOptions{}, progress, isolated, inputs)
 	if err != nil {
 		// Do not confuse the compiler subprocess status with an app exit status.
 		return fmt.Errorf("build failed: %v", err)
@@ -349,7 +365,7 @@ func executeProjectTests() error {
 	failures := 0
 	for i, source := range sources {
 		label := project.tests[i]
-		program, err := buildProject(source, false, "", false, profileOptions{}, os.Stderr, true, linkFiles...)
+		program, err := buildProject(source, false, "", false, profileOptions{}, os.Stderr, true, nativeBuildInputs{linkFiles, project.signatures})
 		if err == nil {
 			cmd := exec.Command(program)
 			cmd.Dir, cmd.Stdout, cmd.Stderr = project.root, os.Stdout, os.Stderr
