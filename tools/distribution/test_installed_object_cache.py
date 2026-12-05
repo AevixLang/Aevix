@@ -113,6 +113,19 @@ def main():
         p = run(tool, "run", "-v", "main.aev")
         assert p.stdout == "43\n"
         assert "object cache " not in p.stderr
+
+        # A substantial default release-profile build must hit without opt-in.
+        n = 700
+        functions = (
+            f"func scale{i}(x: i32): i32 {{ return x * {i + 1} + {i + 3}; }}"
+            for i in range(n)
+        )
+        calls = (f"let v{i}: i32 = scale{i}(7);" for i in range(n))
+        source.write_text("\n".join([*functions, *calls, f"print v{n - 1};", ""]))
+        for state in ("miss", "hit"):
+            p = run(tool, "run", "-v", overrides={"AEVIX_OBJECT_CACHE": ""})
+            assert p.stdout == f"native:8\n{8 * n + 2}\n"
+            assert f"object cache {state}" in p.stderr, p.stderr
     print("Installed object cache passed: verified hits, fresh diagnostics, invalidation and relinking.")
 
 
