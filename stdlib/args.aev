@@ -13,8 +13,8 @@ struct CliArguments {
 func parse_args(names: string[], takes_value: bool[]) : CliArguments {
     let count = argc();
     let schema_count = len(names);
-    let empty = new string[0];
-    let no_flags = new bool[0];
+    let empty = new string[1];
+    let no_flags = new bool[1];
     if (schema_count != len(takes_value) || schema_count > 64) {
         return CliArguments { 1, -1, "", 0, empty, empty, no_flags };
     }
@@ -34,9 +34,19 @@ func parse_args(names: string[], takes_value: bool[]) : CliArguments {
         i += 1;
     }
     if (count > 256) { return CliArguments { 2, 256, "", 0, empty, empty, no_flags }; }
-    let values = new string[schema_count];
-    let seen = new bool[schema_count];
-    let words = new string[count];
+    let option_slots = schema_count;
+    if (option_slots == 0) { option_slots = 1; }
+    let word_slots = count;
+    if (word_slots == 0) { word_slots = 1; }
+    let values = new string[option_slots];
+    let seen = new bool[option_slots];
+    i = 0;
+    while (i < option_slots) {
+        values[i] = "";
+        seen[i] = false;
+        i += 1;
+    }
+    let words = new string[word_slots];
     let used = 0;
     let trailing = false;
     i = 0;

@@ -13,5 +13,5 @@ the first `positional_count` entries are valid. No short aliases or
 The parser does not print, exit, or open any paths. On error, `code` is 1
 (invalid schema), 2 (more than 256 arguments), 3 (unknown option), 4
 (duplicate option), or 5 (missing value). `index` is zero-based and `token` is
-the relevant argument when available. Arrays are empty on error. At most
+the relevant argument when available. On error no array entries are valid. At most
 64 named options are permitted.
