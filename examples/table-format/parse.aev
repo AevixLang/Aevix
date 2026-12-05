@@ -1,0 +1,39 @@
+// Fixed-width, unquoted TSV. Keep byte offsets for actionable diagnostics.
+// Use the parser with bounded file_next input; pass CRLF-stripped records.
+struct TableRow {
+    code: int,
+    column: int,
+    byte_offset: int,
+    cells: string[]
+}
+
+func tsv_record(row: string, columns: int, max_field: int): TableRow {
+    let no_cells = new string[1];
+    if (columns < 1 || columns > 128 || max_field < 1 || max_field > 65536) {
+        return TableRow { 1, 0, 0, no_cells };
+    }
+    let size = len(row);
+    if (size > 65536) { return TableRow { 2, 0, 65536, no_cells }; }
+    let result = TableRow { 0, 0, 0, new string[columns] };
+    let start = 0;
+    let column = 1;
+    let at = 0;
+    while (at < size) {
+        let value = byte_at(row, at);
+        if (value == 0 || value == 10 || value == 13) {
+            return TableRow { 3, column, at, no_cells };
+        }
+        if (value == 9) {
+            if (column == columns) { return TableRow { 4, column + 1, at, no_cells }; }
+            result.cells[column - 1] = substr(row, start, at - start);
+            start = at + 1;
+            column += 1;
+        } else if (at - start == max_field) {
+            return TableRow { 6, column, at, no_cells };
+        }
+        at += 1;
+    }
+    if (column != columns) { return TableRow { 5, column + 1, size, no_cells }; }
+    result.cells[column - 1] = substr(row, start, size - start);
+    return result;
+}
