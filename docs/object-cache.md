@@ -9,6 +9,9 @@ a local C archive or object are picked up by the linker even on a hit.
 Print timings with `aevix build -v` or `aevix run -v`. A hit skips LLVM
 `opt` and `llc`; a miss or bypass still runs both. To compare with the
 uncached path, run `AEVIX_OBJECT_CACHE=0 aevix build -v`.
+Programs that produce less than 128 KiB of LLVM IR bypass the cache by default:
+on tiny projects, checking the optimizer's dependency bytes can take longer
+than running it. Use `AEVIX_OBJECT_CACHE=1` to try the cache on those projects.
 
 The key includes the fresh AST and IR, project manifest, effective optimization
 options, bundled tools and their identified loader dependencies. Imports and

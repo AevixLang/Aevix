@@ -79,7 +79,16 @@ func runObjectCacheStages(stages []stage, trace *objectStageTrace, src, ast, ir,
 	return nil
 }
 
+// Below this size opt/llc can be quicker than re-hashing the installed LLVM
+// library closure. Keep the default path predictable for very small programs.
+const objectCacheMinIRBytes = 128 << 10
+
 func prepareInstalledObjectCache(src, ast, ir string, profile profileOptions) (*objectCache, error) {
+	if os.Getenv("AEVIX_OBJECT_CACHE") != "1" {
+		if info, err := os.Stat(ir); err != nil || info.Size() < objectCacheMinIRBytes {
+			return nil, fmt.Errorf("small or unavailable LLVM IR")
+		}
+	}
 	if err := checkObjectCacheLoader(); err != nil {
 		return nil, err
 	}

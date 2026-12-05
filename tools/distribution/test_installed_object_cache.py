@@ -24,7 +24,7 @@ def main():
         project = root / "project"
         project.mkdir()
         env = {**os.environ, "HOME": str(home), "XDG_CACHE_HOME": str(cache)}
-        env.pop("AEVIX_OBJECT_CACHE", None)
+        env["AEVIX_OBJECT_CACHE"] = "1"
         store = (home / "Library" / "Caches" if sys.platform == "darwin" else cache)
         store = store / "aevix" / "aevix-object-cache-v1"
 
@@ -67,6 +67,9 @@ def main():
             run(os.environ.get("CC", "cc"), "-std=c17", "-c", c, "-o", "native.o")
 
         make_obj(7)
+        p = run(tool, "run", "-v", overrides={"AEVIX_OBJECT_CACHE": ""})
+        assert p.stdout == "native:7\n42\n"
+        assert "object cache bypass" in p.stderr and not list(store.glob("*.obj"))
         build_run("native:7\n42\n", "miss")
         build_run("native:7\n42\n", "hit")
         make_obj(8)
