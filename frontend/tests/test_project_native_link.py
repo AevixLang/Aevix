@@ -117,3 +117,24 @@ def test_native_signatures_apply_to_project_check_and_run(tmp_path):
     separate = command(tmp_path, CLI, "check", "main.aev", "--format", "json")
     assert separate.returncode != 0
     assert json.loads(separate.stdout)["diagnostics"]
+
+
+def test_unresolved_native_symbol_is_distinct_from_missing_input(tmp_path):
+    make_project(tmp_path)
+    checked(tmp_path, CLI, "build", "-o", "saved-app")
+    previous = (tmp_path / "saved-app").read_bytes()
+    with (tmp_path / "aevix.toml").open("a") as manifest:
+        manifest.write('[native]\nmissing_score = "i64()"\n')
+    (tmp_path / "main.aev").write_text("print missing_score();\n")
+    unresolved = command(tmp_path, CLI, "build", "-o", "saved-app")
+    assert unresolved.returncode != 0
+    assert "unresolved native symbol" in unresolved.stderr
+    assert "missing_score" in unresolved.stderr
+    assert (tmp_path / "saved-app").read_bytes() == previous
+
+    (tmp_path / "libvalue.a").unlink()
+    missing = command(tmp_path, CLI, "build", "-o", "saved-app")
+    assert missing.returncode != 0
+    assert 'native link input "libvalue.a"' in missing.stderr
+    assert "unresolved native symbol" not in missing.stderr
+    assert (tmp_path / "saved-app").read_bytes() == previous
