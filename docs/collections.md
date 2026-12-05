@@ -1,5 +1,7 @@
 # Arena-backed collections
 
+[Русская версия](ru/collections.md)
+
 Import `std:collections` for monomorphic maps, sets and lists.
 
 ## String-key maps
