@@ -1,0 +1,8 @@
+// Fixed-point ADC calibration with offset, rounding and saturation.
+print calibrate_adc(0, 1000000, -20);
+print calibrate_adc(2048, 1000000, 0);
+print calibrate_adc(1024, 1250000, -15);
+print calibrate_adc(4095, 2000000, 100);
+print calibrate_adc(-1, 1000000, 0);
+print calibrate_adc(4096, 1000000, 0);
+print calibrate_adc(100, 2000001, 0);

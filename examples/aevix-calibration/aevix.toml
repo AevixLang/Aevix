@@ -1,0 +1,9 @@
+[package]
+name = "aevix_calibration"
+version = "1.0.0"
+
+[build]
+link_files = ["libcalibration.a"]
+
+[native]
+calibrate_adc = "i32(i32, i32, i32)"
