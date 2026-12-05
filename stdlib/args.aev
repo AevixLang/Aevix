@@ -1,0 +1,66 @@
+// std:args — bounded, schema-driven long options for command-line programs.
+
+struct CliArguments {
+    code: int;
+    index: int;
+    token: string;
+    positional_count: int;
+    positionals: string[];
+    option_values: string[];
+    seen: bool[];
+}
+
+func parse_args(names: string[], takes_value: bool[]) : CliArguments {
+    let count = argc();
+    let schema_count = len(names);
+    let empty = new string[0];
+    let no_flags = new bool[0];
+    if (schema_count != len(takes_value) || schema_count > 64) {
+        return CliArguments { 1, -1, "", 0, empty, empty, no_flags };
+    }
+    let i = 0;
+    while (i < schema_count) {
+        let name = names[i];
+        if (len(name) < 3 || !startswith(name, "--") || contains(name, "=")) {
+            return CliArguments { 1, i, name, 0, empty, empty, no_flags };
+        }
+        let j = 0;
+        while (j < i) {
+            if (names[j] == name) {
+                return CliArguments { 1, i, name, 0, empty, empty, no_flags };
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    if (count > 256) { return CliArguments { 2, 256, "", 0, empty, empty, no_flags }; }
+    let values = new string[schema_count];
+    let seen = new bool[schema_count];
+    let words = new string[count];
+    let used = 0;
+    let trailing = false;
+    i = 0;
+    while (i < count) {
+        let token = arg(i);
+        if (!trailing && token == "--") { trailing = true; }
+        else if (!trailing && startswith(token, "--")) {
+            let at = 0;
+            while (at < schema_count && names[at] != token) { at += 1; }
+            if (at == schema_count) { return CliArguments { 3, i, token, 0, empty, empty, no_flags }; }
+            if (seen[at]) { return CliArguments { 4, i, token, 0, empty, empty, no_flags }; }
+            if (takes_value[at]) {
+                if (i + 1 == count || startswith(arg(i + 1), "--")) {
+                    return CliArguments { 5, i, token, 0, empty, empty, no_flags };
+                }
+                values[at] = arg(i + 1);
+                i += 1;
+            }
+            seen[at] = true;
+        } else {
+            words[used] = token;
+            used += 1;
+        }
+        i += 1;
+    }
+    return CliArguments { 0, -1, "", used, words, values, seen };
+}
