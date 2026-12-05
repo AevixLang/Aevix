@@ -1,0 +1,12 @@
+func fail(path: string, line: int, message: string) {
+    if (line > 0) { stderr_line(f"catalog: {path}:{line}: {message}"); }
+    else { stderr_line(f"catalog: {path}: {message}"); }
+    exit(2);
+}
+
+func fail_io(path: string, line: int, status: int) {
+    if (status == 3) { fail(path, line, "input limit exceeded"); }
+    if (status == 4) { fail(path, line, "not found"); }
+    if (status == 5) { fail(path, line, "permission denied"); }
+    fail(path, line, "I/O failed");
+}

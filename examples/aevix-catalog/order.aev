@@ -1,0 +1,74 @@
+struct CatalogBuffer {
+    keys: string[],
+    values: string[],
+    count: int,
+    bytes: int
+}
+
+struct CatalogOrder {
+    ids: int[],
+    scratch: int[]
+}
+
+func new_catalog() : CatalogBuffer {
+    return CatalogBuffer { new string[8192], new string[8192], 0, 0 };
+}
+
+// Compare exact stored bytes; locale and UTF-8 collation do not enter the index format.
+func key_less(left: string, right: string) : bool {
+    let i = 0;
+    while (i < len(left) && i < len(right)) {
+        let a = byte_at(left, i);
+        let b = byte_at(right, i);
+        if (a != b) { return a < b; }
+        i += 1;
+    }
+    return len(left) < len(right);
+}
+
+func sorted_catalog(data: CatalogBuffer) : CatalogOrder {
+    // At most 8192 entries; allocate a valid backing slice even for an empty index.
+    let capacity = data.count;
+    if (capacity == 0) { capacity = 1; }
+    let order = CatalogOrder { new int[capacity], new int[capacity] };
+    let i = 0;
+    while (i < data.count) {
+        order.ids[i] = i;
+        i += 1;
+    }
+    let width = 1;
+    while (width < data.count) {
+        let start = 0;
+        while (start < data.count) {
+            let mid = start + width;
+            if (mid > data.count) { mid = data.count; }
+            let end = start + width * 2;
+            if (end > data.count) { end = data.count; }
+            let a = start;
+            let b = mid;
+            let at = start;
+            while (at < end) {
+                let from_left = b == end;
+                if (!from_left && a < mid) {
+                    let x = order.ids[a];
+                    let y = order.ids[b];
+                    from_left = !key_less(data.keys[y], data.keys[x]);
+                }
+                if (from_left) {
+                    order.scratch[at] = order.ids[a];
+                    a += 1;
+                } else {
+                    order.scratch[at] = order.ids[b];
+                    b += 1;
+                }
+                at += 1;
+            }
+            start = end;
+        }
+        let tmp = order.ids;
+        order.ids = order.scratch;
+        order.scratch = tmp;
+        width *= 2;
+    }
+    return order;
+}

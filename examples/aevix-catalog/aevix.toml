@@ -1,0 +1,13 @@
+[package]
+name = "aevix_catalog"
+version = "0.1.0"
+entry = "main.aev"
+
+[dependencies]
+table_format = { path = "../table-format" }
+
+[build]
+entry = "main.aev"
+
+[test]
+files = ["tests/order.aev"]
