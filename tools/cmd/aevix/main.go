@@ -337,6 +337,9 @@ func makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe s
 				if err != nil {
 					return err
 				}
+				if len(linkFiles) != 0 || len(nativeFlags) != 0 {
+					return runProjectLinker(progress, driver, append(flags, args...)...)
+				}
 				return runToolOutput(progress, driver, append(flags, args...)...)
 			}
 			return linkInstrumented(progress, args)
