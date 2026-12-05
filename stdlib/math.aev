@@ -87,8 +87,8 @@ func e() : float {
 }
 // A checked arithmetic failure leaves value zero; callers must inspect ok.
 struct CheckedI64 {
-    ok: bool;
-    value: i64;
+    ok: bool,
+    value: i64
 }
 
 func checked_add_i64(lhs: i64, rhs: i64) : CheckedI64 {
