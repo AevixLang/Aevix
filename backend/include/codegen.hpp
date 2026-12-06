@@ -166,7 +166,7 @@ private:
     // Resolves the address of an lvalue passed to a ref parameter
     // (dereferencing one pointer layer when the lvalue is itself a ref
     // parameter of the current function).
-    llvm::Value* gen_ref_arg_ptr(const std::shared_ptr<Expr>& e);
+    llvm::Value* gen_ref_arg_ptr(const std::shared_ptr<Expr>& e, llvm::Type*& storage_type);
     llvm::Type* llvm_type_for(const std::string& tn);
     bool parse_type(const std::string& tn, std::string& base, int& arr_size);
     llvm::Type* scalar_type_for(const std::string& base);

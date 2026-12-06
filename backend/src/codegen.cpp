@@ -1261,23 +1261,19 @@ llvm::Value* CodeGenerator::coerce_expr_to(const std::shared_ptr<Expr>& e, const
 // Array Handling
 // ============================================================================
 
-llvm::Value* CodeGenerator::gen_ref_arg_ptr(const std::shared_ptr<Expr>& e) {
+llvm::Value* CodeGenerator::gen_ref_arg_ptr(const std::shared_ptr<Expr>& e,
+                                                 llvm::Type*& storage_type) {
     if (auto var = std::dynamic_pointer_cast<Variable>(e)) {
-        llvm::Type* ty = nullptr;
-        llvm::Value* alloc = lookup_var(var->name, ty);
+        llvm::Value* alloc = lookup_var(var->name, storage_type);
         if (!alloc) error("Cannot resolve lvalue: " + var->name);
         if (is_ref_var(var->name))
             return builder->CreateLoad(builder->getPtrTy(), alloc, var->name + ".ref");
         return alloc;
     }
-    if (auto ix = std::dynamic_pointer_cast<Index>(e)) {
-        llvm::Type* elem_ty = nullptr;
-        return gen_index_ptr(*ix, elem_ty);
-    }
-    if (auto ma = std::dynamic_pointer_cast<MemberAccess>(e)) {
-        llvm::Type* fty = nullptr;
-        return gen_member_ptr_inner(*ma, fty);
-    }
+    if (auto ix = std::dynamic_pointer_cast<Index>(e))
+        return gen_index_ptr(*ix, storage_type);
+    if (auto ma = std::dynamic_pointer_cast<MemberAccess>(e))
+        return gen_member_ptr_inner(*ma, storage_type);
     error("Cannot pass a temporary value to a ref parameter");
     return nullptr;
 }
@@ -2396,8 +2392,14 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
             }
 
             if (is_ref) {
-                auto addr = gen_ref_arg_ptr(call->args[i]);
+                llvm::Type* actual_storage = nullptr;
+                auto addr = gen_ref_arg_ptr(call->args[i], actual_storage);
                 if (!addr) return nullptr;
+                // Opaque pointers cannot encode the pointee's width/shape.
+                // Guard it even when the backend is invoked without sema.
+                if (actual_storage != signature_type_for(ptn, "ref argument")) {
+                    error("ref argument has incompatible storage for '" + ptn + "'");
+                }
                 args.push_back(addr);
                 continue;
             }

@@ -16,7 +16,7 @@ cases drive frontend + aevix-sema and assert the diagnostic.
 """
 import pytest
 
-from test_arrays import run_and_capture
+from test_arrays import compile_only, run_and_capture
 from test_sema import sema_rejected, sema_accepted
 
 
@@ -146,3 +146,67 @@ def test_sema_accepts_ref_parameter_forms():
         "    m3(a, c);\n"
         "    print a, c.v;\n"
         "}")
+
+@pytest.mark.parametrize(("param_type", "setup", "argument", "actual_type"), [
+    ("i64", "let value: i32 = 1;", "value", "i32"),
+    ("f64", "let value: f32 = 1.0;", "value", "f32"),
+    ("f64", "let value: int = 1;", "value", "int"),
+    ("i32", "let value: u32 = 1;", "value", "u32"),
+    ("int[2]", "let value: int[3] = [1, 2, 3];", "value", "int[3]"),
+    ("i64", "let value: int[2] = [1, 2];", "value[0]", "int"),
+    ("i64", "let value = Box { 1 };", "value.item", "i32"),
+])
+def test_sema_rejects_mismatched_ref_storage(param_type, setup, argument, actual_type):
+    error = sema_rejected(
+        "struct Box { item: i32 }\n"
+        f"func touch(value: ref {param_type}) {{}}\n"
+        f"func main() {{ {setup} touch({argument}); }}"
+    )
+    assert f"ref argument requires exact storage type '{param_type}'; got '{actual_type}'" in error
+
+
+def test_sema_rejects_ref_to_indexed_string_byte():
+    error = sema_rejected(
+        "func touch(value: ref int) {}\n"
+        'func main() { let text = "A"; touch(text[0]); }'
+    )
+    assert "ref parameter cannot bind an indexed string byte" in error
+
+
+def test_backend_rejects_ref_width_mismatch_without_sema():
+    code, error = compile_only(
+        "func touch(value: ref i64) {}\n"
+        "hot { let value: i32 = 1; touch(value); }"
+    )
+    assert code != 0
+    assert "ref argument has incompatible storage for 'i64'" in error
+
+
+def test_ref_spelling_aliases_and_by_value_widening():
+    source = (
+        "func bump(v: ref i32) { v = v + 1; }\n"
+        "func forward(v: ref int) { bump(v); }\n"
+        "func replace_real(v: ref f64) { v = 2.5; }\n"
+        "func widen(v: i64): i64 { return v + 1; }\n"
+        "hot {\n"
+        "  let value: int = 2;\n"
+        "  let real: float = 1.0;\n"
+        "  forward(value); replace_real(real);\n"
+        "  print value, widen(value), real;\n"
+        "}"
+    )
+    sema_accepted(source)
+    rc, out, err = run_and_capture(source)
+    assert rc == 0, err
+    assert out == ["3 4 2.500000"]
+
+
+def test_ref_fixed_array_alias_preserves_shape_and_mutation():
+    source = (
+        "func change(v: ref i32[2]) { v[0] = 9; }\n"
+        "hot { let v: int[2] = [1, 2]; change(v); print v[0], v[1]; }"
+    )
+    sema_accepted(source)
+    rc, out, err = run_and_capture(source)
+    assert rc == 0, err
+    assert out == ["9 2"]

@@ -223,7 +223,7 @@ func power(base: float, exp: float) : float {
 ```
 
 ### Reference parameters
-Prefix a parameter with `ref` to pass it by reference (read-write). The argument must be an lvalue (variable or assignable expression); temporaries, enum variants, and two `ref` params bound to the same variable are compile errors. `ref` is written on the parameter declaration only — a call site passes the plain argument.
+Prefix a parameter with `ref` to pass it by reference (read-write). The argument must be an lvalue (variable or assignable expression) with the same storage type as the parameter. `int` and `i32` (and `float` and `f64`) are spelling aliases, but numeric widening, changes of signedness, and changes of array shape are not permitted. Temporaries, enum variants, indexed string bytes, and two `ref` params bound to the same variable are compile errors. `ref` is written on the parameter declaration only — a call site passes the plain argument.
 
 ```aev
 func swap(a: ref int, b: ref int) {
