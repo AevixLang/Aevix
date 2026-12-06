@@ -3267,8 +3267,14 @@ void CodeGenerator::generate_epoch(const Epoch& ep) {
     auto save = builder->CreateCall(epoch_begin_func, {}, "epoch.save");
     epoch_tokens.push_back(save);
     cleanup_frames_.push_back({save, {}});
-    push_scope();
     const New* scratch = sos_mode_ && loop_depth_ > 0 ? reusable_epoch_scratch(ep) : nullptr;
+    if (scratch) {
+        // Slice metadata is partly keyed by spelling rather than storage slot.
+        // Leave shadowing on the standard allocation path until it is scoped.
+        llvm::Type* outer_type = nullptr;
+        if (lookup_var(ep.body.front()->let.name, outer_type)) scratch = nullptr;
+    }
+    push_scope();
     for (size_t i = 0; i < ep.body.size(); ++i) {
         const auto* outer_scratch = reusable_epoch_scratch_;
         reusable_epoch_scratch_ = i == 0 ? scratch : nullptr;

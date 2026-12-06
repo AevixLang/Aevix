@@ -179,3 +179,29 @@ def test_promoted_epoch_scratch_preserves_runtime_bounds_diagnostic(tmp_path):
         assert arena_allocs(fn) == (0 if enabled else 1)
         assert "@__aevix_oob" in fn
         assert observed == (1, "array index 2 out of bounds (size 2)\n", "")
+
+
+def test_epoch_scratch_leaves_outer_slice_shadowing_on_arena(tmp_path):
+    source = """
+    func shadow(): int {
+        let scratch = new int[1];
+        scratch[0] = 7;
+        let sum = scratch[0];
+        for step in 0..<3 {
+            epoch {
+                let scratch = new int[1];
+                sum += scratch[0];
+                scratch[0] = 5;
+                sum += scratch[0];
+            }
+        }
+        return sum;
+    }
+    print shadow();
+    """
+    for enabled in (False, True):
+        raw, _, observed = build(tmp_path, source, enabled)
+        fn = function_ir(raw, "shadow")
+        assert arena_allocs(fn) == 2
+        assert "sos.epoch.scratch" not in fn
+        assert observed == (0, "22\n", "")
