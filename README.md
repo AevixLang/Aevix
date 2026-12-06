@@ -33,13 +33,14 @@ Aevix aims to push beyond existing languages by combining:
   `install`, `update`, `vendor`, `tree` and `why`
 - **C++ frontend** — handwritten lexer and recursive-descent parser
 
-### Roadmap
-- **Self-Optimizing Semantics (SOS)** — Compiler-driven SIMD and stack promotion
-- **Context Polymorphism** — Function codegen adapts to calling context
-- **Proof-Carrying Safety** — Compile-time invariant proofs to strip runtime checks
+### Self-Optimizing Semantics
+- Use `aevix build --sos` to enable conservative compiler transformations.
+- Use `aevix build --sos-report` to see which decisions the compiler made.
+- See the [SOS guide](docs/SOS.md) for the supported patterns, fallbacks and
+  how to reproduce correctness and performance checks.
 
 ### Known boundaries
-- Collections are monomorphic (`int`/`string` variants); generics are not in 0.3.
+- Collections are monomorphic (`int`/`string` variants); general-purpose generics are not supported.
 - Remote packages come from git tags and HTTP registries; installs verify checksums.
 - Functions are top-level only (no closures). This is a deliberate language rule.
 
@@ -186,7 +187,7 @@ program. Run the executable at the path printed by the build with
 `./aevix build example.aev --profile example.profdata`. Use the same compiler,
 LLVM toolchain and source for both builds. Instrumentation requires Clang with
 its profiling runtime next to `opt`. This workflow was verified with LLVM
-23.1.0 on macOS ARM64. `--sos` independently enables SOS hints.
+23.1.0 on macOS ARM64. Profile guidance is independent of [SOS](docs/SOS.md).
 
 ### Global install
 On Unix, run `python3 bootstrap.py --install-cli` to create CLI links in
@@ -250,12 +251,14 @@ Contributions are welcome! Please feel free to submit a Pull Request.
 - `func` declarations are allowed only at the top level of a file.
 - `import` is top-level only. Without `as`, imported declarations merge globally; `import "mod" as mod;` scopes them behind the alias (`mod.fn()`, `mod.Type`, `mod.Color.red`).
 - Package imports (`name:module`) resolve against a project `aevix.lock` authored by `aevix-pm`. Local `path`, remote `git` and HTTP registry dependencies are supported.
-- Collections are monomorphic (`int`/`string` variants); generics are not in 0.3.
+- Collections are monomorphic (`int`/`string` variants); general-purpose generics are not supported.
 - The arena grows on demand. An epoch restores the saved allocation point and releases mappings opened after it.
 - `hot` accelerates loops (cache-line aligned slots, vectorize/unroll
   metadata consumed by the pipeline's `opt -O2` stage, allocation prefetch)
   but register allocation inside it is still left to LLVM.
-- Experimental SOS includes LLVM loop hints and selected allocation optimizations. Context polymorphism remains planned.
+- SOS can elide selected bounds checks, reuse short-lived stack scratch and
+  specialize small scalar functions. General contextual polymorphism and
+  whole-program lifetime proofs remain research directions.
 
 ## Acknowledgments
 

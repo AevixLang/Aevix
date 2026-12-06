@@ -3,6 +3,7 @@
 
 import argparse
 import hashlib
+from itertools import permutations
 import json
 import os
 from pathlib import Path
@@ -11,7 +12,7 @@ import statistics
 import subprocess
 import tempfile
 
-from runtime import capture, output_prefix
+from runtime import capture_sample, output_prefix
 
 HERE = Path(__file__).resolve().parent
 C_FLAGS = ("-O2", "-std=c11", "-Wall", "-Wextra", "-Werror")
@@ -70,22 +71,25 @@ def reference_tests(reference, work):
 
 
 def measure_pair(commands, expected, args, env):
-    samples = {name: {"wall_ms": [], "peak_rss_bytes": []} for name in commands}
+    samples = {name: {"wall_ms": [], "cpu_ms": [], "peak_rss_bytes": []} for name in commands}
+    orders = list(permutations(commands))
     for i in range(args.repeats + args.warmups):
-        order = list(commands)
-        if i % 2:
-            order.reverse()
+        order = orders[i % len(orders)]
         for name in order:
             program, *argv = commands[name]
-            actual, wall, rss = capture(program, argv, env)
+            (actual, diagnostics), wall, rss, cpu_ms = capture_sample(program, argv, env)
+            if diagnostics:
+                raise RuntimeError(f"{name} emitted unexpected diagnostics: {diagnostics!r}")
             if actual != expected:
                 actual_sha = hashlib.sha256(actual).hexdigest()
                 raise RuntimeError(f"{name} output differs from the independent oracle (sample {i + 1}, SHA-256 {actual_sha})")
             if i >= args.warmups:
                 samples[name]["wall_ms"].append(round(wall, 4))
+                samples[name]["cpu_ms"].append(round(cpu_ms, 4))
                 samples[name]["peak_rss_bytes"].append(rss)
     for value in samples.values():
         value["median_wall_ms"] = statistics.median(value["wall_ms"])
+        value["median_cpu_ms"] = statistics.median(value["cpu_ms"])
         memory = [rss for rss in value["peak_rss_bytes"] if rss is not None]
         value["median_peak_rss_bytes"] = statistics.median(memory) if memory else None
     return samples
@@ -96,6 +100,7 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--report", type=Path, help="prebuilt Aevix Report executable")
     mode.add_argument("--reference-only", action="store_true", help="compile and test the C reference without benchmarking")
+    parser.add_argument("--report-sos", type=Path, help="optional executable built from exactly the same Report source with SOS enabled")
     parser.add_argument("--sizes", type=int, nargs="+", default=(1_000, 100_000, 1_000_000))
     parser.add_argument("--groups", type=int, default=64)
     parser.add_argument("--repeats", type=int, default=7)
@@ -116,7 +121,10 @@ def main():
     if args.report and not hasattr(os, "wait4"):
         parser.error("paired RSS measurements require Unix process accounting")
 
+    if args.report_sos and not args.report:
+        parser.error("--report-sos requires --report")
     report = args.report.resolve(strict=True) if args.report else None
+    report_sos = args.report_sos.resolve(strict=True) if args.report_sos else None
     env = dict(os.environ)
     env.pop("AEVIX_SOS", None)
     with tempfile.TemporaryDirectory(prefix="aevix-report-bench-") as folder:
@@ -130,6 +138,18 @@ def main():
         config = work / "default.json"
         config.write_bytes(b"{}\n")
         workloads = []
+        invalid = work / "malformed.tsv"
+        invalid.write_bytes(b"books\t20\nbooks\tbad\n")
+        rejection = {}
+        for label, executable in (("normal", report), ("sos", report_sos)):
+            if executable:
+                run = subprocess.run([executable, config, invalid], capture_output=True, timeout=30, env=env)
+                outcome = (run.returncode, run.stdout, run.stderr)
+                if run.returncode != 2 or run.stdout or b"line 2:" not in run.stderr:
+                    raise RuntimeError(f"{label} accepted malformed input or lost the diagnostic: {outcome!r}")
+                rejection[label] = outcome
+        if report_sos and rejection["normal"] != rejection["sos"]:
+            raise RuntimeError(f"SOS changed the malformed-input diagnostic: {rejection!r}")
         for size in args.sizes:
             tsv = work / f"input-{size}.tsv"
             expected = generate(tsv, size, args.groups)
@@ -137,6 +157,8 @@ def main():
                 "aevix": (report, config, tsv),
                 "c": (reference, tsv),
             }
+            if report_sos:
+                commands["aevix_sos"] = (report_sos, config, tsv)
             workloads.append({
                 "rows": size,
                 "group_count": min(size, args.groups),
@@ -153,6 +175,8 @@ def main():
             "warmups_per_language": args.warmups,
             "repeats_per_language": args.repeats,
             "aevix_report_sha256": hashlib.sha256(report.read_bytes()).hexdigest(),
+            "aevix_sos_sha256": hashlib.sha256(report_sos.read_bytes()).hexdigest() if report_sos else None,
+            "verified_malformed_input_exit": rejection["normal"][0],
             "aevix_report_revision": args.revision,
             "aevix_compiler": args.aevix_version,
             "c_compiler": output_prefix([args.cc, "--version"], env),

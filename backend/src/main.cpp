@@ -24,6 +24,7 @@ int main(int argc, char** argv) {
         if (!args.source.empty()) generator.set_file(args.source);
         generator.generate_program(program, signatures);
         generator.finalize();
+        generator.print_sos_report();
     } catch (const std::runtime_error& e) {
         std::cerr << "❌ Codegen error: " << e.what() << std::endl;
         return 1;

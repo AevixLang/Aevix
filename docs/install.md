@@ -3,7 +3,7 @@
 macOS ARM64 and Ubuntu 24.04 x86-64 packages are available. macOS still needs an Apple SDK and linker; this is not a notarized package. On Ubuntu some system linker tools and libc development files are required (tested with binutils, GCC and libc6-dev). The package supplies LLVM/Clang, not the OS SDK. The versioned command verifies the launcher before it runs; the launcher checks both download hashes and the signed archive. System installation uses sudo only after download and verification.
 
 ```sh
-(set -e; f=$(mktemp); trap 'rm -f "$f"' EXIT; curl -fsSL --proto '=https' --proto-redir '=https' https://github.com/AevixLang/Aevix/releases/download/v0.12.0/install-aevix.sh -o "$f"; if command -v sha256sum >/dev/null 2>&1; then sum=$(sha256sum "$f"); else sum=$(shasum -a 256 "$f"); fi; test "${sum%% *}" = 773609bf3e521570c5d415b6a7a053e1352059b5c0a9b681fa1497836ed21770 || { echo 'Aevix installer checksum mismatch' >&2; exit 1; }; sh "$f" --system)
+(set -e; f=$(mktemp); trap 'rm -f "$f"' EXIT; curl -fsSL --proto '=https' --proto-redir '=https' https://github.com/AevixLang/Aevix/releases/download/v0.13.0/install-aevix.sh -o "$f"; if command -v sha256sum >/dev/null 2>&1; then sum=$(sha256sum "$f"); else sum=$(shasum -a 256 "$f"); fi; test "${sum%% *}" = 8d999071a0e7e51d1f5a442c3cf89362ebc15a998c568c0a865cc1739db8468b || { echo 'Aevix installer checksum mismatch' >&2; exit 1; }; sh "$f" --system)
 ```
 
 Replace `--system` with `--user` for a personal install; make sure `~/.local/bin` is on PATH. Check the result with `aevix --version` and `aevix doctor`.

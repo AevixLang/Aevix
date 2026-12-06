@@ -7,6 +7,7 @@
 // ============================================================================
 #include "codegen.hpp"
 #include "conversions.hpp"
+#include "sos_context.hpp"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Module.h"
@@ -18,10 +19,12 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cmath>
+#include <cstdint>
 #include <iostream>
 #include <limits>
 #include <map>
 #include <stack>
+#include <string_view>
 
 namespace {
 // Tracks how many loop bodies are open while statements are generated.
@@ -33,6 +36,165 @@ struct LoopDepthGuard {
     explicit LoopDepthGuard(int& d) : depth(d) { ++depth; }
     ~LoopDepthGuard() { --depth; }
 };
+// Allow only operations that cannot expose or change the address of the
+// induction variable. New expression/statement kinds are denied by default.
+bool hot_bounds_read(const Expr* expr) {
+    if (dynamic_cast<const Variable*>(expr) || dynamic_cast<const Number*>(expr)) return true;
+    if (auto* index = dynamic_cast<const Index*>(expr)) {
+        return dynamic_cast<const Variable*>(index->object.get())
+            && hot_bounds_read(index->index.get());
+    }
+    const auto operands_are_reads = [](const auto* binary) {
+        return hot_bounds_read(binary->left.get()) && hot_bounds_read(binary->right.get());
+    };
+    if (auto* binary = dynamic_cast<const Add*>(expr)) return operands_are_reads(binary);
+    if (auto* binary = dynamic_cast<const Sub*>(expr)) return operands_are_reads(binary);
+    if (auto* binary = dynamic_cast<const Mul*>(expr)) return operands_are_reads(binary);
+    if (auto* binary = dynamic_cast<const Div*>(expr)) return operands_are_reads(binary);
+    if (auto* binary = dynamic_cast<const Mod*>(expr)) return operands_are_reads(binary);
+    if (auto* neg = dynamic_cast<const Neg*>(expr)) return hot_bounds_read(neg->value.get());
+    return false;
+}
+
+unsigned hot_bounds_limit(const For& loop) {
+    if (!loop.init || loop.init->kind != Stmt::Kind::Let || !loop.body
+        || !loop.step || loop.step->kind != Stmt::Kind::Assign || !loop.step->assign_stmt) return 0;
+    const auto& init = loop.init->let;
+    const auto* zero = dynamic_cast<const Number*>(init.value.get());
+    if (init.var_type != "int" || !zero || zero->value != 0) return 0;
+
+    const auto* cond = dynamic_cast<const CmpOp*>(loop.condition.get());
+    if (!cond || cond->op != "<") return 0;
+    const auto* counter = dynamic_cast<const Variable*>(cond->left.get());
+    const auto* limit = dynamic_cast<const Number*>(cond->right.get());
+    if (!counter || counter->name != init.name || !limit || limit->value == 0
+        || limit->value > std::numeric_limits<std::int32_t>::max()) return 0;
+
+    const auto& step = *loop.step->assign_stmt;
+    const auto* target = dynamic_cast<const Variable*>(step.name.get());
+    const auto* one = dynamic_cast<const Number*>(step.value.get());
+    if (!target || target->name != init.name || step.op != "+=" || !one || one->value != 1) return 0;
+
+    for (const auto& stmt : loop.body->body) {
+        // Only straight-line assignments. No calls, shadowing, control flow,
+        // defers, or lvalues that can alias the fresh scalar counter slot.
+        if (!stmt || stmt->kind != Stmt::Kind::Assign || !stmt->assign_stmt) return 0;
+        const auto& assignment = *stmt->assign_stmt;
+        if (auto* var = dynamic_cast<const Variable*>(assignment.name.get())) {
+            if (var->name == init.name) return 0;
+        } else if (!dynamic_cast<const Index*>(assignment.name.get())
+                   || !hot_bounds_read(assignment.name.get())) {
+            return 0;
+        }
+        if (!hot_bounds_read(assignment.value.get())) return 0;
+    }
+    // Starts at zero; after each body the fixed +1 reaches at most limit,
+    // a signed int. The condition makes [0, limit) the body-only range.
+    return static_cast<unsigned>(limit->value);
+}
+
+// A scratch slice may be addressed only by direct scalar indexing. Fail
+// closed on unfamiliar AST nodes rather than infer their aliasing behavior.
+class EpochScratchUses {
+public:
+    explicit EpochScratchUses(const std::string& binding) : binding_(binding) {}
+
+    bool statements(const std::vector<std::shared_ptr<Stmt>>& body, size_t start = 0) const {
+        for (size_t i = start; i < body.size(); ++i)
+            if (!statement(body[i].get())) return false;
+        return true;
+    }
+
+private:
+    const std::string& binding_;
+
+    bool expression(const Expr* expr, bool allow_index = true) const {
+        if (auto* var = dynamic_cast<const Variable*>(expr)) return var->name != binding_;
+        if (dynamic_cast<const Number*>(expr) || dynamic_cast<const Float*>(expr)
+            || dynamic_cast<const Bool*>(expr) || dynamic_cast<const String*>(expr)) return true;
+        if (auto* index = dynamic_cast<const Index*>(expr)) {
+            if (auto* var = dynamic_cast<const Variable*>(index->object.get());
+                var && var->name == binding_) {
+                return allow_index && expression(index->index.get(), allow_index);
+            }
+            return expression(index->object.get(), false) && expression(index->index.get(), allow_index);
+        }
+        const auto operands_safe = [&](const auto* binary) {
+            return expression(binary->left.get(), allow_index)
+                && expression(binary->right.get(), allow_index);
+        };
+        if (auto* binary = dynamic_cast<const Add*>(expr)) return operands_safe(binary);
+        if (auto* binary = dynamic_cast<const Sub*>(expr)) return operands_safe(binary);
+        if (auto* binary = dynamic_cast<const Mul*>(expr)) return operands_safe(binary);
+        if (auto* binary = dynamic_cast<const Div*>(expr)) return operands_safe(binary);
+        if (auto* binary = dynamic_cast<const Mod*>(expr)) return operands_safe(binary);
+        if (auto* binary = dynamic_cast<const CmpOp*>(expr)) return operands_safe(binary);
+        if (auto* binary = dynamic_cast<const And*>(expr)) return operands_safe(binary);
+        if (auto* binary = dynamic_cast<const Or*>(expr)) return operands_safe(binary);
+        if (auto* neg = dynamic_cast<const Neg*>(expr)) return expression(neg->value.get(), allow_index);
+        if (auto* not_expr = dynamic_cast<const Not*>(expr)) return expression(not_expr->value.get(), allow_index);
+        if (auto* call = dynamic_cast<const Call*>(expr)) {
+            // No use of scratch inside arguments, even a scalar element: calls
+            // may lower lvalue arguments to addresses for ref parameters.
+            for (const auto& arg : call->args)
+                if (!expression(arg.get(), false)) return false;
+            return true;
+        }
+        return false;
+    }
+
+    bool block(const std::shared_ptr<Block>& body) const {
+        return !body || statements(body->body);
+    }
+
+    bool statement(const Stmt* stmt) const {
+        if (!stmt) return false;
+        switch (stmt->kind) {
+            case Stmt::Kind::Let:
+                return stmt->let.name != binding_ && expression(stmt->let.value.get());
+            case Stmt::Kind::Assign:
+                return stmt->assign_stmt && expression(stmt->assign_stmt->name.get())
+                    && expression(stmt->assign_stmt->value.get());
+            case Stmt::Kind::If:
+                return stmt->if_stmt && expression(stmt->if_stmt->condition.get())
+                    && block(stmt->if_stmt->then_block) && block(stmt->if_stmt->else_block);
+            case Stmt::Kind::While:
+                return stmt->while_stmt && expression(stmt->while_stmt->condition.get())
+                    && block(stmt->while_stmt->body);
+            case Stmt::Kind::For:
+                if (!stmt->for_stmt) return false;
+                return (!stmt->for_stmt->init || statement(stmt->for_stmt->init.get()))
+                    && (!stmt->for_stmt->condition || expression(stmt->for_stmt->condition.get()))
+                    && (!stmt->for_stmt->step || statement(stmt->for_stmt->step.get()))
+                    && block(stmt->for_stmt->body);
+            case Stmt::Kind::Break:
+            case Stmt::Kind::Continue:
+                return true;
+            case Stmt::Kind::Return:
+                return stmt->return_stmt
+                    && (!stmt->return_stmt->value || expression(stmt->return_stmt->value.get()));
+            case Stmt::Kind::CallStmt:
+                return expression(stmt->call_stmt.get());
+            case Stmt::Kind::Defer:
+                return expression(stmt->deferred_call.get());
+            default:
+                return false;
+        }
+    }
+};
+
+const New* reusable_epoch_scratch(const Epoch& epoch) {
+    if (epoch.body.empty() || !epoch.body.front() || epoch.body.front()->kind != Stmt::Kind::Let)
+        return nullptr;
+    const auto& binding = epoch.body.front()->let;
+    if (!binding.var_type.empty() && binding.var_type != "int[]") return nullptr;
+    const auto* alloc = dynamic_cast<const New*>(binding.value.get());
+    if (!alloc || alloc->base != "int") return nullptr;
+    const auto* count = dynamic_cast<const Number*>(alloc->size.get());
+    if (!count || count->value < 1 || count->value > 256) return nullptr;
+    return EpochScratchUses(binding.name).statements(epoch.body, 1) ? alloc : nullptr;
+}
+
 // Guard the operands after the caller has applied the language's width and
 // signedness coercion. LLVM integer division and remainder do not define
 // division by zero or signed MIN/-1. Aevix reports both as runtime errors.
@@ -122,6 +284,8 @@ CodeGenerator::CodeGenerator()
     build_conv_runtime();
 
     if (const char* e = std::getenv("AEVIX_SOS"); e && *e) sos_mode_ = true;
+    if (const char* e = std::getenv("AEVIX_SOS_REPORT"); sos_mode_ && e && std::string_view(e) == "1")
+        sos_report_ = true;
     named_values.emplace_back();
     named_types.emplace_back();
     var_type_names_.emplace_back();
@@ -1261,23 +1425,19 @@ llvm::Value* CodeGenerator::coerce_expr_to(const std::shared_ptr<Expr>& e, const
 // Array Handling
 // ============================================================================
 
-llvm::Value* CodeGenerator::gen_ref_arg_ptr(const std::shared_ptr<Expr>& e) {
+llvm::Value* CodeGenerator::gen_ref_arg_ptr(const std::shared_ptr<Expr>& e,
+                                                 llvm::Type*& storage_type) {
     if (auto var = std::dynamic_pointer_cast<Variable>(e)) {
-        llvm::Type* ty = nullptr;
-        llvm::Value* alloc = lookup_var(var->name, ty);
+        llvm::Value* alloc = lookup_var(var->name, storage_type);
         if (!alloc) error("Cannot resolve lvalue: " + var->name);
         if (is_ref_var(var->name))
             return builder->CreateLoad(builder->getPtrTy(), alloc, var->name + ".ref");
         return alloc;
     }
-    if (auto ix = std::dynamic_pointer_cast<Index>(e)) {
-        llvm::Type* elem_ty = nullptr;
-        return gen_index_ptr(*ix, elem_ty);
-    }
-    if (auto ma = std::dynamic_pointer_cast<MemberAccess>(e)) {
-        llvm::Type* fty = nullptr;
-        return gen_member_ptr_inner(*ma, fty);
-    }
+    if (auto ix = std::dynamic_pointer_cast<Index>(e))
+        return gen_index_ptr(*ix, storage_type);
+    if (auto ma = std::dynamic_pointer_cast<MemberAccess>(e))
+        return gen_member_ptr_inner(*ma, storage_type);
     error("Cannot pass a temporary value to a ref parameter");
     return nullptr;
 }
@@ -1433,7 +1593,19 @@ llvm::Value* CodeGenerator::gen_index_ptr(const Index& top, llvm::Type*& elem_ty
             }
         }
 
-        if (!safe_const) {
+        bool safe_hot_counter = false;
+        if (hot_bounds_.counter_slot && var && !is_ref_var(var->name)
+            && !is_open && chain.size() == 1 && dim > 0
+            && !cur_arr->getArrayElementType()->isAggregateType()
+            && hot_bounds_.limit <= static_cast<unsigned>(dim)) {
+            if (auto* counter = dynamic_cast<const Variable*>((*it)->index.get())) {
+                llvm::Type* ty = nullptr;
+                safe_hot_counter = lookup_var(counter->name, ty) == hot_bounds_.counter_slot;
+            }
+        }
+
+        if (sos_report_ && safe_hot_counter && !safe_const) ++sos_summary_.hot_bounds_elided;
+        if (!safe_const && !safe_hot_counter) {
             llvm::Value* neg = builder->CreateICmpSLT(idx, builder->getInt32(0));
             llvm::Value* huge;
             if (dim >= 0) {
@@ -1529,9 +1701,31 @@ llvm::Value* CodeGenerator::gen_new(const New& n) {
         const bool promote = epoch_depth() > 0 && loop_depth_ == 0 &&
                              !function_may_escape_ && elem->isIntegerTy() &&
                              nval * elem_bytes <= SOS_STACK_PROMOTE_BYTES;
-        if (promote) {
+        // Each proven declaration site owns a separate entry-block slot.
+        // Cap total extra storage per activation, including in recursive calls.
+        constexpr unsigned FRAME_SCRATCH_BUDGET = 4096;
+        unsigned* used = nullptr;
+        if (reusable_epoch_scratch_ == &n && elem->isIntegerTy(32)) {
+            auto* function = builder->GetInsertBlock()->getParent();
+            used = &frame_scratch_bytes_[function];
+        }
+        const bool reuse = used && nval * elem_bytes <= FRAME_SCRATCH_BUDGET - *used;
+        if (sos_report_ && used && !reuse) ++sos_summary_.scratch_budget;
+        if (promote || reuse) {
             llvm::ArrayType* aty = llvm::ArrayType::get(elem, nval);
-            llvm::Value* ptr = builder->CreateAlloca(aty, nullptr, "sos.stack");
+            llvm::Value* ptr;
+            if (reuse) {
+                *used += static_cast<unsigned>(nval * elem_bytes);
+                if (sos_report_) {
+                    ++sos_summary_.scratch_sites;
+                    sos_summary_.scratch_bytes += static_cast<unsigned>(nval * elem_bytes);
+                }
+                ptr = create_alloca(aty, nullptr, "sos.epoch.scratch");
+            } else {
+                ptr = builder->CreateAlloca(aty, nullptr, "sos.stack");
+            }
+            // Only the allocation moves: initialization still executes at the
+            // original site, on every iteration and before any possible read.
             llvm::Function* memset_fn = llvm::Intrinsic::getOrInsertDeclaration(
                 module.get(), llvm::Intrinsic::memset, llvm::Type::getVoidTy(*context),
                 {llvm::PointerType::getUnqual(*context), builder->getInt8Ty(),
@@ -2396,8 +2590,14 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
             }
 
             if (is_ref) {
-                auto addr = gen_ref_arg_ptr(call->args[i]);
+                llvm::Type* actual_storage = nullptr;
+                auto addr = gen_ref_arg_ptr(call->args[i], actual_storage);
                 if (!addr) return nullptr;
+                // Opaque pointers cannot encode the pointee's width/shape.
+                // Guard it even when the backend is invoked without sema.
+                if (actual_storage != signature_type_for(ptn, "ref argument")) {
+                    error("ref argument has incompatible storage for '" + ptn + "'");
+                }
                 args.push_back(addr);
                 continue;
             }
@@ -2439,7 +2639,7 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
             builder->CreateCall(func, args);
             return nullptr;
         }
-        return builder->CreateCall(func, args, "calltmp");
+        return builder->CreateCall(sos_context_target(*call, func), args, "calltmp");
     }
     if (auto add = std::dynamic_pointer_cast<Add>(expr)) {
         auto left = generate_expr(add->left);
@@ -2981,7 +3181,11 @@ llvm::Value* CodeGenerator::let_slot(llvm::Type* ty, const llvm::Twine& name) {
 }
 
 void CodeGenerator::attach_hot_loop_metadata(llvm::Instruction* br, bool force) {
-    if ((!force && hot_depth_ == 0) || !br) return;
+    if (!br) return;
+    if (!force && hot_depth_ == 0) {
+        if (sos_report_) ++sos_summary_.loop_hints_withheld;
+        return;
+    }
     // Build !llvm.loop metadata that enables vectorization and unrolling.
     auto* ctx = &*context;
     llvm::Metadata* loop_id_args[] = {
@@ -2999,6 +3203,7 @@ void CodeGenerator::attach_hot_loop_metadata(llvm::Instruction* br, bool force) 
     llvm::MDNode* loop_id = llvm::MDNode::getDistinct(*ctx, loop_id_args);
     // First operand is a self-reference.
     loop_id->replaceOperandWith(0, loop_id);
+    if (sos_report_ && force && hot_depth_ == 0) ++sos_summary_.loop_hints_injected;
     br->setMetadata(llvm::LLVMContext::MD_loop, loop_id);
 }
 
@@ -3077,8 +3282,24 @@ void CodeGenerator::generate_epoch(const Epoch& ep) {
     auto save = builder->CreateCall(epoch_begin_func, {}, "epoch.save");
     epoch_tokens.push_back(save);
     cleanup_frames_.push_back({save, {}});
+    const New* scratch = sos_mode_ && loop_depth_ > 0 ? reusable_epoch_scratch(ep) : nullptr;
+    if (sos_report_ && loop_depth_ > 0 && !scratch) ++sos_summary_.scratch_not_proven;
+    if (scratch) {
+        // Slice metadata is partly keyed by spelling rather than storage slot.
+        // Leave shadowing on the standard allocation path until it is scoped.
+        llvm::Type* outer_type = nullptr;
+        if (lookup_var(ep.body.front()->let.name, outer_type)) {
+            scratch = nullptr;
+            if (sos_report_) ++sos_summary_.scratch_shadowed;
+        }
+    }
     push_scope();
-    for (const auto& stmt : ep.body) generate_stmt(stmt);
+    for (size_t i = 0; i < ep.body.size(); ++i) {
+        const auto* outer_scratch = reusable_epoch_scratch_;
+        reusable_epoch_scratch_ = i == 0 ? scratch : nullptr;
+        generate_stmt(ep.body[i]);
+        reusable_epoch_scratch_ = outer_scratch;
+    }
     finish_cleanup_frame();
     pop_scope();
     epoch_tokens.pop_back();
@@ -3528,7 +3749,7 @@ void CodeGenerator::generate_while(const While& w) {
     loop_ctx.pop_back();
     if (!block_has_terminator(builder->GetInsertBlock())) {
         auto* br = builder->CreateBr(cond_block);
-        attach_hot_loop_metadata(br, sos_mode_);
+        attach_hot_loop_metadata(br, false);
     }
 
     func->insert(func->end(), merge_block);
@@ -3560,7 +3781,26 @@ void CodeGenerator::generate_for(const For& f) {
 
     builder->SetInsertPoint(body_block);
     loop_ctx.push_back({merge_block, step_block, cleanup_frames_.size()});
+    const auto previous_proof = hot_bounds_;
+    // For ordinary loops request LLVM hints only for the conservative counted
+    // scalar shape we know how to inspect. Calls, runtime bounds, for-in and
+    // while loops leave the cost model alone unless the user wrote hot.
+    const auto limit = sos_mode_ ? hot_bounds_limit(f) : 0;
+    if (sos_mode_ && hot_depth_ > 0) {
+        bool proven = false;
+        if (limit) {
+            llvm::Type* ty = nullptr;
+            auto* slot = lookup_var(f.init->let.name, ty);
+            if (llvm::isa_and_nonnull<llvm::AllocaInst>(slot) && ty->isIntegerTy(32)
+                && lookup_var_type_name(f.init->let.name) == "int" && !is_ref_var(f.init->let.name)) {
+                hot_bounds_ = {slot, limit};
+                proven = true;
+            }
+        }
+        if (sos_report_ && !proven) ++sos_summary_.hot_loop_not_proven;
+    }
     generate_block(f.body);
+    hot_bounds_ = previous_proof;
     loop_ctx.pop_back();
     if (!block_has_terminator(builder->GetInsertBlock())) builder->CreateBr(step_block);
 
@@ -3568,7 +3808,7 @@ void CodeGenerator::generate_for(const For& f) {
     if (f.step) generate_stmt(f.step);
     if (!block_has_terminator(builder->GetInsertBlock())) {
         auto* br = builder->CreateBr(cond_block);
-        attach_hot_loop_metadata(br, sos_mode_);
+        attach_hot_loop_metadata(br, limit >= 4);
     }
 
     func->insert(func->end(), merge_block);
@@ -3646,7 +3886,7 @@ void CodeGenerator::generate_for_in(const ForIn& fi) {
     builder->CreateStore(inext, i);
     {
         auto* br = builder->CreateBr(cond_block);
-        attach_hot_loop_metadata(br, sos_mode_);
+        attach_hot_loop_metadata(br, false);
     }
 
     func->insert(func->end(), merge_block);
@@ -3750,13 +3990,49 @@ void CodeGenerator::declare_func(const FuncDecl& fd) {
     functions[fd.name] = func;
     func_params_[fd.name] = fd.params;
     return_type_names_[fd.name] = fd.return_type;
+    if (sos_mode_ && aevix_sos_context::ScalarArms{}.eligible(fd))
+        sos_context_candidates_.emplace(func, &fd);
+}
+
+// Reuse one variant per literal Boolean value; after eight per module use the
+// ordinary function. Keep normal argument lowering (including side effects)
+// and its original ABI. A literal-only call never targets the other arm.
+llvm::Function* CodeGenerator::sos_context_target(const Call& call, llvm::Function* original) {
+    if (!sos_mode_ || call.args.empty() || call.args.size() != original->arg_size())
+        return original;
+    const auto candidate = sos_context_candidates_.find(original);
+    const auto* literal = dynamic_cast<const Bool*>(call.args.front().get());
+    if (candidate == sos_context_candidates_.end()) return original;
+    if (!literal) {
+        if (sos_report_) ++sos_summary_.context_dynamic;
+        return original;
+    }
+    for (const auto& variant : sos_context_variants_)
+        if (variant.declaration == candidate->second && variant.selector == literal->value) {
+            if (sos_report_) ++sos_summary_.context_calls;
+            return variant.function;
+        }
+    constexpr std::size_t module_variant_limit = 8;
+    if (sos_context_variants_.size() >= module_variant_limit) {
+        if (sos_report_) ++sos_summary_.context_budget;
+        return original;
+    }
+
+    auto* variant = llvm::Function::Create(original->getFunctionType(), llvm::Function::InternalLinkage,
+        original->getName() + (literal->value ? ".sos.true" : ".sos.false"), module.get());
+    sos_context_variants_.push_back({candidate->second, variant, literal->value});
+    if (sos_report_) ++sos_summary_.context_calls;
+    return variant;
 }
 
 void CodeGenerator::generate_func_decl(const FuncDecl& fd) {
     auto it = functions.find(fd.name);
     if (it == functions.end()) return;
-    llvm::Function* func = it->second;
+    generate_func_body(fd, it->second, fd.body);
+}
 
+void CodeGenerator::generate_func_body(const FuncDecl& fd, llvm::Function* func,
+                                      const std::shared_ptr<Block>& body) {
     auto entry = llvm::BasicBlock::Create(*context, "entry", func);
     builder->SetInsertPoint(entry);
 
@@ -3807,7 +4083,7 @@ void CodeGenerator::generate_func_decl(const FuncDecl& fd) {
         }
     }
 
-    generate_block(fd.body);
+    generate_block(body);
     if (!block_has_terminator(builder->GetInsertBlock())) {
         llvm::Type* ret_ty = func->getReturnType();
         if (ret_ty->isVoidTy()) builder->CreateRetVoid();
@@ -3857,6 +4133,27 @@ void CodeGenerator::generate_stmt(const std::shared_ptr<Stmt>& stmt) {
 bool CodeGenerator::block_has_terminator(llvm::BasicBlock* bb) {
     if (bb->empty()) return false;
     return bb->back().isTerminator();
+}
+
+void CodeGenerator::print_sos_report() const {
+    if (!sos_report_) return;
+    const auto& s = sos_summary_;
+    // Fixed labels and numbers only: no filenames, symbols or source text.
+    std::cerr << "AEVIX_SOS_REPORT {\"schema\":1,"
+              << "\"hot_bounds_elided\":" << s.hot_bounds_elided
+              << ",\"loop_hints_injected\":" << s.loop_hints_injected
+              << ",\"epoch_scratch_sites\":" << s.scratch_sites
+              << ",\"epoch_scratch_bytes\":" << s.scratch_bytes
+              << ",\"context_variants\":" << sos_context_variants_.size()
+              << ",\"context_specialized_calls\":" << s.context_calls
+              << ",\"fallbacks\":{\"hot_loop_unproven\":" << s.hot_loop_not_proven
+              << ",\"loop_hints_unproven\":" << s.loop_hints_withheld
+              << ",\"epoch_scratch_unproven\":" << s.scratch_not_proven
+              << ",\"epoch_scratch_shadowed\":" << s.scratch_shadowed
+              << ",\"epoch_scratch_frame_budget\":" << s.scratch_budget
+              << ",\"context_dynamic_selector\":" << s.context_dynamic
+              << ",\"context_variant_budget\":" << s.context_budget
+              << "}}\n";
 }
 
 void CodeGenerator::finalize() {
@@ -3921,5 +4218,13 @@ void CodeGenerator::generate_program(const Program& program,
     // leave the globals unregistered and fail on "unknown variable".
     for (const auto& stmt : program.body) {
         if (stmt->kind == Stmt::Kind::FuncDecl && stmt->func_decl) generate_func_decl(*stmt->func_decl);
+    }
+    // Both arms of every ordinary function have now been lowered/diagnosed.
+    // These are pure scalar bodies without any calls, so emission cannot
+    // recursively queue further variants.
+    for (const auto& variant : sos_context_variants_) {
+        const auto& branch = *variant.declaration->body->body.front()->if_stmt;
+        generate_func_body(*variant.declaration, variant.function,
+                           variant.selector ? branch.then_block : branch.else_block);
     }
 }

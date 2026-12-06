@@ -1,0 +1,10 @@
+{
+  "version": 2,
+  "function": {
+    "name": "family_buffer_checksum",
+    "parameters": [
+      {"name": "data", "type": "u8[]", "mode": "borrowed_readonly"}
+    ],
+    "result": "i64"
+  }
+}

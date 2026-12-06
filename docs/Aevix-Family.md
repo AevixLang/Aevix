@@ -16,6 +16,10 @@ go run ./cmd/aevix-family -aevix ../aevix \
   -input examples/family/scoring.call
 ```
 
+With a signed Aevix installation, run `aevix-family -aevix aevix` with the
+same interface, module and input paths. The selected CLI's own installation
+supplies the native frontend, including when `aevix` is a launcher symlink.
+
 The program prints `42` and `true` on separate lines after the Aevix build log.
 The profile supplies the value `{ "points": 40, "accepted": true }` and the
 increment `2`. The native module returns a new `Score` value. The caller
@@ -47,6 +51,40 @@ value mismatches use `E_CONTRACT` or `E_TYPE`, and native signature mismatches
 use `E_NATIVE_CONTRACT`. The tool reports a JSON path or native line and column
 when available.
 
+## Version 2: read-only byte buffer
+
+The [checksum contract](../tools/examples/family/checksum.interface) accepts
+one `u8[]` parameter with `mode: "borrowed_readonly"` and returns an `i64`.
+The corresponding [call](../tools/examples/family/checksum.call) uses
+`interface_version: 2` and supplies one JSON array of 0 to 4,096 decimal bytes.
+The caller owns the buffer inside an `epoch`; no reference escapes the call
+and the native function may only read individual bytes. This is a separate
+source profile, not a C ABI or a general lifetime checker.
+
+```sh
+cd tools
+go run ./cmd/aevix-family -aevix ../aevix \
+  -contract examples/family/checksum.interface \
+  -module examples/family/checksum.aev \
+  -input examples/family/checksum.call
+```
+
+The example prints `256`. The current proof accepts a single
+`family_buffer_`-prefixed function with an i64 accumulator, an i32 index,
+and a canonical loop from zero to the byte count. The loop can update the
+accumulator with scalar values and copied bytes at that index, then must
+increment the index once. It returns the accumulator. Other AST shapes,
+imports, aliases, writes and calls beyond the checked scalar builtins fail
+closed with `E_BORROW`, before native execution.
+
+Version 2 snapshots bounded UTF-8 module source. The generated bridge is
+self-contained and contains that exact verified function text after line
+ending normalization, so later edits to the module at its original path
+cannot change the already emitted program. Recovery still requires the
+matching module contents and full canonical bridge; both `-emit` and
+`-recover` run normal semantic checks. The version 1 contract and generated
+source remain unchanged.
+
 ## Generate or recover the call
 
 Add `-emit` to the example command to print the generated Aevix source after
@@ -58,8 +96,7 @@ program by re-emitting it. The returned JSON represents the same typed values,
 with canonical field order and formatting. General Aevix source, comments
 added to generated source, and edited code are outside the recovery format.
 
-Independently compiled ABI, borrowed values and general source translation
-remain separate work.
+Independently compiled ABI and general source translation remain separate work.
 
 ## Format a call profile
 

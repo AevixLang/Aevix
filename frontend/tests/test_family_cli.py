@@ -78,6 +78,23 @@ def test_family_runs_native_module_and_emits_checkable_source(family_cli, tmp_pa
     assert "E_NOT_GENERATED" in edited.stderr
 
 
+def test_family_module_can_use_explicit_ref_in_its_implementation(family_cli, tmp_path):
+    module = tmp_path / "scoring.aev"
+    module.write_text(
+        "struct Score { points: i32, accepted: bool }\n"
+        "func add_points(total: ref i32, amount: i32) { total += amount; }\n"
+        "func adjust(score: Score, amount: i32): Score {\n"
+        "    let total = score.points;\n"
+        "    add_points(ref total, amount);\n"
+        "    return Score { points: total, accepted: score.accepted };\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    result = invoke(family_cli, module=module)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines()[-2:] == ["42", "true"]
+
+
 @pytest.mark.parametrize(
     ("patch", "diagnostic"),
     [

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -98,10 +99,28 @@ func TestObjectCacheFingerprintIncludesBytesAndEffectiveOptions(t *testing.T) {
 	}
 }
 
+// Positive cache tests must not inherit loader overrides from the caller
+// (for example setup-python in GitHub Actions). Unset them; an empty value
+// still represents a loader binding. Do not use this in parallel tests.
+func clearTestCacheLoaderOverrides(t *testing.T) {
+	t.Helper()
+	for _, binding := range os.Environ() {
+		name, _, _ := strings.Cut(binding, "=")
+		if strings.HasPrefix(name, "LD_") || strings.HasPrefix(name, "DYLD_") || name == "GLIBC_TUNABLES" {
+			// Setenv arranges cleanup and guards against use in a parallel test.
+			t.Setenv(name, "")
+			if err := os.Unsetenv(name); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
 func TestObjectCachePrivateDirectoryAndRedirectedToolchain(t *testing.T) {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		t.Skip("cache is currently enabled on macOS and Linux")
 	}
+	clearTestCacheLoaderOverrides(t)
 	root := t.TempDir()
 	t.Setenv("HOME", root)
 	t.Setenv("XDG_CACHE_HOME", root)
@@ -128,9 +147,21 @@ func TestObjectCachePrivateDirectoryAndRedirectedToolchain(t *testing.T) {
 	if _, err := prepareObjectCache(cacheKeyFixture(t)); err == nil {
 		t.Fatal("followed a cache directory symlink")
 	}
-	t.Setenv("LD_LIBRARY_PATH", root)
-	if _, err := prepareObjectCache(cacheKeyFixture(t)); err == nil {
-		t.Fatal("cached build with redirected dynamic loader")
+	if err := os.Remove(cache.dir); err != nil {
+		t.Fatal(err)
+	}
+	for _, override := range []struct{ name, value string }{
+		{"LD_LIBRARY_PATH", root},
+		{"DYLD_LIBRARY_PATH", ""},
+		{"GLIBC_TUNABLES", ""},
+	} {
+		t.Run(override.name, func(t *testing.T) {
+			t.Setenv(override.name, override.value)
+			_, err := prepareObjectCache(cacheKeyFixture(t))
+			if err == nil || !strings.Contains(err.Error(), "redirected compiler libraries") {
+				t.Fatalf("loader override %s was not rejected by the loader guard: %v", override.name, err)
+			}
+		})
 	}
 }
 
@@ -209,6 +240,7 @@ func TestObjectCacheDoesNotStoreAgainstChangedInputs(t *testing.T) {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		t.Skip("cache is currently enabled on macOS and Linux")
 	}
+	clearTestCacheLoaderOverrides(t)
 	root := t.TempDir()
 	t.Setenv("HOME", root)
 	t.Setenv("XDG_CACHE_HOME", root)

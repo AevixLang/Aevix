@@ -1,0 +1,38 @@
+// A compact per-row integer transform with a reused eight-cell scratch window.
+// The first read observes fresh zero; writes and reads use runtime indices.
+func sos_checksum(n: int): i64 {
+    let total: i64 = 0;
+    for batch in 0..<n {
+        epoch {
+            let scratch = new int[8];
+            let index = batch % 8;
+            total += scratch[index];
+            scratch[index] = batch % 97 + 1;
+            total += scratch[index];
+        }
+    }
+    return total;
+}
+
+func sos_bounds(index: int): int {
+    let result = 0;
+    for once in 0..<1 {
+        epoch {
+            let scratch = new int[8];
+            scratch[0] = 1;
+            scratch[7] = 8;
+            result = scratch[index];
+        }
+    }
+    return result;
+}
+
+if (argc() != 2) {
+    exit(2);
+}
+let n = to_int(arg(1));
+if (arg(0) == "bounds") {
+    print sos_bounds(n);
+} else {
+    print sos_checksum(n);
+}

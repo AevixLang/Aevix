@@ -6,6 +6,21 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.13.0] — 2026-12-06
+
+### Added
+
+- SOS reuses proven non-escaping integer scratch space in loops, removes selected fixed-array bounds checks, and specializes small scalar calls with literal Boolean context. Dynamic and unproven cases retain their regular behavior.
+- `aevix build --sos-report` emits decision counts and fallback reasons on stderr; reproducible IR and file-processing benchmarks compare both modes.
+- Explicit `ref` at call sites, without removing the existing implicit syntax, and strict UTF-8 scalar decoding and validation in `std:utf8`.
+- Family v2 supports a bounded read-only byte buffer and self-contained, canonically recoverable bridges; Family v1 profiles remain supported.
+
+### Fixed
+
+- A `ref` argument must match the declared storage type; numeric widening cannot stand in for shared storage.
+- Family finds the native frontend inside installed bundles.
+- Object-cache positive tests do not depend on the caller's loader environment; production rejection remains unchanged.
+
 ## [0.12.0] — 2026-12-06
 
 ### Added

@@ -1,0 +1,9 @@
+func family_buffer_checksum(data: u8[]): i64 {
+    let sum: i64 = 0;
+    let i: i32 = 0;
+    while (i < len(data)) {
+        sum += to_i64(data[i]);
+        i += 1;
+    }
+    return sum;
+}

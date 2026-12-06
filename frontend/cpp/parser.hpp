@@ -790,14 +790,16 @@ private:
                 advance();
                 std::string callee = qualified_name(base);
                 std::vector<ExprPtr> args;
+                std::vector<std::size_t> explicit_ref_args;
                 if (!check(TokType::RPAREN)) {
-                    args.push_back(parse_expr());
-                    while (match(TokType::COMMA)) {
+                    do {
+                        if (match(TokType::KW_REF)) explicit_ref_args.push_back(args.size());
                         args.push_back(parse_expr());
-                    }
+                    } while (match(TokType::COMMA));
                 }
                 expect(TokType::RPAREN, "expected ')'");
-                base = std::make_shared<Expr>(Expr{Call{callee, args}, sl, sc});
+                base = std::make_shared<Expr>(
+                    Expr{Call{std::move(callee), std::move(args), std::move(explicit_ref_args)}, sl, sc});
             } else if (check(TokType::LBRACKET)) {
                 // Index
                 advance();

@@ -1,0 +1,72 @@
+// UTF-8 is opt-in: ordinary strings remain byte slices.
+struct Utf8Scalar {
+    status: int,  // 0 scalar, 1 end, 2 malformed, 3 offset out of range
+    scalar: int,
+    width: int
+}
+
+struct Utf8Validation {
+    ok: bool,
+    offset: int,  // first malformed sequence start, or byte length on success
+    count: int    // number of scalars in the valid prefix
+}
+
+func utf8_decode_at(text: string, offset: int): Utf8Scalar {
+    let length = len(text);
+    if (offset < 0 || offset > length) { return Utf8Scalar { 3, 0, 0 }; }
+    if (offset == length) { return Utf8Scalar { 1, 0, 0 }; }
+
+    let lead = byte_at(text, offset);
+    if (lead < 128) { return Utf8Scalar { 0, lead, 1 }; }
+
+    let width = 0;
+    let scalar = 0;
+    let low = 128;
+    let high = 191;
+    if (lead >= 194 && lead <= 223) {
+        width = 2;
+        scalar = lead - 192;
+    } else {
+        if (lead >= 224 && lead <= 239) {
+            width = 3;
+            scalar = lead - 224;
+            if (lead == 224) { low = 160; }
+            if (lead == 237) { high = 159; }
+        } else {
+            if (lead >= 240 && lead <= 244) {
+                width = 4;
+                scalar = lead - 240;
+                if (lead == 240) { low = 144; }
+                if (lead == 244) { high = 143; }
+            } else {
+                return Utf8Scalar { 2, 0, 0 };
+            }
+        }
+    }
+
+    // Subtract before adding offsets, even for strings near the int limit.
+    if (width > length - offset) { return Utf8Scalar { 2, 0, 0 }; }
+    let second = byte_at(text, offset + 1);
+    if (second < low || second > high) { return Utf8Scalar { 2, 0, 0 }; }
+    scalar = scalar * 64 + second - 128;
+    let i = 2;
+    while (i < width) {
+        let b = byte_at(text, offset + i);
+        if (b < 128 || b > 191) { return Utf8Scalar { 2, 0, 0 }; }
+        scalar = scalar * 64 + b - 128;
+        i += 1;
+    }
+    return Utf8Scalar { 0, scalar, width };
+}
+
+func utf8_validate(text: string): Utf8Validation {
+    let offset = 0;
+    let count = 0;
+    while (offset < len(text)) {
+        let next = utf8_decode_at(text, offset);
+        if (next.status != 0) { return Utf8Validation { false, offset, count }; }
+        offset += next.width;
+        count += 1;
+    }
+    return Utf8Validation { true, offset, count };
+}

@@ -813,6 +813,15 @@ void Checker::check_escapes_target(Expr* target, Expr* value) {
 // ref parameter helpers
 // ---------------------------------------------------------------------------
 
+// A ref binds existing storage rather than converting a value. Only the two
+// spelling aliases share a storage type; retain nominal types and array shape.
+static std::string canonical_ref_type(const std::string& type) {
+    const auto bracket = type.find('[');
+    const auto base = type.substr(0, bracket);
+    const auto canonical = base == "int" ? "i32" : base == "float" ? "f64" : base;
+    return bracket == std::string::npos ? canonical : canonical + type.substr(bracket);
+}
+
 bool Checker::is_lvalue(const Expr* e) {
     return dynamic_cast<const Variable*>(e) || dynamic_cast<const Index*>(e)
         || dynamic_cast<const MemberAccess*>(e);
@@ -890,6 +899,19 @@ void Checker::check_struct_lit(StructLiteral* sl) {
 }
 
 std::string Checker::check_call(Call* c) {
+    if (!c->explicit_ref_args.empty()) {
+        auto declared = funcs_.find(c->callee);
+        const bool aevix_function = declared != funcs_.end() &&
+            !native_signatures_.count(c->callee) && !is_conversion(c->callee) &&
+            !builtins().count(c->callee);
+        for (const auto index : c->explicit_ref_args) {
+            if (!aevix_function || index >= declared->second.params.size() ||
+                !declared->second.params[index].is_ref) {
+                const auto* arg = c->args[index].get();
+                error("explicit ref argument requires a declared ref parameter", arg->line, arg->col);
+            }
+        }
+    }
     if (auto native = native_signatures_.find(c->callee); native != native_signatures_.end()) {
         const auto& signature = native->second;
         if (signature.params.size() != c->args.size()) {
@@ -1079,14 +1101,31 @@ std::string Checker::check_call(Call* c) {
     }
     for (size_t i = 0; i < fn.params.size(); ++i) {
         const Param& p = fn.params[i];
+        Expr* arg = c->args[i].get();
         if (p.is_ref) {
-            if (!is_lvalue(c->args[i].get()))
+            if (!is_lvalue(arg) || lvalue_root(arg).empty()) {
                 error("ref parameter requires an lvalue argument", c->line, c->col);
-            if (is_enum_variant_expr(c->args[i].get()))
+                continue;
+            }
+            if (is_enum_variant_expr(arg)) {
                 error("ref parameter cannot bind an enum variant", c->line, c->col);
-        }
-        if (!assignable_expr(p.var_type, c->args[i].get()))
+                continue;
+            }
+            if (auto* index = dynamic_cast<Index*>(arg)) {
+                const auto indexed_type = infer(index->object.get());
+                if (indexed_type == "string") {
+                    error("ref parameter cannot bind an indexed string byte", arg->line, arg->col);
+                    continue;
+                }
+            }
+            const auto actual = infer(arg);
+            if (!actual.empty() && canonical_ref_type(actual) != canonical_ref_type(p.var_type)) {
+                error("ref argument requires exact storage type '" + p.var_type +
+                      "'; got '" + actual + "'", arg->line, arg->col);
+            }
+        } else if (!assignable_expr(p.var_type, arg)) {
             error("argument type mismatch in function call", c->line, c->col);
+        }
     }
     // Two ref parameters of one call must not alias the same variable:
     // the callee could otherwise write to one via the other.
@@ -1368,6 +1407,10 @@ void Checker::check_stmt(Stmt& s) {
         auto* call = s.deferred_call.get();
         if (!call) {
             error("defer requires a direct function call", s.line, s.col);
+            break;
+        }
+        if (!call->explicit_ref_args.empty()) {
+            error("defer does not allow explicit ref arguments", s.line, s.col);
             break;
         }
         const auto result = infer(call);

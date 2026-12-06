@@ -58,7 +58,33 @@ private:
     // attributes and loop optimization metadata.
     int hot_depth_ = 0;
     bool sos_mode_ = false;
+    bool sos_report_ = false;
+    struct SosSummary {
+        unsigned hot_bounds_elided = 0;
+        unsigned loop_hints_injected = 0;
+        unsigned loop_hints_withheld = 0;
+        unsigned hot_loop_not_proven = 0;
+        unsigned scratch_sites = 0;
+        unsigned scratch_bytes = 0;
+        unsigned scratch_not_proven = 0;
+        unsigned scratch_shadowed = 0;
+        unsigned scratch_budget = 0;
+        unsigned context_calls = 0;
+        unsigned context_dynamic = 0;
+        unsigned context_budget = 0;
+    } sos_summary_;
+    // Valid only while emitting the straight-line body of a recognized loop.
+    struct HotBoundsProof {
+        llvm::Value* counter_slot = nullptr;
+        unsigned limit = 0;
+    };
+    HotBoundsProof hot_bounds_;
+
     bool function_may_escape_ = false;
+    // Defined only while emitting the proven epoch's first let.
+    const New* reusable_epoch_scratch_ = nullptr;
+    std::map<llvm::Function*, unsigned> frame_scratch_bytes_;
+
 
     // Open loop bodies (for/while/for-in) while statements are generated.
     // Software prefetch emission is suppressed inside them: the call would
@@ -166,7 +192,7 @@ private:
     // Resolves the address of an lvalue passed to a ref parameter
     // (dereferencing one pointer layer when the lvalue is itself a ref
     // parameter of the current function).
-    llvm::Value* gen_ref_arg_ptr(const std::shared_ptr<Expr>& e);
+    llvm::Value* gen_ref_arg_ptr(const std::shared_ptr<Expr>& e, llvm::Type*& storage_type);
     llvm::Type* llvm_type_for(const std::string& tn);
     bool parse_type(const std::string& tn, std::string& base, int& arr_size);
     llvm::Type* scalar_type_for(const std::string& base);
@@ -309,6 +335,17 @@ public:
     void emit_print_value(const std::shared_ptr<Expr>& value);
     void declare_func(const FuncDecl& fd);
     void generate_func_decl(const FuncDecl& fd);
+    void generate_func_body(const FuncDecl& fd, llvm::Function* func,
+                            const std::shared_ptr<Block>& body);
+    llvm::Function* sos_context_target(const Call& call, llvm::Function* original);
+    struct SOSContextVariant {
+        const FuncDecl* declaration;
+        llvm::Function* function;
+        bool selector;
+    };
+    std::map<llvm::Function*, const FuncDecl*> sos_context_candidates_;
+    std::vector<SOSContextVariant> sos_context_variants_;
+
     llvm::Value* generate_logical_and(const And& and_);
     llvm::Value* generate_logical_or(const Or& or_);
     bool block_has_terminator(llvm::BasicBlock* bb);
@@ -333,4 +370,5 @@ public:
     // (see codegen.cpp).
     int slice_value_origin(const std::shared_ptr<Expr>& e);
     void finalize();
+    void print_sos_report() const;
 };

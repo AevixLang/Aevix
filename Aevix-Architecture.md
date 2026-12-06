@@ -22,7 +22,7 @@ The frontend transforms human-readable source into a typed JSON AST.
 - **Lexer**: Hand-written tokenizer (`frontend/cpp/lexer.hpp`) supporting all keywords, operators, and literals.
 - **Parser**: Recursive descent parser (`frontend/cpp/parser.hpp`) producing a variant-based AST (`ast.hpp`).
 - **Import resolver**: Recursive module loading with cycle detection, `AEVIX_PATH` support, and `aevix.lock` package resolution (`importer.hpp`).
-- **JSON serializer**: Outputs `ast.json` with `SCHEMA_VERSION = 7` (`json_out.hpp`).
+- **JSON serializer**: Outputs `ast.json` with `SCHEMA_VERSION = 7` (`json_out.hpp`). Calls with explicit `ref` markers carry an optional `explicit_ref_args` array of increasing, zero-based indices. Unmarked calls omit it. Use matching frontend and semantic checker versions when compiling source with this syntax.
 
 The Go CLI invokes the native frontend directly. Python is used by bootstrap and tests. The standalone frontend accepts `--parse-only` for inspecting unresolved syntax trees.
 
@@ -78,9 +78,13 @@ When adding a new language feature:
 - [x] **Hot region optimization**: `hot` function attribute, loop vectorize/unroll
   metadata, 64-byte aligned slots, hot allocation prefetch, `opt -O2` pipeline
   stage that consumes them (loops vectorize); `epoch` rejected inside.
-- [ ] **SOS transformations**: Automatic stack promotion and SIMD conversion.
-- [ ] **Context polymorphism**: Per-call-site function variant generation.
-- [ ] **Proof-carrying safety**: Compile-time invariant verification.
+- [x] **Scoped SOS transformations**: Known counted-loop invariants,
+  reusable epoch-local scratch and capped Boolean context variants.
+  [Supported patterns and measurement](docs/SOS.md).
+- [ ] **General context polymorphism**: Variants beyond a bounded scalar
+  subset; not a type-system or overload-resolution feature today.
+- [ ] **General proof-carrying safety**: Whole-program invariants are not
+  inferred; the local proofs only cover recognized AST patterns.
 - [ ] **Namespace support**: Module-scoped names instead of flat global merge.
 - [ ] **Named struct literals**: `Point { x: 1, y: 2 }` syntax.
 - [ ] **AST interface**: Evaluate Protobuf as JSON replacement for large files.
