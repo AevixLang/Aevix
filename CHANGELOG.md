@@ -6,6 +6,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.13.0] — 2026-12-06
+
 ### Added
 
 - SOS reuses proven non-escaping integer scratch space in loops, removes selected fixed-array bounds checks, and specializes small scalar calls with literal Boolean context. Dynamic and unproven cases retain their regular behavior.
