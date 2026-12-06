@@ -32,6 +32,25 @@ order. Aevix rolls back a scratch epoch; the C comparison uses `calloc/free`.
 Those are different allocation strategies, so treat this as an end-to-end
 comparison of the paired workloads, not a pure measurement of code generation.
 
+## SOS baseline
+
+Add `--compare-sos` to either runtime workload. It builds the same Aevix
+source twice in a temporary directory, with only `--sos` differing; the
+object cache is disabled. Every warmup and measurement must have the same
+successful exit status, stdout and stderr as the C reference and as earlier
+runs. The result includes a one-off build measurement per Aevix variant,
+separately from fresh-process runtime samples. That single build time is
+context, not a statistically meaningful compilation benchmark.
+
+```sh
+python3 tools/benchmarks/runtime.py --aevix ./aevix --compare-sos --repeats 7
+python3 tools/benchmarks/runtime.py --aevix ./aevix --compare-sos --workload arena --repeats 7
+```
+
+These are baseline workloads, not evidence that the optimizer recognized a
+particular pattern. Report IR changes and the actual workloads benefited
+before drawing conclusions about SOS.
+
 ## Streaming report comparison
 
 Build the Aevix Report example once; pass its native executable (not the

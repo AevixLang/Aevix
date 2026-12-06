@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Measure compiled Aevix and C programs, excluding compilation time."""
+"""Compare Aevix and C runtimes, optionally including Aevix with SOS."""
 import argparse
 import hashlib
+from itertools import permutations
 import json
 import os
 from pathlib import Path
@@ -24,15 +25,14 @@ def output_prefix(command, env):
     return output[0] if output else "unknown"
 
 
-def llvm_tool(name, env):
-    found = shutil.which(name, path=env.get("PATH"))
-    if found:
-        return found
-    for directory in ("/opt/homebrew/opt/llvm/bin", "/usr/local/opt/llvm/bin", "/usr/lib/llvm/bin"):
-        candidate = Path(directory) / name
-        if candidate.is_file():
-            return str(candidate)
-    return name
+def native_tools(cli, env):
+    doctor = subprocess.run([cli, "doctor"], env=env, text=True, capture_output=True, check=True)
+    fields = {}
+    for line in doctor.stdout.splitlines():
+        label, sep, value = line.partition(": ")
+        if sep and label in ("opt", "llc", "link driver"):
+            fields[label] = value.split(" (SDK: ", 1)[0]
+    return {name: output_prefix([fields[name], "--version"], env) for name in ("opt", "llc", "link driver")}
 
 
 def capture(exe, workload_args, env):
@@ -48,10 +48,11 @@ def capture(exe, workload_args, env):
             stderr.seek(0)
             raise RuntimeError(f"{exe.name} exited {process.returncode}: {stderr.read().decode(errors='replace')}")
         stdout.seek(0)
+        stderr.seek(0)
         # macOS reports bytes, Linux reports KiB. No unsupported-unit guesses.
         scale = {"Darwin": 1, "Linux": 1024}.get(platform.system())
         rss = usage.ru_maxrss * scale if scale and usage.ru_maxrss > 0 else None
-        return stdout.read(), elapsed_ms, rss
+        return (stdout.read(), stderr.read()), elapsed_ms, rss
 
 
 def main():
@@ -63,6 +64,7 @@ def main():
     parser.add_argument("--width", type=int, help="elements per arena batch (default: 4096)")
     parser.add_argument("--repeats", type=int, default=7)
     parser.add_argument("--warmups", type=int, default=2)
+    parser.add_argument("--compare-sos", action="store_true", help="also build and run the same Aevix source with SOS")
     args = parser.parse_args()
     if args.repeats < 3 or args.warmups < 1:
         parser.error("require at least 3 repeats and 1 warmup")
@@ -88,24 +90,42 @@ def main():
     cc_flags = ["-O2", "-std=c11"]
     with tempfile.TemporaryDirectory(prefix="aevix-runtime-bench-") as directory:
         work = Path(directory).resolve()
-        source = work / f"{args.workload}.aev"
-        shutil.copyfile(HERE / source.name, source)
+        source = work / "main.aev"
+        shutil.copyfile(HERE / f"{args.workload}.aev", source)
+        (work / "aevix.toml").write_text(
+            '[package]\nname = "runtime_benchmark"\nversion = "0.1.0"\nentry = "main.aev"\n',
+            encoding="utf-8",
+        )
         env["TMPDIR"] = str(work)
-        build = subprocess.run([aevix, "build", source], env=env, text=True, capture_output=True)
-        if build.returncode:
-            raise RuntimeError(f"Aevix build failed: {build.stdout}\n{build.stderr}")
-        key = hashlib.sha1(os.fsencode(source)).hexdigest()[:12]
-        program = work / "aevix-build" / key / "program"
-        if not program.is_file():
-            raise RuntimeError("Aevix did not produce the expected native executable")
+        executables = {}
+        # A fresh workspace and explicit output avoid sharing binaries across
+        # variants even when the CLI uses an installed per-user build cache.
+        env["AEVIX_OBJECT_CACHE"] = "0"
+        builds = {}
+        modes = {"aevix": []}
+        if args.compare_sos:
+            modes["aevix_sos"] = ["--sos"]
+        for name, flags in modes.items():
+            program = work / name
+            start = time.perf_counter_ns()
+            build = subprocess.run(
+                [aevix, "build", "-o", program, "--mode", "release", *flags],
+                cwd=work, env=env, text=True, capture_output=True,
+            )
+            elapsed_ms = (time.perf_counter_ns() - start) / 1e6
+            if build.returncode or not program.is_file():
+                raise RuntimeError(f"{name} build failed: {build.stdout}\n{build.stderr}")
+            builds[name] = {"flags": flags, "wall_ms_single_build": round(elapsed_ms, 4)}
+            executables[name] = program
         c = work / f"{args.workload}-c"
         subprocess.run([args.cc, *cc_flags, HERE / f"{args.workload}.c", "-o", c], env=env, check=True)
-        executables = {"aevix": program, "c": c}
+        executables["c"] = c
         expected = None
         results = {name: {"wall_ms": [], "peak_rss_bytes": []} for name in executables}
+        orders = list(permutations(executables))
         for i in range(args.warmups + args.repeats):
-            # Alternate execution order to limit first/second-position bias.
-            order = list(executables) if i % 2 == 0 else list(reversed(executables))
+            # Cycle through orders so no variant is always first or last.
+            order = orders[i % len(orders)]
             sample = {}
             for name in order:
                 output, elapsed_ms, rss = capture(executables[name], workload_args, env)
@@ -113,7 +133,7 @@ def main():
                 if i >= args.warmups:
                     results[name]["wall_ms"].append(round(elapsed_ms, 4))
                     results[name]["peak_rss_bytes"].append(rss)
-            if sample["aevix"] != sample["c"] or expected not in (None, sample["aevix"]):
+            if any(value != sample["aevix"] for value in sample.values()) or expected not in (None, sample["aevix"]):
                 raise RuntimeError(f"output mismatch, sample {i + 1}: {sample!r}")
             expected = sample["aevix"]
 
@@ -121,6 +141,7 @@ def main():
             result["median_wall_ms"] = statistics.median(result["wall_ms"])
             reported = [value for value in result["peak_rss_bytes"] if value is not None]
             result["median_peak_rss_bytes"] = statistics.median(reported) if reported else None
+        tool_versions = native_tools(aevix, env)
         print(json.dumps({
             "metric": "fresh native process, wall time including startup/output, excluding build",
             "system": platform.system(),
@@ -130,13 +151,15 @@ def main():
             "memory_model": memory_model,
             "warmups_per_language": args.warmups,
             "repeats_per_language": args.repeats,
-            "verified_output": expected.decode("ascii").strip(),
+            "verified_output": expected[0].decode("ascii").strip(),
+            "verified_stderr": expected[1].decode("utf-8", errors="backslashreplace"),
+            "aevix_builds": builds,
             "aevix_checkout": output_prefix(["git", "-C", str(aevix.parent), "rev-parse", "HEAD"], env),
             "aevix_binary_sha256": hashlib.sha256(aevix.read_bytes()).hexdigest(),
-            "aevix_flags": "default build (LLVM O2, no SOS or PGO flags)",
-            "llvm_opt": output_prefix([llvm_tool("opt", env), "--version"], env),
-            "llvm_llc": output_prefix([llvm_tool("llc", env), "--version"], env),
-            "aevix_linker": output_prefix(["clang", "--version"], env),
+            "aevix_flags": "--mode release; no PGO; object cache disabled; see aevix_builds for SOS",
+            "llvm_opt": tool_versions["opt"],
+            "llvm_llc": tool_versions["llc"],
+            "aevix_linker": tool_versions["link driver"],
             "c_compiler": output_prefix([args.cc, "--version"], env),
             "c_flags": cc_flags,
             "results": results,
