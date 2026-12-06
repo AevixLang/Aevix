@@ -29,6 +29,7 @@ type nativeDeclaration struct {
 	Parameters []nativeField   `json:"params"`
 	Result     string          `json:"return_type"`
 	Value      json.RawMessage `json:"value"`
+	Body       json.RawMessage `json:"body"`
 }
 
 func readNativeAST(frontend, module, astFile string) ([]nativeDeclaration, error) {
@@ -177,6 +178,10 @@ func prepareCall(c contract, input call, file string, records map[string]record)
 	}
 	if len(input.Arguments) != len(c.Function.Parameters) {
 		return nil, issue("E_TYPE", file, "#/arguments", "argument count differs from the interface")
+	}
+	if c.Version == 2 {
+		value, err := prepareBorrowed(input.Arguments[0], file)
+		return []argumentValue{value}, err
 	}
 	values := make([]argumentValue, len(input.Arguments))
 	for i, parameter := range c.Function.Parameters {

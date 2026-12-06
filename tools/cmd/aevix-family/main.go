@@ -65,12 +65,17 @@ func run(args []string, stdout, stderr io.Writer) (runErr error) {
 		return issue("E_INPUT", *moduleFile, "", err.Error())
 	}
 	var generated string
+	var prepared []argumentValue
 	if *inputFile != "" {
 		var input call
 		if err := readJSON(*inputFile, &input); err != nil {
 			return err
 		}
-		generated, err = translate(c, input, *inputFile, module, records)
+		if c.Version == 2 {
+			prepared, err = prepareCall(c, input, *inputFile, records)
+		} else {
+			generated, err = translate(c, input, *inputFile, module, records)
+		}
 		if err != nil {
 			return err
 		}
@@ -96,17 +101,14 @@ func run(args []string, stdout, stderr io.Writer) (runErr error) {
 	if err != nil {
 		return issue("E_TOOLCHAIN", cli, "", err.Error())
 	}
-	if err := verifyNative(frontend, module, filepath.Join(dir, "native.json"), c); err != nil {
-		return err
-	}
-	if *recoverFile != "" {
-		input, err := recoverCall(frontend, *recoverFile, filepath.Join(dir, "bridge.json"), module, c, records)
+	var verifiedBorrowed string
+	if c.Version == 2 {
+		verifiedBorrowed, err = verifyBorrowedModule(frontend, module, dir, c)
 		if err != nil {
 			return err
 		}
-		encoder := json.NewEncoder(stdout)
-		encoder.SetIndent("", "  ")
-		return encoder.Encode(input)
+	} else if err := verifyNative(frontend, module, filepath.Join(dir, "native.json"), c); err != nil {
+		return err
 	}
 	var nativeErrors bytes.Buffer
 	nativeStderr := stderr
@@ -114,17 +116,52 @@ func run(args []string, stdout, stderr io.Writer) (runErr error) {
 		nativeStderr = &nativeErrors
 	}
 	source := filepath.Join(dir, "bridge.aev")
-	if err := os.WriteFile(source, []byte(generated), 0o600); err != nil {
-		return issue("E_IO", source, "", err.Error())
-	}
-	if *emit {
+	checkedSource := func(generated string) error {
+		if err := os.WriteFile(source, []byte(generated), 0o600); err != nil {
+			return issue("E_IO", source, "", err.Error())
+		}
 		check := exec.Command(cli, "check", source)
 		check.Stderr = nativeStderr
 		if err := check.Run(); err != nil {
 			return childIssue(module, err, &nativeErrors)
 		}
+		return nil
+	}
+	if *recoverFile != "" {
+		var input call
+		if c.Version == 2 {
+			input, err = recoverBorrowed(c, verifiedBorrowed, *recoverFile)
+		} else {
+			input, err = recoverCall(frontend, *recoverFile, filepath.Join(dir, "bridge.json"), module, c, records)
+		}
+		if err != nil {
+			return err
+		}
+		if c.Version == 2 {
+			value, err := prepareBorrowed(input.Arguments[0], *recoverFile)
+			if err != nil {
+				return err
+			}
+			if err := checkedSource(emitBorrowed(c, verifiedBorrowed, value)); err != nil {
+				return err
+			}
+		}
+		encoder := json.NewEncoder(stdout)
+		encoder.SetIndent("", "  ")
+		return encoder.Encode(input)
+	}
+	if c.Version == 2 {
+		generated = emitBorrowed(c, verifiedBorrowed, prepared[0])
+	}
+	if *emit {
+		if err := checkedSource(generated); err != nil {
+			return err
+		}
 		_, err := io.WriteString(stdout, generated)
 		return err
+	}
+	if err := os.WriteFile(source, []byte(generated), 0o600); err != nil {
+		return issue("E_IO", source, "", err.Error())
 	}
 	program := exec.Command(cli, "run", source)
 	program.Stdout, program.Stderr = stdout, nativeStderr

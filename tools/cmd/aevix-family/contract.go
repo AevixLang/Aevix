@@ -12,8 +12,9 @@ import (
 )
 
 type binding struct {
-	Name string `json:"name"`
-	Type string `json:"type"`
+	Name string          `json:"name"`
+	Type string          `json:"type"`
+	Mode json.RawMessage `json:"mode,omitempty"`
 }
 
 type record struct {
@@ -143,8 +144,11 @@ func scalar(name string) bool {
 }
 
 func (c contract) validate(file string) (map[string]record, error) {
+	if c.Version == 2 {
+		return nil, c.validateBorrowed(file)
+	}
 	if c.Version != 1 {
-		return nil, issue("E_VERSION", file, "#/version", "expected interface version 1")
+		return nil, issue("E_VERSION", file, "#/version", "expected interface version 1 or 2")
 	}
 	records := make(map[string]record)
 	for i, r := range c.Records {
@@ -185,6 +189,9 @@ func validateBindings(bindings []binding, file, path string, accepted func(strin
 	seen := make(map[string]bool)
 	for i, binding := range bindings {
 		field := fmt.Sprintf("%s/%d", path, i)
+		if binding.Mode != nil {
+			return issue("E_JSON", file, field+"/mode", "json: unknown field \"mode\"")
+		}
 		if !validIdentifier(binding.Name) || seen[binding.Name] {
 			return issue("E_CONTRACT", file, field+"/name", "expected a unique Aevix identifier")
 		}
