@@ -13,7 +13,7 @@ import shutil
 import statistics
 import tempfile
 
-from runtime import capture, native_tools
+from runtime import capture_sample, native_tools
 from sos_ir import build_root, invoke, require_ok
 
 HERE = Path(__file__).resolve().parent
@@ -77,7 +77,7 @@ def main():
             results[mode] = {
                 "arena_calls_raw": arena_sites(build / "output.ll"),
                 "arena_calls_optimized": arena_sites(build / "output.opt.ll"),
-                "wall_ms": [], "peak_rss_bytes": [],
+                "wall_ms": [], "cpu_ms": [], "peak_rss_bytes": [],
             }
             bad = invoke(binaries[mode], [corrupt], work, env)
             if (bad.returncode, bad.stdout, bad.stderr) != (
@@ -92,14 +92,16 @@ def main():
                 raise RuntimeError(f"{mode} did not report a missing file: {missing!r}")
         for sample in range(args.repeats + 2):
             for mode in (("normal", "sos") if sample % 2 == 0 else ("sos", "normal")):
-                streams, wall, rss = capture(binaries[mode], [data], env)
+                streams, wall, rss, cpu_ms = capture_sample(binaries[mode], [data], env)
                 if streams != (expected, b""):
                     raise RuntimeError(f"{mode} diverged from reference: {streams!r}")
                 if sample >= 2:
                     results[mode]["wall_ms"].append(round(wall, 4))
+                    results[mode]["cpu_ms"].append(round(cpu_ms, 4))
                     results[mode]["peak_rss_bytes"].append(rss)
         for result in results.values():
             result["median_wall_ms"] = statistics.median(result["wall_ms"])
+            result["median_cpu_ms"] = statistics.median(result["cpu_ms"])
             reported = [value for value in result["peak_rss_bytes"] if value is not None]
             result["median_peak_rss_bytes"] = statistics.median(reported) if reported else None
         print(json.dumps({

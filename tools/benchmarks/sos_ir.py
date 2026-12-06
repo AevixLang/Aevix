@@ -13,7 +13,7 @@ import statistics
 import subprocess
 import tempfile
 
-from runtime import capture, native_tools
+from runtime import capture_sample, native_tools
 
 HERE = Path(__file__).resolve().parent
 FUNCTIONS = ("sos_checksum", "sos_bounds")
@@ -103,7 +103,7 @@ def main():
             shutil.copyfile(build / "program", binaries[mode])
             binaries[mode].chmod(0o700)
             evidence[mode] = {}
-            report[mode] = {"flags": flags, "ir": {}, "wall_ms": [], "peak_rss_bytes": []}
+            report[mode] = {"flags": flags, "ir": {}, "wall_ms": [], "cpu_ms": [], "peak_rss_bytes": []}
             for stage, filename in (("raw", "output.ll"), ("optimized", "output.opt.ll")):
                 evidence[mode][stage] = (build / filename).read_bytes()
                 report[mode]["ir"][stage] = inspect_ir(build / filename)
@@ -119,14 +119,16 @@ def main():
         for sample in range(args.repeats + 2):
             order = ("normal", "sos") if sample % 2 == 0 else ("sos", "normal")
             for mode in order:
-                output, elapsed, rss = capture(binaries[mode], ["checksum", str(args.iterations)], env)
+                output, elapsed, rss, cpu_ms = capture_sample(binaries[mode], ["checksum", str(args.iterations)], env)
                 if output != (expected, b""):
                     raise RuntimeError(f"{mode}: checksum oracle mismatch: {output!r}")
                 if sample >= 2:
                     report[mode]["wall_ms"].append(round(elapsed, 4))
+                    report[mode]["cpu_ms"].append(round(cpu_ms, 4))
                     report[mode]["peak_rss_bytes"].append(rss)
         for mode in report.values():
             mode["median_wall_ms"] = statistics.median(mode["wall_ms"])
+            mode["median_cpu_ms"] = statistics.median(mode["cpu_ms"])
             reported = [value for value in mode["peak_rss_bytes"] if value is not None]
             mode["median_peak_rss_bytes"] = statistics.median(reported) if reported else None
         if args.artifacts:

@@ -35,7 +35,7 @@ def native_tools(cli, env):
     return {name: output_prefix([fields[name], "--version"], env) for name in ("opt", "llc", "link driver")}
 
 
-def capture(exe, workload_args, env):
+def capture_sample(exe, workload_args, env):
     # wait4 gives per-child RSS and avoids the cumulative resource usage of
     # compiler processes. The capture files are created before starting the timer.
     with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
@@ -52,7 +52,12 @@ def capture(exe, workload_args, env):
         # macOS reports bytes, Linux reports KiB. No unsupported-unit guesses.
         scale = {"Darwin": 1, "Linux": 1024}.get(platform.system())
         rss = usage.ru_maxrss * scale if scale and usage.ru_maxrss > 0 else None
-        return (stdout.read(), stderr.read()), elapsed_ms, rss
+        cpu_ms = (usage.ru_utime + usage.ru_stime) * 1000
+        return (stdout.read(), stderr.read()), elapsed_ms, rss, cpu_ms
+
+
+def capture(exe, workload_args, env):
+    return capture_sample(exe, workload_args, env)[:3]
 
 
 def main():
@@ -121,17 +126,18 @@ def main():
         subprocess.run([args.cc, *cc_flags, HERE / f"{args.workload}.c", "-o", c], env=env, check=True)
         executables["c"] = c
         expected = None
-        results = {name: {"wall_ms": [], "peak_rss_bytes": []} for name in executables}
+        results = {name: {"wall_ms": [], "cpu_ms": [], "peak_rss_bytes": []} for name in executables}
         orders = list(permutations(executables))
         for i in range(args.warmups + args.repeats):
             # Cycle through orders so no variant is always first or last.
             order = orders[i % len(orders)]
             sample = {}
             for name in order:
-                output, elapsed_ms, rss = capture(executables[name], workload_args, env)
+                output, elapsed_ms, rss, cpu_ms = capture_sample(executables[name], workload_args, env)
                 sample[name] = output
                 if i >= args.warmups:
                     results[name]["wall_ms"].append(round(elapsed_ms, 4))
+                    results[name]["cpu_ms"].append(round(cpu_ms, 4))
                     results[name]["peak_rss_bytes"].append(rss)
             if any(value != sample["aevix"] for value in sample.values()) or expected not in (None, sample["aevix"]):
                 raise RuntimeError(f"output mismatch, sample {i + 1}: {sample!r}")
@@ -139,6 +145,7 @@ def main():
 
         for result in results.values():
             result["median_wall_ms"] = statistics.median(result["wall_ms"])
+            result["median_cpu_ms"] = statistics.median(result["cpu_ms"])
             reported = [value for value in result["peak_rss_bytes"] if value is not None]
             result["median_peak_rss_bytes"] = statistics.median(reported) if reported else None
         tool_versions = native_tools(aevix, env)

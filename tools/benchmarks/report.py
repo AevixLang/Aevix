@@ -12,7 +12,7 @@ import statistics
 import subprocess
 import tempfile
 
-from runtime import capture, output_prefix
+from runtime import capture_sample, output_prefix
 
 HERE = Path(__file__).resolve().parent
 C_FLAGS = ("-O2", "-std=c11", "-Wall", "-Wextra", "-Werror")
@@ -71,13 +71,13 @@ def reference_tests(reference, work):
 
 
 def measure_pair(commands, expected, args, env):
-    samples = {name: {"wall_ms": [], "peak_rss_bytes": []} for name in commands}
+    samples = {name: {"wall_ms": [], "cpu_ms": [], "peak_rss_bytes": []} for name in commands}
     orders = list(permutations(commands))
     for i in range(args.repeats + args.warmups):
         order = orders[i % len(orders)]
         for name in order:
             program, *argv = commands[name]
-            (actual, diagnostics), wall, rss = capture(program, argv, env)
+            (actual, diagnostics), wall, rss, cpu_ms = capture_sample(program, argv, env)
             if diagnostics:
                 raise RuntimeError(f"{name} emitted unexpected diagnostics: {diagnostics!r}")
             if actual != expected:
@@ -85,9 +85,11 @@ def measure_pair(commands, expected, args, env):
                 raise RuntimeError(f"{name} output differs from the independent oracle (sample {i + 1}, SHA-256 {actual_sha})")
             if i >= args.warmups:
                 samples[name]["wall_ms"].append(round(wall, 4))
+                samples[name]["cpu_ms"].append(round(cpu_ms, 4))
                 samples[name]["peak_rss_bytes"].append(rss)
     for value in samples.values():
         value["median_wall_ms"] = statistics.median(value["wall_ms"])
+        value["median_cpu_ms"] = statistics.median(value["cpu_ms"])
         memory = [rss for rss in value["peak_rss_bytes"] if rss is not None]
         value["median_peak_rss_bytes"] = statistics.median(memory) if memory else None
     return samples

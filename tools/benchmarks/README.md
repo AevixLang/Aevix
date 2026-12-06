@@ -106,3 +106,8 @@ written scratch cells never leak into a later epoch. The report counts
 arena allocation calls in both IR stages and still verifies runtime bounds
 failures. Measure on an idle machine, run multiple sessions, and report when
 the difference is within run-to-run noise.
+
+Each sample includes per-child CPU time (`cpu_ms`: user plus system) as
+well as wall time. Compare both: scheduling and concurrent load can create
+wall-time differences even for byte-identical executables. CPU time does not
+by itself control for CPU frequency, I/O waits, or filesystem caching.

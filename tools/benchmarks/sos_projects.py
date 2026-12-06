@@ -14,7 +14,7 @@ import subprocess
 import tempfile
 import time
 
-from runtime import capture, native_tools
+from runtime import capture_sample, native_tools
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
 MODES = {"normal": [], "sos": ["--sos"]}
@@ -86,7 +86,7 @@ def benchmark(cli, pm, workload, count, repeats, env):
             start = time.perf_counter_ns()
             checked(run(cli, ["build", "--mode", "release", "-o", programs[mode], *flags], project, env))
             samples[mode] = {"flags": flags, "build_ms": round((time.perf_counter_ns() - start) / 1e6, 4),
-                             "wall_ms": [], "peak_rss_bytes": []}
+                             "wall_ms": [], "cpu_ms": [], "peak_rss_bytes": []}
             output.write_bytes(SENTINEL)
             bad = run(programs[mode], [*invalid, output], root, env)
             errors[mode] = (bad.returncode, bad.stdout, bad.stderr)
@@ -99,14 +99,16 @@ def benchmark(cli, pm, workload, count, repeats, env):
         for sample in range(repeats + 2):
             for mode in (MODES if sample % 2 == 0 else reversed(MODES)):
                 output.unlink(missing_ok=True)
-                streams, wall, rss = capture(programs[mode], [*success, output], env)
+                streams, wall, rss, cpu_ms = capture_sample(programs[mode], [*success, output], env)
                 if streams != (b"", b"") or not output.is_file() or not equal_bytes(output, expected):
                     raise RuntimeError(f"{mode}: run output did not match the independent oracle")
                 if sample >= 2:
                     samples[mode]["wall_ms"].append(round(wall, 4))
+                    samples[mode]["cpu_ms"].append(round(cpu_ms, 4))
                     samples[mode]["peak_rss_bytes"].append(rss)
         for result in samples.values():
             result["median_wall_ms"] = statistics.median(result["wall_ms"])
+            result["median_cpu_ms"] = statistics.median(result["cpu_ms"])
             reported = [rss for rss in result["peak_rss_bytes"] if rss is not None]
             result["median_peak_rss_bytes"] = statistics.median(reported) if reported else None
         return {"rows": count, "verified_failure_exit_code": 2, "verified_output_bytes": expected.stat().st_size,
