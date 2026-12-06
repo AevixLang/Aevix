@@ -78,9 +78,13 @@ When adding a new language feature:
 - [x] **Hot region optimization**: `hot` function attribute, loop vectorize/unroll
   metadata, 64-byte aligned slots, hot allocation prefetch, `opt -O2` pipeline
   stage that consumes them (loops vectorize); `epoch` rejected inside.
-- [ ] **SOS transformations**: Automatic stack promotion and SIMD conversion.
-- [ ] **Context polymorphism**: Per-call-site function variant generation.
-- [ ] **Proof-carrying safety**: Compile-time invariant verification.
+- [x] **Scoped SOS transformations**: Known counted-loop invariants,
+  reusable epoch-local scratch and capped Boolean context variants.
+  [Supported patterns and measurement](docs/SOS.md).
+- [ ] **General context polymorphism**: Variants beyond a bounded scalar
+  subset; not a type-system or overload-resolution feature today.
+- [ ] **General proof-carrying safety**: Whole-program invariants are not
+  inferred; the local proofs only cover recognized AST patterns.
 - [ ] **Namespace support**: Module-scoped names instead of flat global merge.
 - [ ] **Named struct literals**: `Point { x: 1, y: 2 }` syntax.
 - [ ] **AST interface**: Evaluate Protobuf as JSON replacement for large files.
