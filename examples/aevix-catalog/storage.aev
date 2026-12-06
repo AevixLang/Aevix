@@ -1,0 +1,146 @@
+import "std:io" as io;
+import "std:path" as path;
+import "table_format:parse" as table;
+import "order.aev" as order;
+import "diagnostics.aev" as diag;
+
+func read_catalog_source(filename: string, data: ref order.CatalogBuffer) {
+    let source = io.open_input(filename);
+    if (source.code != 0) { diag.fail_io(filename, 0, source.code); }
+    let line_number = 0;
+    while (true) {
+        let line = file_next(source.handle, 4096);
+        let status = file_status(source.handle);
+        if (status == 1) { break; }
+        line_number += 1;
+        if (status != 0) {
+            file_close(source.handle);
+            diag.fail_io(filename, line_number, status);
+        }
+        if (data.count == 8192 || data.bytes + len(line) > 4194304) {
+            file_close(source.handle);
+            diag.fail(filename, line_number, "catalog record or byte limit exceeded");
+        }
+        let row = table.tsv_record(line, 2, 2048);
+        if (row.code != 0) {
+            file_close(source.handle);
+            let col = row.column;
+            let byte = row.byte_offset;
+            diag.fail(filename, line_number, f"invalid TSV at column {col}, byte {byte}");
+        }
+        if (row.cells[0] == "") {
+            file_close(source.handle);
+            diag.fail(filename, line_number, "empty key");
+        }
+        data.keys[data.count] = row.cells[0];
+        data.values[data.count] = row.cells[1];
+        data.count += 1;
+        data.bytes += len(line);
+    }
+    if (!file_close(source.handle)) { diag.fail(filename, 0, "cannot close source"); }
+}
+
+func import_catalog(directory: string, output: string) {
+    let input = io.open_directory(directory, 256);
+    if (input.code != 0) { diag.fail_io(directory, 0, input.code); }
+    let data = order.new_catalog();
+    while (true) {
+        let name = dir_next(input.handle);
+        let status = dir_status(input.handle);
+        if (status == 1) { break; }
+        if (status != 0) {
+            dir_close(input.handle);
+            diag.fail_io(directory, 0, status);
+        }
+        if (endswith(name, ".tsv")) {
+            read_catalog_source(path.path_join(directory, name), data);
+        }
+    }
+    if (!dir_close(input.handle)) { diag.fail(directory, 0, "cannot close directory"); }
+
+    let sorted = order.sorted_catalog(data);
+    let at = 1;
+    while (at < data.count) {
+        let current = sorted.ids[at];
+        let last = sorted.ids[at - 1];
+        if (data.keys[last] == data.keys[current]) {
+            let duplicate = data.keys[current];
+            diag.fail(directory, 0, f"duplicate key: {duplicate}");
+        }
+        at += 1;
+    }
+
+    let writer = file_atomic_open(output);
+    if (writer == 0) { diag.fail(output, 0, "cannot stage index"); }
+    if (!file_put(writer, "AEVIX-CATALOG-1\n")) {
+        file_close(writer);
+        diag.fail(output, 0, "cannot write index");
+    }
+    at = 0;
+    while (at < data.count) {
+        epoch {
+            let index = sorted.ids[at];
+            let line = data.keys[index] + "\t" + data.values[index] + "\n";
+            if (!file_put(writer, line)) {
+                file_close(writer);
+                diag.fail(output, 0, "cannot write index");
+            }
+        }
+        at += 1;
+    }
+    if (!file_atomic_commit(writer)) { diag.fail(output, 0, "cannot publish index"); }
+}
+
+func read_catalog(index: string, search: bool, key: string) {
+    let input = io.open_input(index);
+    if (input.code != 0) { diag.fail_io(index, 0, input.code); }
+    let header = file_next(input.handle, 32);
+    if (file_status(input.handle) != 0 || header != "AEVIX-CATALOG-1") {
+        file_close(input.handle);
+        diag.fail(index, 1, "invalid index header");
+    }
+    let count = 0;
+    let bytes = 0;
+    let previous = "";
+    let matched = false;
+    let value = "";
+    while (true) {
+        let line = file_next(input.handle, 4096);
+        let status = file_status(input.handle);
+        if (status == 1) { break; }
+        if (status != 0) {
+            file_close(input.handle);
+            diag.fail_io(index, count + 2, status);
+        }
+        if (count == 8192 || bytes + len(line) > 4194304) {
+            file_close(input.handle);
+            diag.fail(index, count + 2, "catalog record or byte limit exceeded");
+        }
+        let row = table.tsv_record(line, 2, 2048);
+        if (row.code != 0 || row.cells[0] == "" ||
+            (count > 0 && !order.key_less(previous, row.cells[0]))) {
+            file_close(input.handle);
+            diag.fail(index, count + 2, "invalid or unsorted index record");
+        }
+        previous = row.cells[0];
+        if (search && previous == key) {
+            value = row.cells[1];
+            matched = true;
+        }
+        count += 1;
+        bytes += len(line);
+    }
+    if (!file_close(input.handle)) { diag.fail(index, 0, "cannot close index"); }
+
+    if (search) {
+        if (!matched) {
+            stderr_line(f"catalog: {index}: key not found");
+            exit(3);
+        }
+        if (!stdout_put(value + "\n")) { diag.fail(index, 0, "cannot write result"); }
+    } else {
+        if (!stdout_put(f"records={count}\nrecord_bytes={bytes}\n")) {
+            diag.fail(index, 0, "cannot write statistics");
+        }
+    }
+}

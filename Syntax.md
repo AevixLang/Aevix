@@ -191,6 +191,25 @@ for (let i = 0; i < 10; i += 1) {
 
 ---
 
+### Scoped cleanup with defer
+
+    let handle = file_open("records.tsv");
+    if (handle == 0) { exit(2); }
+    defer file_close(handle);
+
+Defer evaluates and copies the call arguments immediately, once and from left
+to right. It calls the target when the surrounding block ends. Multiple
+registrations run in reverse order. A skipped branch does not register anything;
+each loop iteration runs its own registrations. Return values are calculated
+before cleanup. Return, break, and continue clean up all scopes they leave,
+but not scopes they keep. Cleanup in an epoch runs before that epoch rolls back.
+
+Only a direct call to a declared void function with by-value numeric or bool
+parameters, or to file_close (ignoring its bool result), is supported. A module
+alias is allowed. The word defer is contextual: an ordinary call named defer
+still works. If close errors matter, close explicitly instead. Process exit,
+runtime traps and asynchronous termination do not execute lexical cleanup.
+
 ## 5. Functions
 Functions are defined using the `func` keyword. The return type is optional (defaults to `void`).
 Nested `func` declarations are **permanently rejected** — they may appear only at

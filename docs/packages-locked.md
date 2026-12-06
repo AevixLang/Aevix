@@ -44,6 +44,27 @@ requirements. It never silently re-resolves the graph. Packages with their
 own nonempty nested lock need to be republished without it, so the compiler
 uses the same root lock as the package manager.
 
+## Previewing an update
+
+```sh
+aevix-pm update my-lib --dry-run
+aevix-pm update --dry-run
+```
+
+The preview reports the old and proposed version and Git commit in dependency
+name order. With a name, only that dependency is selected; other lock pins
+remain fixed. Without a name, Git and local path dependencies are selected
+and registered package versions stay pinned. Registry upgrades still need
+`add --registry`.
+
+Preview does not write `aevix.toml`, `aevix.lock`, `lib/`, or the package
+cache. It may inspect verified installed or cached packages and can fetch
+from declared remotes into temporary directories, which are removed. A
+conflict names the chain, the requested range and the proposed root pin;
+the exit status is nonzero. The preview validates the existing root-pinned
+graph, not all possible versions, and is not an immutable plan for applying
+the result: remote tags can change between commands.
+
 ## Publishing to a test registry
 
 1. In a package with its own `aevix.toml` and `.aev` sources, run:

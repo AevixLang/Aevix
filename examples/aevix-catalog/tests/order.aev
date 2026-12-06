@@ -1,0 +1,13 @@
+import "../order.aev" as order;
+
+let data = order.new_catalog();
+data.count = 5;
+data.keys[0] = "zz";
+data.keys[1] = "a";
+data.keys[2] = "ab";
+data.keys[3] = "а";
+data.keys[4] = "a";
+let result = order.sorted_catalog(data);
+assert(result.ids[0] == 1 && result.ids[1] == 4);
+assert(result.ids[2] == 2 && result.ids[3] == 0 && result.ids[4] == 3);
+assert(!order.key_less("same", "same"));

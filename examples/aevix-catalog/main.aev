@@ -1,0 +1,18 @@
+import "storage.aev" as storage;
+
+func usage() {
+    stderr_line("Usage: aevix-catalog import <directory> <index> | find <index> <key> | stats <index>");
+    exit(2);
+}
+
+if (argc() == 0) { usage(); }
+let command = arg(0);
+if (command == "import" && argc() == 3) {
+    storage.import_catalog(arg(1), arg(2));
+} else if (command == "find" && argc() == 3) {
+    storage.read_catalog(arg(1), true, arg(2));
+} else if (command == "stats" && argc() == 2) {
+    storage.read_catalog(arg(1), false, "");
+} else {
+    usage();
+}

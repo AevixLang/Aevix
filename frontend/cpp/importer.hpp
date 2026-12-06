@@ -172,6 +172,8 @@ inline void rename_stmt(StmtPtr& s, const RenameFn& fn) {
     } else if (auto* e = std::get_if<EnumDecl>(&s->node)) {
         std::string mapped = fn(e->name);
         if (!mapped.empty()) e->name = mapped;
+    } else if (auto* d = std::get_if<Defer>(&s->node)) {
+        rename_expr(d->call, fn);
     } else if (auto* e = std::get_if<Expr>(&s->node)) {
         rename_expr_node(e->node, fn);
     }
@@ -225,9 +227,11 @@ public:
         std::vector<std::string> stack;
         std::set<std::string> loaded;
         std::set<const Stmt*> checked;
+        std::unordered_map<const Stmt*, std::string> sources;
         std::unordered_map<std::string, std::pair<std::string, std::string>> origins; // name -> (kind, file)
         Program prog;
-        prog.body = visit(real_path, stack, loaded, origins, checked, true);
+        prog.body = visit(real_path, stack, loaded, origins, checked, sources, true);
+        for (const auto& stmt : prog.body) prog.sources.push_back(sources.at(stmt.get()));
         return prog;
     }
 
@@ -271,7 +275,8 @@ private:
     std::vector<StmtPtr> visit(const std::string& path, std::vector<std::string>& stack,
                                std::set<std::string>& loaded,
                                std::unordered_map<std::string, std::pair<std::string, std::string>>& origins,
-                               std::set<const Stmt*>& checked, bool is_main) {
+                               std::set<const Stmt*>& checked,
+                               std::unordered_map<const Stmt*, std::string>& sources, bool is_main) {
         std::string real = std::filesystem::canonical(path).string();
 
         // Circular check
@@ -302,14 +307,14 @@ private:
                     std::string sub_real = std::filesystem::canonical(sub).string();
                     if (imp->alias.empty()) {
                         if (loaded.count(sub_real)) continue;
-                        std::vector<StmtPtr> decls = visit(sub, stack, loaded, origins, checked, false);
+                        std::vector<StmtPtr> decls = visit(sub, stack, loaded, origins, checked, sources, false);
                         loaded.insert(sub_real);
                         for (auto& d : decls) {
                             check_name_conflict(d, sub_real, origins, checked);
                             own.push_back(d);
                         }
                     } else {
-                        std::vector<StmtPtr> decls = visit(sub, stack, loaded, origins, checked, false);
+                        std::vector<StmtPtr> decls = visit(sub, stack, loaded, origins, checked, sources, false);
                         std::unordered_map<std::string, std::string> exported;
                         prefix_module(decls, imp->alias, exported);
                         nsmap[imp->alias] = exported;
@@ -327,9 +332,11 @@ private:
                 // Imported declarations are checked by the caller after any
                 // alias prefixing; only the main file's own decls are final here.
                 if (is_main) check_name_conflict(s, real, origins, checked);
+                sources.emplace(s.get(), real);
                 own.push_back(s);
             } else if (is_main) {
                 // top-level statements from the main file are kept
+                sources.emplace(s.get(), real);
                 own.push_back(s);
             }
         }

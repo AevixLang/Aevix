@@ -77,3 +77,22 @@ func print_lines(lines: string[]) {
         i = i + 1;
     }
 }
+
+// Checked file and directory opens keep the error separate from the handle.
+// See docs/file-utilities.md for status values shared with streaming operations.
+struct FsOpenResult {
+    handle: int,
+    code: int
+}
+
+func open_input(path: string) : FsOpenResult {
+    let handle = file_open_checked(path);
+    if (handle > 0) { return FsOpenResult { handle, 0 }; }
+    return FsOpenResult { 0, 0 - handle };
+}
+
+func open_directory(path: string, max_entries: int) : FsOpenResult {
+    let handle = dir_open(path, max_entries);
+    if (handle > 0) { return FsOpenResult { handle, 0 }; }
+    return FsOpenResult { 0, 0 - handle };
+}

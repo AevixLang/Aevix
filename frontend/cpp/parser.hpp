@@ -108,7 +108,16 @@ private:
         int sl = peek().line, sc = peek().col;
         StmtPtr s;
 
-        switch (peek().type) {
+        if (peek().type == TokType::IDENT && peek().value == "defer" &&
+            pos + 1 < tokens.size() && tokens[pos + 1].type == TokType::IDENT) {
+            advance();
+            auto call = parse_expr();
+            if (!std::holds_alternative<Call>(call->node)) {
+                throw SourceError("defer requires a direct function call", sl, sc);
+            }
+            expect(TokType::SEMI, "expected ';' after defer");
+            s = std::make_shared<Stmt>(Defer{call});
+        } else switch (peek().type) {
             case TokType::KW_IMPORT:  s = parse_import(); break;
             case TokType::KW_LET:     s = parse_let(); break;
             case TokType::KW_HOT:     s = parse_hot(); break;

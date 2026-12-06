@@ -6,6 +6,21 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.12.0] — 2026-12-06
+
+### Added
+
+- Project manifests can link trusted C objects and static archives and declare functions with explicit scalar signatures. The calibration example exercises this in debug and release builds.
+- Lexical `defer` supports direct cleanup calls with scalar arguments captured by value, including cleanup during early exits.
+- Growable integer and string lists, deterministic sorting, explicit map lookup results, and safer use across arena epochs.
+- Bounded binary reads and directory iteration, and POSIX path joining. Aevix Catalog builds a persistent tabular index and supports `import`, `find`, and `stats`.
+- `aevix-pm update --dry-run` previews dependency changes without writing pins, installed packages, or caches.
+- An optional verified optimized-object cache for installed project builds. Parsing, semantic checks, and linking remain fresh; small builds bypass the cache by default.
+
+### Fixed
+
+- Point semantic errors at the originating file across nested imports. Distinguish a missing native link input from an unresolved symbol without overwriting the last successful executable.
+
 ## [0.11.0] — 2026-12-05
 
 ### Added

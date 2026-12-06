@@ -9,7 +9,7 @@ This document outlines the internal design and technical implementation of the A
 Aevix employs a multi-stage, multi-language pipeline to balance rapid prototyping of language features with extreme backend performance.
 
 **High-Level Data Flow:**
-`Source (.aev)` → `Frontend (C++)` → `AST (JSON v6)` → `Sema (C++)` → `Codegen (C++/LLVM)` → `LLVM IR` → `Machine Code`
+`Source (.aev)` → `Frontend (C++)` → `AST (JSON v7)` → `Sema (C++)` → `Codegen (C++/LLVM)` → `LLVM IR` → `Machine Code`
 
 ---
 
@@ -22,7 +22,7 @@ The frontend transforms human-readable source into a typed JSON AST.
 - **Lexer**: Hand-written tokenizer (`frontend/cpp/lexer.hpp`) supporting all keywords, operators, and literals.
 - **Parser**: Recursive descent parser (`frontend/cpp/parser.hpp`) producing a variant-based AST (`ast.hpp`).
 - **Import resolver**: Recursive module loading with cycle detection, `AEVIX_PATH` support, and `aevix.lock` package resolution (`importer.hpp`).
-- **JSON serializer**: Outputs `ast.json` with `SCHEMA_VERSION = 6` (`json_out.hpp`).
+- **JSON serializer**: Outputs `ast.json` with `SCHEMA_VERSION = 7` (`json_out.hpp`).
 
 The Go CLI invokes the native frontend directly. Python is used by bootstrap and tests. The standalone frontend accepts `--parse-only` for inspecting unresolved syntax trees.
 
@@ -92,7 +92,7 @@ When adding a new language feature:
 | Component | Technology | Role |
 | :--- | :--- | :--- |
 | Frontend | C++20 | Lexing, parsing, AST generation |
-| Intermediate | JSON (schema v6) | Frontend ↔ Backend bridge |
+| Intermediate | JSON (schema v7) | Frontend ↔ Backend bridge |
 | Static Analysis | C++17 | Type/scope/escape validation |
 | Code Generation | C++17 + LLVM | IR generation |
 | Runtime | C | Arena, epochs, builtins, I/O |

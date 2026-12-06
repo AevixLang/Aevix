@@ -205,10 +205,12 @@ struct EnumDecl {
     std::vector<std::string> variants;
 };
 
+struct Defer { ExprPtr call; };
+
 using StmtVariant = std::variant<
     Import, Let, Hot, Epoch, Print, Break, Continue,
     If, While, For, ForIn, Return, Assign, Match,
-    FuncDecl, StructDecl, EnumDecl, Expr
+    FuncDecl, StructDecl, EnumDecl, Defer, Expr
 >;
 
 struct Stmt {
@@ -219,6 +221,7 @@ struct Stmt {
 
 struct Program {
     std::vector<StmtPtr> body;
+    std::vector<std::string> sources; // parallel to the resolved top-level body
 };
 
 } // namespace aevix

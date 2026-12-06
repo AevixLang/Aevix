@@ -117,7 +117,7 @@ func joinStrings(s []string, sep string) string {
 // buildProject compiles srcFile into an executable and returns its path.
 // All intermediate artifacts are written under buildDirFor(src); the repo
 // root is never touched. `only` re-runs a single pipeline stage.
-func buildProject(srcFile string, verbose bool, only string, sos bool, profile profileOptions, progress io.Writer, isolated bool) (string, error) {
+func buildProject(srcFile string, verbose bool, only string, sos bool, profile profileOptions, progress io.Writer, isolated bool, projectNative ...nativeBuildInputs) (string, error) {
 	backendExe := nativeComponent("aevix-backend")
 	semaExe := nativeComponent("aevix-sema")
 
@@ -154,9 +154,26 @@ func buildProject(srcFile string, verbose bool, only string, sos bool, profile p
 		progOut += ".exe"
 	}
 
-	stages := makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe, progress, profile)
-
-	if _, err := runStages(stages, verbose, only, progress); err != nil {
+	var inputs nativeBuildInputs
+	if len(projectNative) != 0 {
+		inputs = projectNative[0]
+	}
+	nativeFlags, err := writeNativeSignatures(buildDir, inputs.signatures)
+	if err != nil {
+		if isolated {
+			_ = os.RemoveAll(buildDir)
+		}
+		return "", fmt.Errorf("prepare native signatures: %w", err)
+	}
+	if objectCacheEligible(isolated, only, profile) {
+		trace := new(objectStageTrace)
+		stages := makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe, progress, profile, inputs.linkFiles, nativeFlags, trace.run)
+		err = runObjectCacheStages(stages, trace, absSrc, astPath, irPath, objPath, profile, verbose, progress)
+	} else {
+		stages := makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe, progress, profile, inputs.linkFiles, nativeFlags)
+		_, err = runStages(stages, verbose, only, progress)
+	}
+	if err != nil {
 		if isolated {
 			_ = os.RemoveAll(buildDir)
 		}
@@ -182,7 +199,7 @@ func benchSource(src, backendExe, semaExe string) ([]stageResult, error) {
 	irPath := filepath.Join(buildDir, "output.ll")
 	objPath := filepath.Join(buildDir, "output.o")
 	progOut := filepath.Join(buildDir, "bench-program")
-	stages := makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe, io.Discard, profileOptions{})
+	stages := makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe, io.Discard, profileOptions{}, nil, nil)
 	return runStages(stages, false, "", io.Discard)
 }
 
@@ -287,7 +304,11 @@ func bench() {
 
 // makeStages returns the build pipeline stages for a source file.
 // CLI compilation logs go to progress; benchmarks use io.Discard.
-func makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe string, progress io.Writer, profile profileOptions) []stage {
+func makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe string, progress io.Writer, profile profileOptions, linkFiles, nativeFlags []string, llvmStage ...func(io.Writer, string, ...string) error) []stage {
+	runLLVM := runLLVMTool
+	if len(llvmStage) != 0 {
+		runLLVM = llvmStage[0]
+	}
 	// Optimized IR sits next to the backend output so `aevix clean` removes it.
 	optPath := filepath.Join(filepath.Dir(irPath),
 		strings.TrimSuffix(filepath.Base(irPath), ".ll")+".opt.ll")
@@ -299,15 +320,15 @@ func makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe s
 		{"sema", func() error {
 			// Sema: ast.json -> type/scope/escape diagnostics (validates in place)
 			// absSrc labels them with the real filename, not "input.aev".
-			return runToolOutput(progress, semaExe, astPath, absSrc)
+			return runToolOutput(progress, semaExe, append([]string{astPath, absSrc}, nativeFlags...)...)
 		}},
 		{"backend", func() error {
 			// Backend: ast.json -> LLVM IR on stdout, captured to a file
-			return runBackend(backendExe, astPath, irPath, absSrc)
+			return runBackend(backendExe, astPath, irPath, absSrc, nativeFlags...)
 		}},
 		{"opt", func() error {
 			args := []string{"-passes=default<O2>", "-S", irPath, "-o", optPath}
-			return runLLVMTool(progress, "opt", profile.optimizeArgs(args)...)
+			return runLLVM(progress, "opt", profile.optimizeArgs(args)...)
 		}},
 		{"llc", func() error {
 			// llc: optimized IR -> object file
@@ -315,15 +336,19 @@ func makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe s
 			if runtime.GOOS == "linux" {
 				args = append(args, "-relocation-model=pic")
 			}
-			return runLLVMTool(progress, "llc", append(args, optPath, "-o", objPath)...)
+			return runLLVM(progress, "llc", append(args, optPath, "-o", objPath)...)
 		}},
 		{"link", func() error {
 			runtimeObj := nativeComponent("runtime.o")
-			args := []string{objPath, runtimeObj, "-lm", "-o", progOut}
+			args := append([]string{objPath, runtimeObj}, linkFiles...)
+			args = append(args, "-lm", "-o", progOut)
 			if !profile.generate {
 				driver, flags, err := nativeLinker()
 				if err != nil {
 					return err
+				}
+				if len(linkFiles) != 0 || len(nativeFlags) != 0 {
+					return runProjectLinker(progress, driver, append(flags, args...)...)
 				}
 				return runToolOutput(progress, driver, append(flags, args...)...)
 			}
@@ -362,11 +387,12 @@ func runFrontend(src, out string, stdout io.Writer) error {
 
 // runBackend emits LLVM IR for astPath. src, when non-empty, is what codegen
 // prints as the source file in its diagnostics.
-func runBackend(backendExe, astPath, irPath, src string) error {
+func runBackend(backendExe, astPath, irPath, src string, nativeFlags ...string) error {
 	args := []string{astPath}
 	if src != "" {
 		args = append(args, src)
 	}
+	args = append(args, nativeFlags...)
 	cmd := exec.Command(backendExe, args...)
 	cmd.Dir = rootDir
 	var ir []byte

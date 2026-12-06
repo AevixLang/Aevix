@@ -54,12 +54,13 @@ func executeCheck(args []string) int {
 		}
 	}
 	path, err := "", argErr
+	var signatures map[string]nativeSignature
 	if err == nil {
-		path, err = resolveCheckSource(source)
+		path, signatures, err = resolveCheckSource(source)
 	}
 	if format != "json" {
 		if err == nil {
-			err = checkSource(path)
+			err = checkSource(path, signatures)
 		}
 		if err == nil {
 			return 0
@@ -73,7 +74,7 @@ func executeCheck(args []string) int {
 		diagnostics = []checkDiagnostic{{Code: "AEVIX_CHECK_INPUT", Severity: "error", Message: err.Error()}}
 		code = 1
 	} else {
-		diagnostics, code = machineCheck(path)
+		diagnostics, code = machineCheck(path, signatures)
 	}
 	if diagnostics == nil {
 		diagnostics = []checkDiagnostic{}
@@ -85,19 +86,23 @@ func executeCheck(args []string) int {
 	return code
 }
 
-func machineCheck(source string) ([]checkDiagnostic, int) {
+func machineCheck(source string, signatures map[string]nativeSignature) ([]checkDiagnostic, int) {
 	dir, err := os.MkdirTemp("", "aevix-check-")
 	if err != nil {
 		return []checkDiagnostic{{Code: "AEVIX_TOOL", Severity: "error", Message: err.Error()}}, 1
 	}
 	defer os.RemoveAll(dir)
+	flags, err := writeNativeSignatures(dir, signatures)
+	if err != nil {
+		return []checkDiagnostic{{Code: "AEVIX_TOOL", Severity: "error", Message: err.Error()}}, 1
+	}
 	astPath := filepath.Join(dir, "ast.json")
 	stages := []struct {
 		name, dir string
 		args      []string
 	}{
 		{"aevix-frontend", workDir, []string{source, "-o", astPath}},
-		{"aevix-sema", rootDir, []string{astPath, source}},
+		{"aevix-sema", rootDir, append([]string{astPath, source, "--json-diagnostics"}, flags...)},
 	}
 	var diagnostics []checkDiagnostic
 	for n, stage := range stages {
@@ -110,11 +115,12 @@ func machineCheck(source string) ([]checkDiagnostic, int) {
 		case n == 0 && err != nil && stderr.Len() != 0:
 			diagnostics = append(diagnostics, frontendDiagnostic(stderr.String()))
 		case n == 1 && stderr.Len() != 0:
-			content, readErr := os.ReadFile(source)
-			// Imported semantic AST nodes do not retain their source path.
-			// Err on the side of hiding an uncertain position, never attributing it to the entry file.
-			trustLocation := readErr == nil && !bytes.Contains(content, []byte("import"))
-			diagnostics = append(diagnostics, semaDiagnostics(stderr.String(), trustLocation)...)
+			if parsed, ok := decodeSemaDiagnostics(stderr.Bytes()); ok {
+				diagnostics = append(diagnostics, parsed...)
+			} else {
+				// Do not guess file provenance from an old semantic executable.
+				diagnostics = append(diagnostics, semaDiagnostics(stderr.String(), false)...)
+			}
 		case err != nil:
 			diagnostics = append(diagnostics, checkDiagnostic{Code: "AEVIX_TOOL", Severity: "error", Message: stage.name + ": " + err.Error()})
 		}
@@ -143,6 +149,33 @@ func frontendDiagnostic(out string) checkDiagnostic {
 		setCheckLocation(&d, m[1], m[3], m[4])
 	}
 	return d
+}
+
+// decodeSemaDiagnostics consumes the private native semantic channel. The
+// public check report continues to expose schema 1 and UTF-8 byte columns.
+func decodeSemaDiagnostics(out []byte) ([]checkDiagnostic, bool) {
+	var report struct {
+		Diagnostics *[]struct {
+			Severity string
+			Message  string
+			Source   string
+			Line     int
+			Column   int
+		}
+	}
+	if err := json.Unmarshal(out, &report); err != nil || report.Diagnostics == nil {
+		return nil, false
+	}
+	var result []checkDiagnostic
+	for _, row := range *report.Diagnostics {
+		d := checkDiagnostic{Code: "AEVIX_SEMA", Severity: row.Severity, Message: row.Message}
+		if row.Line > 0 && row.Column > 0 && filepath.IsAbs(row.Source) {
+			p := checkPosition{row.Line, row.Column}
+			d.Source, d.Range = row.Source, &checkRange{Start: p, End: p}
+		}
+		result = append(result, d)
+	}
+	return result, true
 }
 
 func semaDiagnostics(output string, trustLocation bool) []checkDiagnostic {

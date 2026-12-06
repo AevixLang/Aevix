@@ -17,8 +17,22 @@ public:
         return os.str();
     }
 
+    // This companion file keeps source paths out of the stable AST schema.
+    // Once imports are flattened, each top-level subtree still belongs to
+    // one original file; its descendants keep their original byte positions.
+    static std::string sources_json(const Program& prog) {
+        std::ostringstream os;
+        os << "{\"version\": 1, \"sources\": [";
+        for (size_t i = 0; i < prog.sources.size(); ++i) {
+            if (i != 0) os << ", ";
+            os << "\"" << escape(prog.sources[i]) << "\"";
+        }
+        os << "]}\n";
+        return os.str();
+    }
+
 private:
-    static constexpr int SCHEMA_VERSION = 6;
+    static constexpr int SCHEMA_VERSION = 7;
 
     static void indent(std::ostringstream& os, int depth) {
         os << std::string(depth, ' ');
@@ -92,6 +106,12 @@ private:
         os << "{\"type\": \"Let\", \"name\": \"" << escape(n.name) << "\"";
         if (n.var_type) os << ", \"var_type\": \"" << escape(*n.var_type) << "\"";
         os << ", \"value\": "; write_expr(os, *n.value, d);
+        os << "}";
+    }
+
+    static void write_stmt_node(std::ostringstream& os, const Defer& n, int d) {
+        os << "{\"type\": \"Defer\", \"call\": ";
+        write_expr(os, *n.call, d);
         os << "}";
     }
 

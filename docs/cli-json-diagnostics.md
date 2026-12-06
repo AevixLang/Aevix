@@ -16,7 +16,13 @@ When known, `source` is an absolute path and `range` contains start and end
 positions. Lines and UTF-8 byte columns start at one. A point has identical
 start and end positions. No positions are fabricated for errors without
 source attribution. Parse errors in imported modules name the affected
-module. Semantic positions are omitted for projects that may compose
-multiple files, because the native semantic stage does not yet preserve file
-provenance across imports. Editor clients should convert byte columns to
-their own position encoding.
+module. Semantic positions point at the actual source file, including for
+nested and namespaced imports. Diagnostics without reliable attribution omit
+both fields (for example, when checking an AST without its original source
+companion). A semantic position is a point, not a full token span. Editor
+clients should convert byte columns to their own position encoding.
+
+The native compiler keeps a private .sources.json companion beside the AST.
+It associates each resolved top-level statement and its subtree with its
+original file. The AST JSON itself is unchanged; neither this companion nor
+the native checker output is part of the public CLI diagnostic format.

@@ -230,7 +230,7 @@ struct EnumDecl {
 };
 
 struct Stmt {
-    enum class Kind { Let, Hot, Epoch, Print, If, While, For, ForIn, Return, Assign, Match, FuncDecl, CallStmt, StructDecl, EnumDecl, Break, Continue };
+    enum class Kind { Let, Hot, Epoch, Print, If, While, For, ForIn, Return, Assign, Match, FuncDecl, CallStmt, Defer, StructDecl, EnumDecl, Break, Continue };
     Kind kind;
     int line = 0;   // 1-based source line of the node, 0 if unknown
     int col = 0;    // 1-based source column of the node, 0 if unknown
@@ -243,6 +243,7 @@ struct Stmt {
     std::shared_ptr<For> for_stmt;
     std::shared_ptr<ForIn> for_in_stmt;
     std::shared_ptr<Return> return_stmt;
+    std::shared_ptr<Call> deferred_call;
     std::shared_ptr<Assign> assign_stmt;
     std::shared_ptr<Match> match_stmt;
     std::shared_ptr<FuncDecl> func_decl;

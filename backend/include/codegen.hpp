@@ -1,5 +1,6 @@
 #pragma once
 #include "json_reader.hpp"
+#include "native_signatures.hpp"
 #include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
@@ -19,6 +20,7 @@ private:
     llvm::BasicBlock* main_entry_block;
     llvm::Function* oob_func;
     std::map<std::string, llvm::Function*> functions;
+    std::set<std::string> native_functions_;
     std::vector<std::map<std::string, llvm::Value*>> named_values;
     std::vector<std::map<std::string, llvm::Type*>> named_types;
     // Semantic type names for variables (e.g. "int", "i64", "u8", "Color").
@@ -48,7 +50,7 @@ private:
     struct LoopContext {
         llvm::BasicBlock* break_target;
         llvm::BasicBlock* continue_target;
-        std::size_t kept_epochs;
+        std::size_t kept_cleanup_frames;
     };
     std::vector<LoopContext> loop_ctx;
 
@@ -117,7 +119,18 @@ private:
     // at a smaller depth would survive the arena rollback and dangle.
     std::vector<llvm::Value*> epoch_tokens;
     int epoch_depth() const { return static_cast<int>(epoch_tokens.size()); }
-    void leave_epochs(std::size_t kept);
+    struct DeferredCall {
+        llvm::FunctionCallee function;
+        std::vector<llvm::Value*> args;
+    };
+    struct CleanupFrame {
+        llvm::Value* epoch_token = nullptr;
+        std::vector<DeferredCall> actions;
+    };
+    std::vector<CleanupFrame> cleanup_frames_;
+    void emit_scope_exit(std::size_t kept);
+    void finish_cleanup_frame();
+    void generate_defer(const Call& call);
     std::map<std::string, int> open_epochs;
 
     // Struct handling
@@ -268,7 +281,8 @@ public:
     // points at the "input.aev" placeholder.
     void set_file(const std::string& f) { current_file = f; }
 
-    void generate_program(const Program& program);
+    void generate_program(const Program& program,
+                          const aevix::NativeSignatures& native = {});
     llvm::Value* generate_expr(const std::shared_ptr<Expr>& expr);
     llvm::Value* generate_icmp(const std::string& op, llvm::Value* left, llvm::Value* right);
     llvm::Value* generate_icmp(const std::string& op, llvm::Value* left, llvm::Value* right, bool is_unsigned);

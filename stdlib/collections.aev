@@ -367,17 +367,27 @@ func map_str_int_insert(m: ref MapStrInt, key: string, val: int) {
     map_str_int_put(m, key, val);
 }
 
-func map_str_int_get(m: MapStrInt, key: string) : int {
+struct MapStrIntEntry { found: bool, value: int }
+
+// A single probe distinguishes absence from a stored zero.
+func map_str_int_find_entry(m: MapStrInt, key: string) : MapStrIntEntry {
     let idx = _collection_hash_str(key) % m.cap;
     let steps = 0;
     while (steps < m.cap) {
         let slot = m.slots[idx];
-        if (slot == 0) { return 0; }
-        if (m.keys[slot - 1] == key) { return m.vals[slot - 1]; }
+        if (slot == 0) { return MapStrIntEntry { false, 0 }; }
+        if (m.keys[slot - 1] == key) {
+            return MapStrIntEntry { true, m.vals[slot - 1] };
+        }
         idx = (idx + 1) % m.cap;
-        steps = steps + 1;
+        steps += 1;
     }
-    return 0;
+    return MapStrIntEntry { false, 0 };
+}
+
+func map_str_int_get(m: MapStrInt, key: string) : int {
+    let entry = map_str_int_find_entry(m, key);
+    return entry.value;
 }
 
 func map_str_int_lookup(m: MapStrInt, key: string) : int {
@@ -389,16 +399,8 @@ func map_str_int_find(m: MapStrInt, key: string) : int {
 }
 
 func map_str_int_has(m: MapStrInt, key: string) : bool {
-    let idx = _collection_hash_str(key) % m.cap;
-    let steps = 0;
-    while (steps < m.cap) {
-        let slot = m.slots[idx];
-        if (slot == 0) { return false; }
-        if (m.keys[slot - 1] == key) { return true; }
-        idx = (idx + 1) % m.cap;
-        steps = steps + 1;
-    }
-    return false;
+    let entry = map_str_int_find_entry(m, key);
+    return entry.found;
 }
 
 func map_str_int_contains(m: MapStrInt, key: string) : bool {
@@ -732,3 +734,224 @@ func set_str_to_array(s: SetStr) : string[] { return set_str_items(s); }
 func set_new_str() : SetStr { return set_str_new(); }
 func new_set_str() : SetStr { return set_str_new(); }
 func create_set_str() : SetStr { return set_str_new(); }
+
+// ----------------------------------------------------------------------------
+// Growable lists
+// ----------------------------------------------------------------------------
+
+// Bound doubling independently of integer and allocator size limits.
+func _list_next_capacity(capacity: int) : int {
+    if (capacity >= 1048576) { return 0; }
+    return capacity * 2;
+}
+
+func _list_str_before(a: string, b: string) : bool {
+    let count = len(a);
+    if (len(b) < count) { count = len(b); }
+    let i = 0;
+    while (i < count) {
+        let x = byte_at(a, i);
+        let y = byte_at(b, i);
+        if (x != y) { return x < y; }
+        i += 1;
+    }
+    return len(a) < len(b);
+}
+
+struct ListInt { items: int[], size: int, owner_epoch: i64 }
+struct ListIntEntry { found: bool, value: int }
+
+func list_int_new() : ListInt {
+    return ListInt { new int[8], 0, arena_epoch_id() };
+}
+
+func list_int_len(xs: ListInt) : int {
+    if (xs.owner_epoch != arena_epoch_id()) { return 0; }
+    return xs.size;
+}
+
+func list_int_get(xs: ListInt, index: int) : ListIntEntry {
+    if (xs.owner_epoch != arena_epoch_id() || index < 0 || index >= xs.size) {
+        return ListIntEntry { false, 0 };
+    }
+    return ListIntEntry { true, xs.items[index] };
+}
+
+func list_int_set(xs: ref ListInt, index: int, value: int) : bool {
+    if (xs.owner_epoch != arena_epoch_id() || index < 0 || index >= xs.size) { return false; }
+    xs.items[index] = value;
+    return true;
+}
+
+func list_int_push(xs: ref ListInt, value: int) : bool {
+    // Growing in a child frame would leave a dangling slice after rollback.
+    if (xs.owner_epoch != arena_epoch_id()) { return false; }
+    if (xs.size == len(xs.items)) {
+        let capacity = _list_next_capacity(len(xs.items));
+        if (capacity == 0) { return false; }
+        let replacement = new int[capacity];
+        let i = 0;
+        while (i < xs.size) {
+            replacement[i] = xs.items[i];
+            i += 1;
+        }
+        xs.items = replacement;
+    }
+    xs.items[xs.size] = value;
+    xs.size += 1;
+    return true;
+}
+
+func list_int_pop(xs: ref ListInt) : ListIntEntry {
+    if (xs.owner_epoch != arena_epoch_id() || xs.size == 0) {
+        return ListIntEntry { false, 0 };
+    }
+    xs.size -= 1;
+    let value = xs.items[xs.size];
+    xs.items[xs.size] = 0;
+    return ListIntEntry { true, value };
+}
+
+func list_int_clear(xs: ref ListInt) : bool {
+    if (xs.owner_epoch != arena_epoch_id()) { return false; }
+    xs.size = 0;
+    return true;
+}
+
+func _list_int_less(xs: ListInt, left: int, right: int) : bool {
+    return xs.items[left] < xs.items[right];
+}
+
+func _list_int_swap(xs: ref ListInt, a: int, b: int) {
+    let temporary = xs.items[a];
+    xs.items[a] = xs.items[b];
+    xs.items[b] = temporary;
+}
+
+func _list_int_sift(xs: ref ListInt, start: int, end: int) {
+    let root = start;
+    while (true) {
+        let child = root * 2 + 1;
+        if (child >= end) { return; }
+        if (child + 1 < end && _list_int_less(xs, child, child + 1)) { child += 1; }
+        if (!_list_int_less(xs, root, child)) { return; }
+        _list_int_swap(xs, root, child);
+        root = child;
+    }
+}
+
+// Heapsort needs no extra arena allocation, even for an already sorted list.
+func list_int_sort(xs: ref ListInt) : bool {
+    if (xs.owner_epoch != arena_epoch_id()) { return false; }
+    let start = xs.size / 2;
+    while (start > 0) {
+        start -= 1;
+        _list_int_sift(xs, start, xs.size);
+    }
+    let end = xs.size;
+    while (end > 1) {
+        end -= 1;
+        _list_int_swap(xs, 0, end);
+        _list_int_sift(xs, 0, end);
+    }
+    return true;
+}
+
+struct ListStr { items: string[], size: int, owner_epoch: i64 }
+struct ListStrEntry { found: bool, value: string }
+
+func list_str_new() : ListStr {
+    return ListStr { new string[8], 0, arena_epoch_id() };
+}
+
+func list_str_len(xs: ListStr) : int {
+    if (xs.owner_epoch != arena_epoch_id()) { return 0; }
+    return xs.size;
+}
+
+func list_str_get(xs: ListStr, index: int) : ListStrEntry {
+    if (xs.owner_epoch != arena_epoch_id() || index < 0 || index >= xs.size) {
+        return ListStrEntry { false, "" };
+    }
+    return ListStrEntry { true, xs.items[index] };
+}
+
+func list_str_set(xs: ref ListStr, index: int, value: string) : bool {
+    if (xs.owner_epoch != arena_epoch_id() || index < 0 || index >= xs.size) { return false; }
+    xs.items[index] = value;
+    return true;
+}
+
+func list_str_push(xs: ref ListStr, value: string) : bool {
+    // Growing in a child frame would leave a dangling slice after rollback.
+    if (xs.owner_epoch != arena_epoch_id()) { return false; }
+    if (xs.size == len(xs.items)) {
+        let capacity = _list_next_capacity(len(xs.items));
+        if (capacity == 0) { return false; }
+        let replacement = new string[capacity];
+        let i = 0;
+        while (i < xs.size) {
+            replacement[i] = xs.items[i];
+            i += 1;
+        }
+        xs.items = replacement;
+    }
+    xs.items[xs.size] = value;
+    xs.size += 1;
+    return true;
+}
+
+func list_str_pop(xs: ref ListStr) : ListStrEntry {
+    if (xs.owner_epoch != arena_epoch_id() || xs.size == 0) {
+        return ListStrEntry { false, "" };
+    }
+    xs.size -= 1;
+    let value = xs.items[xs.size];
+    xs.items[xs.size] = "";
+    return ListStrEntry { true, value };
+}
+
+func list_str_clear(xs: ref ListStr) : bool {
+    if (xs.owner_epoch != arena_epoch_id()) { return false; }
+    xs.size = 0;
+    return true;
+}
+
+func _list_str_less(xs: ListStr, left: int, right: int) : bool {
+    return _list_str_before(xs.items[left], xs.items[right]);
+}
+
+func _list_str_swap(xs: ref ListStr, a: int, b: int) {
+    let temporary = xs.items[a];
+    xs.items[a] = xs.items[b];
+    xs.items[b] = temporary;
+}
+
+func _list_str_sift(xs: ref ListStr, start: int, end: int) {
+    let root = start;
+    while (true) {
+        let child = root * 2 + 1;
+        if (child >= end) { return; }
+        if (child + 1 < end && _list_str_less(xs, child, child + 1)) { child += 1; }
+        if (!_list_str_less(xs, root, child)) { return; }
+        _list_str_swap(xs, root, child);
+        root = child;
+    }
+}
+
+// Heapsort needs no extra arena allocation, even for an already sorted list.
+func list_str_sort(xs: ref ListStr) : bool {
+    if (xs.owner_epoch != arena_epoch_id()) { return false; }
+    let start = xs.size / 2;
+    while (start > 0) {
+        start -= 1;
+        _list_str_sift(xs, start, xs.size);
+    }
+    let end = xs.size;
+    while (end > 1) {
+        end -= 1;
+        _list_str_swap(xs, 0, end);
+        _list_str_sift(xs, 0, end);
+    }
+    return true;
+}

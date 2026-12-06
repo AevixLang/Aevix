@@ -55,6 +55,7 @@ int main(int argc, char** argv) {
         aevix::Program prog;
         if (parse_only) {
             prog = aevix::ImportResolver::parse_file(src_path);
+            prog.sources.assign(prog.body.size(), std::filesystem::canonical(src_path).string());
         } else {
             aevix::ImportResolver resolver;
             resolver.stdlib_dir_ = find_stdlib(argv[0]);
@@ -66,6 +67,14 @@ int main(int argc, char** argv) {
         out << json;
         out.close();
         if (!out) throw std::runtime_error("Cannot write AST: " + out_path);
+
+        {
+            std::string provenance_path = out_path + ".sources.json";
+            std::ofstream provenance(provenance_path);
+            provenance << aevix::JsonWriter::sources_json(prog);
+            provenance.close();
+            if (!provenance) throw std::runtime_error("Cannot write AST source map: " + provenance_path);
+        }
 
         std::cout << "AST saved to " << out_path << "\n";
     } catch (const aevix::ImportError& e) {

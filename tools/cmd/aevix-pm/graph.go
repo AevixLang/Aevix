@@ -65,15 +65,17 @@ func validateInstalledGraph(root string, m *Manifest, l *Lock, folders map[strin
 				return fmt.Errorf("unresolved transitive dependency: %s; add %s to the root manifest and lock", childDisplay, child)
 			}
 			d := pkg.Deps[child]
+			version, err := parseVersion(pin.Version)
+			if err != nil || !parseRange(d.Version).Satisfies(version) {
+				return fmt.Errorf("dependency source or version conflict: %s requires %q; root pins %s", childDisplay, d.Version, pin.Version)
+			}
 			if d.Git == "" && d.Registry == "" {
 				// A working-tree path is meaningful only if it resolves to the
 				// exact same live path pinned at the root. Published libraries
 				// must use a registry or Git source for indirect dependencies.
-				version, err := parseVersion(pin.Version)
 				want, lhsErr := filepath.EvalSymlinks(childPath(dir, d.Path))
 				got, rhsErr := filepath.EvalSymlinks(folders[child])
-				if err != nil || lhsErr != nil || rhsErr != nil || want != got || pin.Source != "" ||
-					!parseRange(d.Version).Satisfies(version) {
+				if lhsErr != nil || rhsErr != nil || want != got || pin.Source != "" {
 					return fmt.Errorf("dependency source or version conflict: %s (local path is not the same root pin)", childDisplay)
 				}
 			} else if err := validateFrozenPin(root, child, d, pin); err != nil {

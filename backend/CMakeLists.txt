@@ -71,6 +71,7 @@ add_definitions(${LLVM_DEFINITIONS})
 add_executable(aevix-backend
     src/main.cpp
     src/json_reader.cpp
+    src/native_signatures.cpp
     src/codegen.cpp
 )
 
@@ -84,6 +85,7 @@ endif()
 add_executable(aevix-sema
     sema/sema.cpp
     src/json_reader.cpp
+    src/native_signatures.cpp
 )
 target_include_directories(aevix-sema PRIVATE include ${NLOHMANN_INCLUDE_DIR})
 
