@@ -1,0 +1,52 @@
+// Stream fixed-size sensor records into a small per-record counter window.
+func window_total(block: string): i64 {
+    let count = len(block) / 4;
+    let sum: i64 = 0;
+    for record in 0..<count {
+        epoch {
+            let scratch = new int[8];
+            let base = record * 4;
+            let first = byte_at(block, base) % 8;
+            let second = byte_at(block, base + 2) % 8;
+            // Each record starts at zero; a repeated channel accumulates.
+            scratch[first] += byte_at(block, base + 1);
+            scratch[second] += byte_at(block, base + 3);
+            sum += scratch[first] * (first + 1);
+            if (first != second) { sum += scratch[second] * (second + 1); }
+        }
+    }
+    return sum;
+}
+
+if (argc() != 1) {
+    stderr_line("usage: sensor-window <file>");
+    exit(2);
+}
+let handle = file_open(arg(0));
+if (handle == 0) {
+    stderr_line("sensor-window: cannot open input");
+    exit(2);
+}
+let records: i64 = 0;
+let digest: i64 = 0;
+let state = 0;
+while (state == 0) {
+    epoch {
+        let block = file_chunk(handle, 65536);
+        state = file_status(handle);
+        if (state == 0) {
+            if (len(block) % 4 != 0) { state = 2; }
+            else {
+                records += to_i64(len(block) / 4);
+                if (records > 10000000) { state = 3; }
+                else { digest += window_total(block); }
+            }
+        }
+    }
+}
+let closed = file_close(handle);
+if (state != 1 || !closed) {
+    stderr_line("sensor-window: malformed, unreadable, or oversized input");
+    exit(2);
+}
+print records, digest;
