@@ -6,6 +6,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.12.0] — 2026-12-06
+
 ### Added
 
 - Project manifests can link trusted C objects and static archives and declare functions with explicit scalar signatures. The calibration example exercises this in debug and release builds.
