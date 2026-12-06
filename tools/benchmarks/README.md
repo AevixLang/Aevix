@@ -77,6 +77,13 @@ the default options as constants rather than parsing a JSON configuration.
 This test measures file-mode startup, aggregation, and output, not arbitrary
 configurations or a general language speed ratio.
 
+Pass `--report-sos /path/to/sos/aevix-report` alongside `--report` to compare
+two separately compiled executables from the same Report source. Use the same
+release mode and toolchain for both, adding only `--sos` to the second build.
+The two Aevix executables must also agree on a malformed-row diagnostic and exit
+status. Report is a file-processing workload; the scratch benchmark is useful
+to isolate the optimization, but it does not predict Report throughput.
+
 ## SOS IR evidence
 
 ```sh
