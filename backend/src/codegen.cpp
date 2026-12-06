@@ -24,6 +24,7 @@
 #include <limits>
 #include <map>
 #include <stack>
+#include <string_view>
 
 namespace {
 // Tracks how many loop bodies are open while statements are generated.
@@ -283,6 +284,8 @@ CodeGenerator::CodeGenerator()
     build_conv_runtime();
 
     if (const char* e = std::getenv("AEVIX_SOS"); e && *e) sos_mode_ = true;
+    if (const char* e = std::getenv("AEVIX_SOS_REPORT"); sos_mode_ && e && std::string_view(e) == "1")
+        sos_report_ = true;
     named_values.emplace_back();
     named_types.emplace_back();
     var_type_names_.emplace_back();
@@ -1601,6 +1604,7 @@ llvm::Value* CodeGenerator::gen_index_ptr(const Index& top, llvm::Type*& elem_ty
             }
         }
 
+        if (sos_report_ && safe_hot_counter && !safe_const) ++sos_summary_.hot_bounds_elided;
         if (!safe_const && !safe_hot_counter) {
             llvm::Value* neg = builder->CreateICmpSLT(idx, builder->getInt32(0));
             llvm::Value* huge;
@@ -1706,11 +1710,16 @@ llvm::Value* CodeGenerator::gen_new(const New& n) {
             used = &frame_scratch_bytes_[function];
         }
         const bool reuse = used && nval * elem_bytes <= FRAME_SCRATCH_BUDGET - *used;
+        if (sos_report_ && used && !reuse) ++sos_summary_.scratch_budget;
         if (promote || reuse) {
             llvm::ArrayType* aty = llvm::ArrayType::get(elem, nval);
             llvm::Value* ptr;
             if (reuse) {
                 *used += static_cast<unsigned>(nval * elem_bytes);
+                if (sos_report_) {
+                    ++sos_summary_.scratch_sites;
+                    sos_summary_.scratch_bytes += static_cast<unsigned>(nval * elem_bytes);
+                }
                 ptr = create_alloca(aty, nullptr, "sos.epoch.scratch");
             } else {
                 ptr = builder->CreateAlloca(aty, nullptr, "sos.stack");
@@ -3190,6 +3199,7 @@ void CodeGenerator::attach_hot_loop_metadata(llvm::Instruction* br, bool force) 
     llvm::MDNode* loop_id = llvm::MDNode::getDistinct(*ctx, loop_id_args);
     // First operand is a self-reference.
     loop_id->replaceOperandWith(0, loop_id);
+    if (sos_report_ && force && hot_depth_ == 0) ++sos_summary_.loop_hints_injected;
     br->setMetadata(llvm::LLVMContext::MD_loop, loop_id);
 }
 
@@ -3269,11 +3279,15 @@ void CodeGenerator::generate_epoch(const Epoch& ep) {
     epoch_tokens.push_back(save);
     cleanup_frames_.push_back({save, {}});
     const New* scratch = sos_mode_ && loop_depth_ > 0 ? reusable_epoch_scratch(ep) : nullptr;
+    if (sos_report_ && loop_depth_ > 0 && !scratch) ++sos_summary_.scratch_not_proven;
     if (scratch) {
         // Slice metadata is partly keyed by spelling rather than storage slot.
         // Leave shadowing on the standard allocation path until it is scoped.
         llvm::Type* outer_type = nullptr;
-        if (lookup_var(ep.body.front()->let.name, outer_type)) scratch = nullptr;
+        if (lookup_var(ep.body.front()->let.name, outer_type)) {
+            scratch = nullptr;
+            if (sos_report_) ++sos_summary_.scratch_shadowed;
+        }
     }
     push_scope();
     for (size_t i = 0; i < ep.body.size(); ++i) {
@@ -3765,14 +3779,17 @@ void CodeGenerator::generate_for(const For& f) {
     loop_ctx.push_back({merge_block, step_block, cleanup_frames_.size()});
     const auto previous_proof = hot_bounds_;
     if (sos_mode_ && hot_depth_ > 0) {
+        bool proven = false;
         if (auto limit = hot_bounds_limit(f)) {
             llvm::Type* ty = nullptr;
             auto* slot = lookup_var(f.init->let.name, ty);
             if (llvm::isa_and_nonnull<llvm::AllocaInst>(slot) && ty->isIntegerTy(32)
                 && lookup_var_type_name(f.init->let.name) == "int" && !is_ref_var(f.init->let.name)) {
                 hot_bounds_ = {slot, limit};
+                proven = true;
             }
         }
+        if (sos_report_ && !proven) ++sos_summary_.hot_loop_not_proven;
     }
     generate_block(f.body);
     hot_bounds_ = previous_proof;
@@ -3977,16 +3994,26 @@ llvm::Function* CodeGenerator::sos_context_target(const Call& call, llvm::Functi
         return original;
     const auto candidate = sos_context_candidates_.find(original);
     const auto* literal = dynamic_cast<const Bool*>(call.args.front().get());
-    if (candidate == sos_context_candidates_.end() || !literal) return original;
+    if (candidate == sos_context_candidates_.end()) return original;
+    if (!literal) {
+        if (sos_report_) ++sos_summary_.context_dynamic;
+        return original;
+    }
     for (const auto& variant : sos_context_variants_)
-        if (variant.declaration == candidate->second && variant.selector == literal->value)
+        if (variant.declaration == candidate->second && variant.selector == literal->value) {
+            if (sos_report_) ++sos_summary_.context_calls;
             return variant.function;
+        }
     constexpr std::size_t module_variant_limit = 8;
-    if (sos_context_variants_.size() >= module_variant_limit) return original;
+    if (sos_context_variants_.size() >= module_variant_limit) {
+        if (sos_report_) ++sos_summary_.context_budget;
+        return original;
+    }
 
     auto* variant = llvm::Function::Create(original->getFunctionType(), llvm::Function::InternalLinkage,
         original->getName() + (literal->value ? ".sos.true" : ".sos.false"), module.get());
     sos_context_variants_.push_back({candidate->second, variant, literal->value});
+    if (sos_report_) ++sos_summary_.context_calls;
     return variant;
 }
 
@@ -4098,6 +4125,26 @@ void CodeGenerator::generate_stmt(const std::shared_ptr<Stmt>& stmt) {
 bool CodeGenerator::block_has_terminator(llvm::BasicBlock* bb) {
     if (bb->empty()) return false;
     return bb->back().isTerminator();
+}
+
+void CodeGenerator::print_sos_report() const {
+    if (!sos_report_) return;
+    const auto& s = sos_summary_;
+    // Fixed labels and numbers only: no filenames, symbols or source text.
+    std::cerr << "AEVIX_SOS_REPORT {\"schema\":1,"
+              << "\"hot_bounds_elided\":" << s.hot_bounds_elided
+              << ",\"loop_hints_injected\":" << s.loop_hints_injected
+              << ",\"epoch_scratch_sites\":" << s.scratch_sites
+              << ",\"epoch_scratch_bytes\":" << s.scratch_bytes
+              << ",\"context_variants\":" << sos_context_variants_.size()
+              << ",\"context_specialized_calls\":" << s.context_calls
+              << ",\"fallbacks\":{\"hot_loop_unproven\":" << s.hot_loop_not_proven
+              << ",\"epoch_scratch_unproven\":" << s.scratch_not_proven
+              << ",\"epoch_scratch_shadowed\":" << s.scratch_shadowed
+              << ",\"epoch_scratch_frame_budget\":" << s.scratch_budget
+              << ",\"context_dynamic_selector\":" << s.context_dynamic
+              << ",\"context_variant_budget\":" << s.context_budget
+              << "}}\n";
 }
 
 void CodeGenerator::finalize() {

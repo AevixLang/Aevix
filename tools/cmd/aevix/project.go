@@ -220,7 +220,7 @@ func executeBuild(opts buildOptions) error {
 		if opts.output != "" {
 			return fmt.Errorf("-o is available in project mode; omit the explicit source")
 		}
-		_, err := buildProject(opts.source, opts.verbose, opts.stage, opts.sos, opts.profile, os.Stdout, false)
+		_, err := buildProject(opts.source, opts.verbose, opts.stage, opts.sos, opts.sosReport, opts.profile, os.Stdout, false)
 		return err
 	}
 	if opts.stage != "" {
@@ -239,7 +239,7 @@ func executeBuild(opts buildOptions) error {
 		return err
 	}
 	workDir = project.root
-	program, err := buildProject(source, opts.verbose, "", opts.sos, opts.profile, os.Stderr, true, nativeBuildInputs{linkFiles, project.signatures})
+	program, err := buildProject(source, opts.verbose, "", opts.sos, opts.sosReport, opts.profile, os.Stderr, true, nativeBuildInputs{linkFiles, project.signatures})
 	if err != nil {
 		return err
 	}
@@ -325,7 +325,7 @@ func executeRun(opts runOptions) error {
 	if opts.verbose {
 		progress = os.Stderr
 	}
-	program, err := buildProject(opts.source, opts.verbose, "", opts.sos, profileOptions{}, progress, isolated, inputs)
+	program, err := buildProject(opts.source, opts.verbose, "", opts.sos, false, profileOptions{}, progress, isolated, inputs)
 	if err != nil {
 		// Do not confuse the compiler subprocess status with an app exit status.
 		return fmt.Errorf("build failed: %v", err)
@@ -365,7 +365,7 @@ func executeProjectTests() error {
 	failures := 0
 	for i, source := range sources {
 		label := project.tests[i]
-		program, err := buildProject(source, false, "", false, profileOptions{}, os.Stderr, true, nativeBuildInputs{linkFiles, project.signatures})
+		program, err := buildProject(source, false, "", false, false, profileOptions{}, os.Stderr, true, nativeBuildInputs{linkFiles, project.signatures})
 		if err == nil {
 			cmd := exec.Command(program)
 			cmd.Dir, cmd.Stdout, cmd.Stderr = project.root, os.Stdout, os.Stderr

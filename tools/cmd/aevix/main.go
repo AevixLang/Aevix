@@ -117,7 +117,7 @@ func joinStrings(s []string, sep string) string {
 // buildProject compiles srcFile into an executable and returns its path.
 // All intermediate artifacts are written under buildDirFor(src); the repo
 // root is never touched. `only` re-runs a single pipeline stage.
-func buildProject(srcFile string, verbose bool, only string, sos bool, profile profileOptions, progress io.Writer, isolated bool, projectNative ...nativeBuildInputs) (string, error) {
+func buildProject(srcFile string, verbose bool, only string, sos, sosReport bool, profile profileOptions, progress io.Writer, isolated bool, projectNative ...nativeBuildInputs) (string, error) {
 	backendExe := nativeComponent("aevix-backend")
 	semaExe := nativeComponent("aevix-sema")
 
@@ -167,10 +167,10 @@ func buildProject(srcFile string, verbose bool, only string, sos bool, profile p
 	}
 	if objectCacheEligible(isolated, only, profile) {
 		trace := new(objectStageTrace)
-		stages := makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe, progress, profile, inputs.linkFiles, nativeFlags, trace.run)
+		stages := makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe, progress, profile, inputs.linkFiles, nativeFlags, sosReport, trace.run)
 		err = runObjectCacheStages(stages, trace, absSrc, astPath, irPath, objPath, profile, verbose, progress)
 	} else {
-		stages := makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe, progress, profile, inputs.linkFiles, nativeFlags)
+		stages := makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe, progress, profile, inputs.linkFiles, nativeFlags, sosReport)
 		_, err = runStages(stages, verbose, only, progress)
 	}
 	if err != nil {
@@ -199,7 +199,7 @@ func benchSource(src, backendExe, semaExe string) ([]stageResult, error) {
 	irPath := filepath.Join(buildDir, "output.ll")
 	objPath := filepath.Join(buildDir, "output.o")
 	progOut := filepath.Join(buildDir, "bench-program")
-	stages := makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe, io.Discard, profileOptions{}, nil, nil)
+	stages := makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe, io.Discard, profileOptions{}, nil, nil, false)
 	return runStages(stages, false, "", io.Discard)
 }
 
@@ -304,7 +304,7 @@ func bench() {
 
 // makeStages returns the build pipeline stages for a source file.
 // CLI compilation logs go to progress; benchmarks use io.Discard.
-func makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe string, progress io.Writer, profile profileOptions, linkFiles, nativeFlags []string, llvmStage ...func(io.Writer, string, ...string) error) []stage {
+func makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe string, progress io.Writer, profile profileOptions, linkFiles, nativeFlags []string, sosReport bool, llvmStage ...func(io.Writer, string, ...string) error) []stage {
 	runLLVM := runLLVMTool
 	if len(llvmStage) != 0 {
 		runLLVM = llvmStage[0]
@@ -324,7 +324,7 @@ func makeStages(absSrc, astPath, irPath, objPath, progOut, backendExe, semaExe s
 		}},
 		{"backend", func() error {
 			// Backend: ast.json -> LLVM IR on stdout, captured to a file
-			return runBackend(backendExe, astPath, irPath, absSrc, nativeFlags...)
+			return runBackend(backendExe, astPath, irPath, absSrc, sosReport, nativeFlags...)
 		}},
 		{"opt", func() error {
 			args := []string{"-passes=default<O2>", "-S", irPath, "-o", optPath}
@@ -387,7 +387,7 @@ func runFrontend(src, out string, stdout io.Writer) error {
 
 // runBackend emits LLVM IR for astPath. src, when non-empty, is what codegen
 // prints as the source file in its diagnostics.
-func runBackend(backendExe, astPath, irPath, src string, nativeFlags ...string) error {
+func runBackend(backendExe, astPath, irPath, src string, sosReport bool, nativeFlags ...string) error {
 	args := []string{astPath}
 	if src != "" {
 		args = append(args, src)
@@ -395,6 +395,11 @@ func runBackend(backendExe, astPath, irPath, src string, nativeFlags ...string) 
 	args = append(args, nativeFlags...)
 	cmd := exec.Command(backendExe, args...)
 	cmd.Dir = rootDir
+	report := "0"
+	if sosReport {
+		report = "1"
+	}
+	cmd.Env = append(os.Environ(), "AEVIX_SOS_REPORT="+report)
 	var ir []byte
 	cmd.Stdout = decodeOut(&ir)
 	cmd.Stderr = os.Stderr
@@ -599,13 +604,14 @@ func main() {
 }
 
 type buildOptions struct {
-	source  string
-	stage   string
-	output  string
-	mode    string
-	verbose bool
-	sos     bool
-	profile profileOptions
+	source    string
+	stage     string
+	output    string
+	mode      string
+	verbose   bool
+	sos       bool
+	sosReport bool
+	profile   profileOptions
 }
 
 func parseBuildFlags(args []string) (buildOptions, error) {
@@ -616,6 +622,8 @@ func parseBuildFlags(args []string) (buildOptions, error) {
 			options.verbose = true
 		case "--sos":
 			options.sos = true
+		case "--sos-report":
+			options.sos, options.sosReport = true, true
 		case "--profile-generate":
 			options.profile.generate = true
 		case "--profile", "--stage", "--mode", "-o":
@@ -655,6 +663,9 @@ func parseBuildFlags(args []string) (buildOptions, error) {
 	}
 	if options.profile.generate && options.profile.use != "" {
 		return options, fmt.Errorf("--profile-generate and --profile cannot be used together")
+	}
+	if options.sosReport && options.stage != "" {
+		return options, fmt.Errorf("--sos-report requires a full build, not --stage")
 	}
 	if options.mode == "debug" {
 		if options.sos || options.profile.generate || options.profile.use != "" || options.stage != "" {
@@ -701,7 +712,7 @@ func printUsage() {
 	fmt.Fprintln(os.Stderr, "  --version | doctor      Show version or check the compiler installation")
 	fmt.Fprintln(os.Stderr, "  new <name>               Create a project with source and tests")
 	fmt.Fprintln(os.Stderr, "  check [file.aev] [--format json]   Check a file or manifest entry")
-	fmt.Fprintln(os.Stderr, "  build [file.aev] [-o path] [--mode debug|release] [-v] [--stage <name>] [--sos] [--profile-generate | --profile <file>]")
+	fmt.Fprintln(os.Stderr, "  build [file.aev] [-o path] [--mode debug|release] [-v] [--stage <name>] [--sos | --sos-report] [--profile-generate | --profile <file>]")
 	fmt.Fprintln(os.Stderr, "  run [file.aev] [-v] [-- args...]    Build and run a source file or manifest entry")
 	fmt.Fprintln(os.Stderr, "  test                    Build and run tests listed in aevix.toml")
 	fmt.Fprintln(os.Stderr, "  selftest [pytest args]  Run the compiler internal test suite")

@@ -58,6 +58,20 @@ private:
     // attributes and loop optimization metadata.
     int hot_depth_ = 0;
     bool sos_mode_ = false;
+    bool sos_report_ = false;
+    struct SosSummary {
+        unsigned hot_bounds_elided = 0;
+        unsigned loop_hints_injected = 0;
+        unsigned hot_loop_not_proven = 0;
+        unsigned scratch_sites = 0;
+        unsigned scratch_bytes = 0;
+        unsigned scratch_not_proven = 0;
+        unsigned scratch_shadowed = 0;
+        unsigned scratch_budget = 0;
+        unsigned context_calls = 0;
+        unsigned context_dynamic = 0;
+        unsigned context_budget = 0;
+    } sos_summary_;
     // Valid only while emitting the straight-line body of a recognized loop.
     struct HotBoundsProof {
         llvm::Value* counter_slot = nullptr;
@@ -355,4 +369,5 @@ public:
     // (see codegen.cpp).
     int slice_value_origin(const std::shared_ptr<Expr>& e);
     void finalize();
+    void print_sos_report() const;
 };
