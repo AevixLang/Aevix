@@ -5,6 +5,7 @@
 #include <variant>
 #include <memory>
 #include <cstdint>
+#include <cstddef>
 
 namespace aevix {
 
@@ -50,6 +51,8 @@ struct NewExpr {
 struct Call {
     std::string callee;
     std::vector<ExprPtr> args;
+    // Sorted, zero-based indices of explicit call-site ref markers.
+    std::vector<std::size_t> explicit_ref_args{};
 };
 
 struct MemberAccess {

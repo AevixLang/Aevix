@@ -22,7 +22,7 @@ The frontend transforms human-readable source into a typed JSON AST.
 - **Lexer**: Hand-written tokenizer (`frontend/cpp/lexer.hpp`) supporting all keywords, operators, and literals.
 - **Parser**: Recursive descent parser (`frontend/cpp/parser.hpp`) producing a variant-based AST (`ast.hpp`).
 - **Import resolver**: Recursive module loading with cycle detection, `AEVIX_PATH` support, and `aevix.lock` package resolution (`importer.hpp`).
-- **JSON serializer**: Outputs `ast.json` with `SCHEMA_VERSION = 7` (`json_out.hpp`).
+- **JSON serializer**: Outputs `ast.json` with `SCHEMA_VERSION = 7` (`json_out.hpp`). Calls with explicit `ref` markers carry an optional `explicit_ref_args` array of increasing, zero-based indices. Unmarked calls omit it. Use matching frontend and semantic checker versions when compiling source with this syntax.
 
 The Go CLI invokes the native frontend directly. Python is used by bootstrap and tests. The standalone frontend accepts `--parse-only` for inspecting unresolved syntax trees.
 

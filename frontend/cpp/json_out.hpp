@@ -281,7 +281,16 @@ private:
 
     static void write_expr_node(std::ostringstream& os, const Call& n, int d) {
         os << "{\"type\": \"Call\", \"callee\": \"" << escape(n.callee) << "\"";
-        os << ", \"args\": "; write_exprs(os, n.args, d); os << "}";
+        os << ", \"args\": "; write_exprs(os, n.args, d);
+        if (!n.explicit_ref_args.empty()) {
+            os << ", \"explicit_ref_args\": [";
+            for (std::size_t i = 0; i < n.explicit_ref_args.size(); ++i) {
+                if (i > 0) os << ", ";
+                os << n.explicit_ref_args[i];
+            }
+            os << "]";
+        }
+        os << "}";
     }
 
     static void write_expr_node(std::ostringstream& os, const MemberAccess& n, int d) {

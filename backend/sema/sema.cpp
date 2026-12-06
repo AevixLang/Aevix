@@ -899,6 +899,19 @@ void Checker::check_struct_lit(StructLiteral* sl) {
 }
 
 std::string Checker::check_call(Call* c) {
+    if (!c->explicit_ref_args.empty()) {
+        auto declared = funcs_.find(c->callee);
+        const bool aevix_function = declared != funcs_.end() &&
+            !native_signatures_.count(c->callee) && !is_conversion(c->callee) &&
+            !builtins().count(c->callee);
+        for (const auto index : c->explicit_ref_args) {
+            if (!aevix_function || index >= declared->second.params.size() ||
+                !declared->second.params[index].is_ref) {
+                const auto* arg = c->args[index].get();
+                error("explicit ref argument requires a declared ref parameter", arg->line, arg->col);
+            }
+        }
+    }
     if (auto native = native_signatures_.find(c->callee); native != native_signatures_.end()) {
         const auto& signature = native->second;
         if (signature.params.size() != c->args.size()) {
@@ -1394,6 +1407,10 @@ void Checker::check_stmt(Stmt& s) {
         auto* call = s.deferred_call.get();
         if (!call) {
             error("defer requires a direct function call", s.line, s.col);
+            break;
+        }
+        if (!call->explicit_ref_args.empty()) {
+            error("defer does not allow explicit ref arguments", s.line, s.col);
             break;
         }
         const auto result = infer(call);

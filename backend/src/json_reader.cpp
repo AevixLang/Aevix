@@ -5,8 +5,10 @@
 // in JSON format and deserialize it into the C++ AST representation.
 // ============================================================================
 #include "json_reader.hpp"
+#include <cstdint>
 #include <fstream>
 #include <iostream>
+#include <stdexcept>
 
 // Version of the frontend -> backend AST JSON schema. The frontend stamps
 // every ast.json with this value; anything else is rejected up front.
@@ -124,6 +126,22 @@ static std::shared_ptr<Expr> parse_expr_inner(const json& j) {
         c->callee = j["callee"];
         for (const auto& arg : j["args"]) {
             c->args.push_back(parse_expr(arg));
+        }
+        if (auto markers = j.find("explicit_ref_args"); markers != j.end()) {
+            if (!markers->is_array())
+                throw std::runtime_error("explicit_ref_args must be an array of argument indices");
+            for (const auto& marker : *markers) {
+                if (!marker.is_number_unsigned())
+                    throw std::runtime_error("explicit_ref_args index must be a nonnegative integer");
+                const auto index = marker.get<std::uint64_t>();
+                if (index >= c->args.size() ||
+                    (!c->explicit_ref_args.empty() && index <= c->explicit_ref_args.back())) {
+                    throw std::runtime_error("explicit_ref_args indices must be in range and strictly increasing");
+                }
+                if (!c->args[index])
+                    throw std::runtime_error("explicit_ref_args index must refer to an expression");
+                c->explicit_ref_args.push_back(static_cast<std::size_t>(index));
+            }
         }
         return c;
     }

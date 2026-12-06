@@ -94,6 +94,7 @@ struct Not : public Expr {
 struct Call : public Expr {
     std::string callee;
     std::vector<std::shared_ptr<Expr>> args;
+    std::vector<std::size_t> explicit_ref_args;
 };
 
 struct MemberAccess : public Expr {
