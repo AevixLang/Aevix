@@ -1,0 +1,34 @@
+func sos_checksum(seed: int): int {
+    let scratch: int[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+    let checksum = 0;
+    hot {
+        for (let i: int = 0; i < 8; i += 1) {
+            scratch[i] = (seed + i * 3) % 97;
+        }
+        for (let i: int = 0; i < 8; i += 1) {
+            checksum += scratch[i] * (i + 1);
+        }
+    }
+    return checksum;
+}
+
+func sos_bounds(index: int): int {
+    let scratch: int[8] = [1, 2, 3, 4, 5, 6, 7, 8];
+    hot {
+        return scratch[index];
+    }
+}
+
+if (argc() != 2) {
+    exit(2);
+}
+let n = to_int(arg(1));
+if (arg(0) == "bounds") {
+    print sos_bounds(n);
+} else {
+    let total: i64 = 0;
+    for seed in 0..<n {
+        total += to_i64(sos_checksum(seed));
+    }
+    print total;
+}

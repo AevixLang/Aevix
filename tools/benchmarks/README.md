@@ -76,3 +76,19 @@ The C program uses the same default bounds and parses the TSV, but applies
 the default options as constants rather than parsing a JSON configuration.
 This test measures file-mode startup, aggregation, and output, not arbitrary
 configurations or a general language speed ratio.
+
+## SOS IR evidence
+
+```sh
+python3 tools/benchmarks/sos_ir.py --aevix ./aevix --artifacts ./sos-ir-sample
+```
+
+The same native-input fixture runs with and without SOS, using the normal O2
+pipeline with no PGO. It checks a Python checksum oracle and both boundary
+successes and runtime errors before reporting paired native timings. It
+preserves the two raw and optimized IR files per build when asked and reports
+bounds-failure calls, stack allocations and loop metadata in named functions.
+The deadline for a build or boundary smoke run is two minutes. Treat counts
+as structural evidence, not proof of speedup: LLVM may eliminate a bound
+check in both builds independently of SOS. Do not compare timings between
+physical hardware and emulated containers.
