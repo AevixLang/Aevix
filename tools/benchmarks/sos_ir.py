@@ -53,30 +53,38 @@ def inspect_ir(path):
         stats[symbol] = {
             "bounds_failure_calls": len(re.findall(r"\bcall\b[^\n]*@__aevix_oob\(", body)),
             "stack_allocations": len(re.findall(r"\balloca\b", body)),
+            "arena_allocations": len(re.findall(r"\bcall\b[^\n]*@__aevix_alloc\(", body)),
             "loop_metadata_sites": len(re.findall(r"!llvm\.loop\s+!\d+", body)),
         }
     return {"sha256": hashlib.sha256(data).hexdigest(), "functions": stats}
 
 
-def expected_checksum(count):
+def expected_checksum(count, workload):
+    if workload == "scratch":
+        cycles, tail = divmod(count, 97)
+        return cycles * (97 * 98 // 2) + tail * (tail + 1) // 2
     return sum(((seed + i * 3) % 97) * (i + 1) for seed in range(count) for i in range(8))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--aevix", required=True, type=Path)
-    parser.add_argument("--iterations", type=int, default=200_000)
+    parser.add_argument("--workload", choices=("hot", "scratch"), default="hot")
+    parser.add_argument("--iterations", type=int)
     parser.add_argument("--repeats", type=int, default=7)
     parser.add_argument("--artifacts", type=Path, help="new directory for both raw and optimized IR files")
     args = parser.parse_args()
-    if not 1 <= args.iterations <= 1_000_000 or args.repeats < 3:
-        parser.error("require 1..1000000 iterations and at least 3 repeats")
+    maximum = 20_000_000 if args.workload == "scratch" else 1_000_000
+    if args.iterations is None:
+        args.iterations = 10_000_000 if args.workload == "scratch" else 200_000
+    if not 1 <= args.iterations <= maximum or args.repeats < 3:
+        parser.error(f"require 1..{maximum} iterations and at least 3 repeats")
     aevix = args.aevix.resolve(strict=True)
-    expected = f"{expected_checksum(args.iterations)}\n".encode()
+    expected = f"{expected_checksum(args.iterations, args.workload)}\n".encode()
     report = {}
     with tempfile.TemporaryDirectory(prefix="aevix-sos-ir-") as directory:
         work = Path(directory).resolve()
-        source = work / "sos_hot.aev"
+        source = work / f"sos_{args.workload}.aev"
         shutil.copyfile(HERE / source.name, source)
         for name in ("home", "tmp", "cache"):
             (work / name).mkdir()
@@ -129,7 +137,7 @@ def main():
         print(json.dumps({
             "system": platform.system(), "architecture": platform.machine(),
             "aevix_sha256": hashlib.sha256(aevix.read_bytes()).hexdigest(),
-            "native_tools": tool_versions, "iterations": args.iterations,
+            "native_tools": tool_versions, "workload": args.workload, "iterations": args.iterations,
             "verified_checksum": int(expected), "verified_bounds": [-1, 0, 7, 8],
             "results": report,
         }, indent=2))

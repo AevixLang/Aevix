@@ -92,3 +92,10 @@ The deadline for a build or boundary smoke run is two minutes. Treat counts
 as structural evidence, not proof of speedup: LLVM may eliminate a bound
 check in both builds independently of SOS. Do not compare timings between
 physical hardware and emulated containers.
+
+Use `--workload scratch` to isolate the cost of a small arena allocation in
+a loop with a lexical epoch. A closed-form checksum verifies that previously
+written scratch cells never leak into a later epoch. The report counts
+arena allocation calls in both IR stages and still verifies runtime bounds
+failures. Measure on an idle machine, run multiple sessions, and report when
+the difference is within run-to-run noise.
