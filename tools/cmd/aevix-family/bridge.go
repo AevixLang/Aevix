@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -215,10 +216,69 @@ func translate(c contract, input call, file, module string, records map[string]r
 	return source.String(), nil
 }
 
-func frontendFor(cli string) string {
+// The CLI path must already identify the executable rather than an install
+// launcher symlink. Bundled tools are siblings of that exact version.
+func frontendFor(cli string) (string, error) {
 	frontend := "aevix-frontend"
 	if runtime.GOOS == "windows" {
 		frontend += ".exe"
 	}
-	return filepath.Join(filepath.Dir(cli), "backend", "build", frontend)
+	dir := filepath.Dir(cli)
+	if filepath.Base(dir) == "bin" {
+		root := filepath.Dir(dir)
+		marker := filepath.Join(root, "share", "aevix", "install.json")
+		info, err := os.Lstat(marker)
+		switch {
+		case err == nil:
+			if !info.Mode().IsRegular() || info.Size() > 4096 {
+				return "", fmt.Errorf("invalid installation manifest: %s", marker)
+			}
+			if err := requireUnredirected(marker); err != nil {
+				return "", err
+			}
+			data, err := os.ReadFile(marker)
+			if err != nil {
+				return "", err
+			}
+			var install struct {
+				Schema  int    `json:"schema"`
+				Version string `json:"version"`
+				Target  string `json:"target"`
+			}
+			if err := json.Unmarshal(data, &install); err != nil || install.Schema != 1 ||
+				install.Version == "" || install.Target != runtime.GOOS+"-"+runtime.GOARCH {
+				return "", fmt.Errorf("invalid installation manifest: %s", marker)
+			}
+			bundled := filepath.Join(root, "libexec", "aevix", frontend)
+			if err := requireUnredirected(bundled); err != nil {
+				return "", err
+			}
+			return executableFrontend(bundled)
+		case !errors.Is(err, os.ErrNotExist):
+			return "", fmt.Errorf("read installation manifest: %w", err)
+		}
+	}
+	return executableFrontend(filepath.Join(dir, "backend", "build", frontend))
+}
+
+func requireUnredirected(path string) error {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return err
+	}
+	if resolved != path {
+		return fmt.Errorf("unexpected symlink in installation component: %s", path)
+	}
+	return nil
+}
+
+func executableFrontend(path string) (string, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm()&0111 == 0) {
+		return "", fmt.Errorf("native frontend is not executable: %s", path)
+	}
+	return path, nil
 }

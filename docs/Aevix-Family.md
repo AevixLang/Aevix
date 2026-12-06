@@ -16,6 +16,10 @@ go run ./cmd/aevix-family -aevix ../aevix \
   -input examples/family/scoring.call
 ```
 
+With a signed Aevix installation, run `aevix-family -aevix aevix` with the
+same interface, module and input paths. The selected CLI's own installation
+supplies the native frontend, including when `aevix` is a launcher symlink.
+
 The program prints `42` and `true` on separate lines after the Aevix build log.
 The profile supplies the value `{ "points": 40, "accepted": true }` and the
 increment `2`. The native module returns a new `Score` value. The caller

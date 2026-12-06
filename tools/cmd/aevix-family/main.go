@@ -79,6 +79,10 @@ func run(args []string, stdout, stderr io.Writer) (runErr error) {
 	if err != nil {
 		return issue("E_TOOLCHAIN", *aevix, "", err.Error())
 	}
+	cli, err = filepath.Abs(cli)
+	if err != nil {
+		return issue("E_TOOLCHAIN", *aevix, "", err.Error())
+	}
 	cli, err = filepath.EvalSymlinks(cli)
 	if err != nil {
 		return issue("E_TOOLCHAIN", *aevix, "", err.Error())
@@ -88,7 +92,10 @@ func run(args []string, stdout, stderr io.Writer) (runErr error) {
 		return issue("E_IO", "", "", err.Error())
 	}
 	defer os.RemoveAll(dir)
-	frontend := frontendFor(cli)
+	frontend, err := frontendFor(cli)
+	if err != nil {
+		return issue("E_TOOLCHAIN", cli, "", err.Error())
+	}
 	if err := verifyNative(frontend, module, filepath.Join(dir, "native.json"), c); err != nil {
 		return err
 	}
