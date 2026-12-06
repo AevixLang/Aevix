@@ -91,6 +91,108 @@ unsigned hot_bounds_limit(const For& loop) {
     return static_cast<unsigned>(limit->value);
 }
 
+// A scratch slice may be addressed only by direct scalar indexing. Fail
+// closed on unfamiliar AST nodes rather than infer their aliasing behavior.
+class EpochScratchUses {
+public:
+    explicit EpochScratchUses(const std::string& binding) : binding_(binding) {}
+
+    bool statements(const std::vector<std::shared_ptr<Stmt>>& body, size_t start = 0) const {
+        for (size_t i = start; i < body.size(); ++i)
+            if (!statement(body[i].get())) return false;
+        return true;
+    }
+
+private:
+    const std::string& binding_;
+
+    bool expression(const Expr* expr, bool allow_index = true) const {
+        if (auto* var = dynamic_cast<const Variable*>(expr)) return var->name != binding_;
+        if (dynamic_cast<const Number*>(expr) || dynamic_cast<const Float*>(expr)
+            || dynamic_cast<const Bool*>(expr) || dynamic_cast<const String*>(expr)) return true;
+        if (auto* index = dynamic_cast<const Index*>(expr)) {
+            if (auto* var = dynamic_cast<const Variable*>(index->object.get());
+                var && var->name == binding_) {
+                return allow_index && expression(index->index.get(), allow_index);
+            }
+            return expression(index->object.get(), false) && expression(index->index.get(), allow_index);
+        }
+        const auto operands_safe = [&](const auto* binary) {
+            return expression(binary->left.get(), allow_index)
+                && expression(binary->right.get(), allow_index);
+        };
+        if (auto* binary = dynamic_cast<const Add*>(expr)) return operands_safe(binary);
+        if (auto* binary = dynamic_cast<const Sub*>(expr)) return operands_safe(binary);
+        if (auto* binary = dynamic_cast<const Mul*>(expr)) return operands_safe(binary);
+        if (auto* binary = dynamic_cast<const Div*>(expr)) return operands_safe(binary);
+        if (auto* binary = dynamic_cast<const Mod*>(expr)) return operands_safe(binary);
+        if (auto* binary = dynamic_cast<const CmpOp*>(expr)) return operands_safe(binary);
+        if (auto* binary = dynamic_cast<const And*>(expr)) return operands_safe(binary);
+        if (auto* binary = dynamic_cast<const Or*>(expr)) return operands_safe(binary);
+        if (auto* neg = dynamic_cast<const Neg*>(expr)) return expression(neg->value.get(), allow_index);
+        if (auto* not_expr = dynamic_cast<const Not*>(expr)) return expression(not_expr->value.get(), allow_index);
+        if (auto* call = dynamic_cast<const Call*>(expr)) {
+            // No use of scratch inside arguments, even a scalar element: calls
+            // may lower lvalue arguments to addresses for ref parameters.
+            for (const auto& arg : call->args)
+                if (!expression(arg.get(), false)) return false;
+            return true;
+        }
+        return false;
+    }
+
+    bool block(const std::shared_ptr<Block>& body) const {
+        return !body || statements(body->body);
+    }
+
+    bool statement(const Stmt* stmt) const {
+        if (!stmt) return false;
+        switch (stmt->kind) {
+            case Stmt::Kind::Let:
+                return stmt->let.name != binding_ && expression(stmt->let.value.get());
+            case Stmt::Kind::Assign:
+                return stmt->assign_stmt && expression(stmt->assign_stmt->name.get())
+                    && expression(stmt->assign_stmt->value.get());
+            case Stmt::Kind::If:
+                return stmt->if_stmt && expression(stmt->if_stmt->condition.get())
+                    && block(stmt->if_stmt->then_block) && block(stmt->if_stmt->else_block);
+            case Stmt::Kind::While:
+                return stmt->while_stmt && expression(stmt->while_stmt->condition.get())
+                    && block(stmt->while_stmt->body);
+            case Stmt::Kind::For:
+                if (!stmt->for_stmt) return false;
+                return (!stmt->for_stmt->init || statement(stmt->for_stmt->init.get()))
+                    && (!stmt->for_stmt->condition || expression(stmt->for_stmt->condition.get()))
+                    && (!stmt->for_stmt->step || statement(stmt->for_stmt->step.get()))
+                    && block(stmt->for_stmt->body);
+            case Stmt::Kind::Break:
+            case Stmt::Kind::Continue:
+                return true;
+            case Stmt::Kind::Return:
+                return stmt->return_stmt
+                    && (!stmt->return_stmt->value || expression(stmt->return_stmt->value.get()));
+            case Stmt::Kind::CallStmt:
+                return expression(stmt->call_stmt.get());
+            case Stmt::Kind::Defer:
+                return expression(stmt->deferred_call.get());
+            default:
+                return false;
+        }
+    }
+};
+
+const New* reusable_epoch_scratch(const Epoch& epoch) {
+    if (epoch.body.empty() || !epoch.body.front() || epoch.body.front()->kind != Stmt::Kind::Let)
+        return nullptr;
+    const auto& binding = epoch.body.front()->let;
+    if (!binding.var_type.empty() && binding.var_type != "int[]") return nullptr;
+    const auto* alloc = dynamic_cast<const New*>(binding.value.get());
+    if (!alloc || alloc->base != "int") return nullptr;
+    const auto* count = dynamic_cast<const Number*>(alloc->size.get());
+    if (!count || count->value < 1 || count->value > 256) return nullptr;
+    return EpochScratchUses(binding.name).statements(epoch.body, 1) ? alloc : nullptr;
+}
+
 // Guard the operands after the caller has applied the language's width and
 // signedness coercion. LLVM integer division and remainder do not define
 // division by zero or signed MIN/-1. Aevix reports both as runtime errors.
@@ -1594,9 +1696,26 @@ llvm::Value* CodeGenerator::gen_new(const New& n) {
         const bool promote = epoch_depth() > 0 && loop_depth_ == 0 &&
                              !function_may_escape_ && elem->isIntegerTy() &&
                              nval * elem_bytes <= SOS_STACK_PROMOTE_BYTES;
-        if (promote) {
+        // Each proven declaration site owns a separate entry-block slot.
+        // Cap total extra storage per activation, including in recursive calls.
+        constexpr unsigned FRAME_SCRATCH_BUDGET = 4096;
+        unsigned* used = nullptr;
+        if (reusable_epoch_scratch_ == &n && elem->isIntegerTy(32)) {
+            auto* function = builder->GetInsertBlock()->getParent();
+            used = &frame_scratch_bytes_[function];
+        }
+        const bool reuse = used && nval * elem_bytes <= FRAME_SCRATCH_BUDGET - *used;
+        if (promote || reuse) {
             llvm::ArrayType* aty = llvm::ArrayType::get(elem, nval);
-            llvm::Value* ptr = builder->CreateAlloca(aty, nullptr, "sos.stack");
+            llvm::Value* ptr;
+            if (reuse) {
+                *used += static_cast<unsigned>(nval * elem_bytes);
+                ptr = create_alloca(aty, nullptr, "sos.epoch.scratch");
+            } else {
+                ptr = builder->CreateAlloca(aty, nullptr, "sos.stack");
+            }
+            // Only the allocation moves: initialization still executes at the
+            // original site, on every iteration and before any possible read.
             llvm::Function* memset_fn = llvm::Intrinsic::getOrInsertDeclaration(
                 module.get(), llvm::Intrinsic::memset, llvm::Type::getVoidTy(*context),
                 {llvm::PointerType::getUnqual(*context), builder->getInt8Ty(),
@@ -3149,7 +3268,13 @@ void CodeGenerator::generate_epoch(const Epoch& ep) {
     epoch_tokens.push_back(save);
     cleanup_frames_.push_back({save, {}});
     push_scope();
-    for (const auto& stmt : ep.body) generate_stmt(stmt);
+    const New* scratch = sos_mode_ && loop_depth_ > 0 ? reusable_epoch_scratch(ep) : nullptr;
+    for (size_t i = 0; i < ep.body.size(); ++i) {
+        const auto* outer_scratch = reusable_epoch_scratch_;
+        reusable_epoch_scratch_ = i == 0 ? scratch : nullptr;
+        generate_stmt(ep.body[i]);
+        reusable_epoch_scratch_ = outer_scratch;
+    }
     finish_cleanup_frame();
     pop_scope();
     epoch_tokens.pop_back();

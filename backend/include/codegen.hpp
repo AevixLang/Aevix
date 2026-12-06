@@ -66,6 +66,10 @@ private:
     HotBoundsProof hot_bounds_;
 
     bool function_may_escape_ = false;
+    // Defined only while emitting the proven epoch's first let.
+    const New* reusable_epoch_scratch_ = nullptr;
+    std::map<llvm::Function*, unsigned> frame_scratch_bytes_;
+
 
     // Open loop bodies (for/while/for-in) while statements are generated.
     // Software prefetch emission is suppressed inside them: the call would
