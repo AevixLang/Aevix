@@ -3181,7 +3181,11 @@ llvm::Value* CodeGenerator::let_slot(llvm::Type* ty, const llvm::Twine& name) {
 }
 
 void CodeGenerator::attach_hot_loop_metadata(llvm::Instruction* br, bool force) {
-    if ((!force && hot_depth_ == 0) || !br) return;
+    if (!br) return;
+    if (!force && hot_depth_ == 0) {
+        if (sos_report_) ++sos_summary_.loop_hints_withheld;
+        return;
+    }
     // Build !llvm.loop metadata that enables vectorization and unrolling.
     auto* ctx = &*context;
     llvm::Metadata* loop_id_args[] = {
@@ -3745,7 +3749,7 @@ void CodeGenerator::generate_while(const While& w) {
     loop_ctx.pop_back();
     if (!block_has_terminator(builder->GetInsertBlock())) {
         auto* br = builder->CreateBr(cond_block);
-        attach_hot_loop_metadata(br, sos_mode_);
+        attach_hot_loop_metadata(br, false);
     }
 
     func->insert(func->end(), merge_block);
@@ -3778,9 +3782,13 @@ void CodeGenerator::generate_for(const For& f) {
     builder->SetInsertPoint(body_block);
     loop_ctx.push_back({merge_block, step_block, cleanup_frames_.size()});
     const auto previous_proof = hot_bounds_;
+    // For ordinary loops request LLVM hints only for the conservative counted
+    // scalar shape we know how to inspect. Calls, runtime bounds, for-in and
+    // while loops leave the cost model alone unless the user wrote hot.
+    const auto limit = sos_mode_ ? hot_bounds_limit(f) : 0;
     if (sos_mode_ && hot_depth_ > 0) {
         bool proven = false;
-        if (auto limit = hot_bounds_limit(f)) {
+        if (limit) {
             llvm::Type* ty = nullptr;
             auto* slot = lookup_var(f.init->let.name, ty);
             if (llvm::isa_and_nonnull<llvm::AllocaInst>(slot) && ty->isIntegerTy(32)
@@ -3800,7 +3808,7 @@ void CodeGenerator::generate_for(const For& f) {
     if (f.step) generate_stmt(f.step);
     if (!block_has_terminator(builder->GetInsertBlock())) {
         auto* br = builder->CreateBr(cond_block);
-        attach_hot_loop_metadata(br, sos_mode_);
+        attach_hot_loop_metadata(br, limit >= 4);
     }
 
     func->insert(func->end(), merge_block);
@@ -3878,7 +3886,7 @@ void CodeGenerator::generate_for_in(const ForIn& fi) {
     builder->CreateStore(inext, i);
     {
         auto* br = builder->CreateBr(cond_block);
-        attach_hot_loop_metadata(br, sos_mode_);
+        attach_hot_loop_metadata(br, false);
     }
 
     func->insert(func->end(), merge_block);
@@ -4139,6 +4147,7 @@ void CodeGenerator::print_sos_report() const {
               << ",\"context_variants\":" << sos_context_variants_.size()
               << ",\"context_specialized_calls\":" << s.context_calls
               << ",\"fallbacks\":{\"hot_loop_unproven\":" << s.hot_loop_not_proven
+              << ",\"loop_hints_unproven\":" << s.loop_hints_withheld
               << ",\"epoch_scratch_unproven\":" << s.scratch_not_proven
               << ",\"epoch_scratch_shadowed\":" << s.scratch_shadowed
               << ",\"epoch_scratch_frame_budget\":" << s.scratch_budget

@@ -23,6 +23,9 @@ func hot_total(): int {
             local_total += values[i];
         }
     }
+    for (let k: int = 0; k < 4; k += 1) {
+        local_total += k * 0;
+    }
     return local_total;
 }
 let total = hot_total();
@@ -74,7 +77,8 @@ def test_sos_report_counts_applied_sites_and_leaves_output_intact(tmp_path, proj
     assert (r["hot_bounds_elided"], r["epoch_scratch_sites"], r["epoch_scratch_bytes"]) == (1, 1, 32)
     assert (r["context_variants"], r["context_specialized_calls"]) == (1, 1)
     assert r["fallbacks"]["context_dynamic_selector"] == 1
-    assert r["loop_hints_injected"] >= 1
+    assert r["loop_hints_injected"] == 1
+    assert r["fallbacks"]["loop_hints_unproven"] >= 1
     assert str(tmp_path) not in json.dumps(r)
     new = subprocess.run([binary], text=True, capture_output=True, timeout=10)
     assert (old.returncode, old.stdout, old.stderr) == (new.returncode, new.stdout, new.stderr) == (0, "15 15\n", "")

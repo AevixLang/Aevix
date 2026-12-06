@@ -62,6 +62,7 @@ private:
     struct SosSummary {
         unsigned hot_bounds_elided = 0;
         unsigned loop_hints_injected = 0;
+        unsigned loop_hints_withheld = 0;
         unsigned hot_loop_not_proven = 0;
         unsigned scratch_sites = 0;
         unsigned scratch_bytes = 0;

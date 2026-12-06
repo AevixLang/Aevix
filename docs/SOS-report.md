@@ -14,7 +14,9 @@ success marker. Partial and debug builds do not accept this option.
 
 - `hot_bounds_elided`: dynamic index-check sites elided by SOS before LLVM.
 - `loop_hints_injected`: additional non-`hot` loops annotated for LLVM, not a
-  count of loops LLVM actually vectorized.
+  count of loops LLVM actually vectorized. Automatic hints are limited to
+  a simple counted shape with at least four iterations. I/O, calls and
+  unproven loops leave LLVM in charge unless the programmer uses `hot`.
 - `epoch_scratch_sites`, `epoch_scratch_bytes`: reusable stack declarations
   and their total payload across emitted sites, not per-process memory use.
 - `context_variants`, `context_specialized_calls`: private specialized
