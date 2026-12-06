@@ -320,6 +320,17 @@ public:
     void emit_print_value(const std::shared_ptr<Expr>& value);
     void declare_func(const FuncDecl& fd);
     void generate_func_decl(const FuncDecl& fd);
+    void generate_func_body(const FuncDecl& fd, llvm::Function* func,
+                            const std::shared_ptr<Block>& body);
+    llvm::Function* sos_context_target(const Call& call, llvm::Function* original);
+    struct SOSContextVariant {
+        const FuncDecl* declaration;
+        llvm::Function* function;
+        bool selector;
+    };
+    std::map<llvm::Function*, const FuncDecl*> sos_context_candidates_;
+    std::vector<SOSContextVariant> sos_context_variants_;
+
     llvm::Value* generate_logical_and(const And& and_);
     llvm::Value* generate_logical_or(const Or& or_);
     bool block_has_terminator(llvm::BasicBlock* bb);

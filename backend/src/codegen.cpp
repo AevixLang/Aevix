@@ -7,6 +7,7 @@
 // ============================================================================
 #include "codegen.hpp"
 #include "conversions.hpp"
+#include "sos_context.hpp"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Module.h"
@@ -2629,7 +2630,7 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
             builder->CreateCall(func, args);
             return nullptr;
         }
-        return builder->CreateCall(func, args, "calltmp");
+        return builder->CreateCall(sos_context_target(*call, func), args, "calltmp");
     }
     if (auto add = std::dynamic_pointer_cast<Add>(expr)) {
         auto left = generate_expr(add->left);
@@ -3964,13 +3965,39 @@ void CodeGenerator::declare_func(const FuncDecl& fd) {
     functions[fd.name] = func;
     func_params_[fd.name] = fd.params;
     return_type_names_[fd.name] = fd.return_type;
+    if (sos_mode_ && aevix_sos_context::ScalarArms{}.eligible(fd))
+        sos_context_candidates_.emplace(func, &fd);
+}
+
+// Reuse one variant per literal Boolean value; after eight per module use the
+// ordinary function. Keep normal argument lowering (including side effects)
+// and its original ABI. A literal-only call never targets the other arm.
+llvm::Function* CodeGenerator::sos_context_target(const Call& call, llvm::Function* original) {
+    if (!sos_mode_ || call.args.empty() || call.args.size() != original->arg_size())
+        return original;
+    const auto candidate = sos_context_candidates_.find(original);
+    const auto* literal = dynamic_cast<const Bool*>(call.args.front().get());
+    if (candidate == sos_context_candidates_.end() || !literal) return original;
+    for (const auto& variant : sos_context_variants_)
+        if (variant.declaration == candidate->second && variant.selector == literal->value)
+            return variant.function;
+    constexpr std::size_t module_variant_limit = 8;
+    if (sos_context_variants_.size() >= module_variant_limit) return original;
+
+    auto* variant = llvm::Function::Create(original->getFunctionType(), llvm::Function::InternalLinkage,
+        original->getName() + (literal->value ? ".sos.true" : ".sos.false"), module.get());
+    sos_context_variants_.push_back({candidate->second, variant, literal->value});
+    return variant;
 }
 
 void CodeGenerator::generate_func_decl(const FuncDecl& fd) {
     auto it = functions.find(fd.name);
     if (it == functions.end()) return;
-    llvm::Function* func = it->second;
+    generate_func_body(fd, it->second, fd.body);
+}
 
+void CodeGenerator::generate_func_body(const FuncDecl& fd, llvm::Function* func,
+                                      const std::shared_ptr<Block>& body) {
     auto entry = llvm::BasicBlock::Create(*context, "entry", func);
     builder->SetInsertPoint(entry);
 
@@ -4021,7 +4048,7 @@ void CodeGenerator::generate_func_decl(const FuncDecl& fd) {
         }
     }
 
-    generate_block(fd.body);
+    generate_block(body);
     if (!block_has_terminator(builder->GetInsertBlock())) {
         llvm::Type* ret_ty = func->getReturnType();
         if (ret_ty->isVoidTy()) builder->CreateRetVoid();
@@ -4135,5 +4162,13 @@ void CodeGenerator::generate_program(const Program& program,
     // leave the globals unregistered and fail on "unknown variable".
     for (const auto& stmt : program.body) {
         if (stmt->kind == Stmt::Kind::FuncDecl && stmt->func_decl) generate_func_decl(*stmt->func_decl);
+    }
+    // Both arms of every ordinary function have now been lowered/diagnosed.
+    // These are pure scalar bodies without any calls, so emission cannot
+    // recursively queue further variants.
+    for (const auto& variant : sos_context_variants_) {
+        const auto& branch = *variant.declaration->body->body.front()->if_stmt;
+        generate_func_body(*variant.declaration, variant.function,
+                           variant.selector ? branch.then_block : branch.else_block);
     }
 }
