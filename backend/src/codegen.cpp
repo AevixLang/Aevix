@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cmath>
+#include <cstdint>
 #include <iostream>
 #include <limits>
 #include <map>
@@ -33,6 +34,63 @@ struct LoopDepthGuard {
     explicit LoopDepthGuard(int& d) : depth(d) { ++depth; }
     ~LoopDepthGuard() { --depth; }
 };
+// Allow only operations that cannot expose or change the address of the
+// induction variable. New expression/statement kinds are denied by default.
+bool hot_bounds_read(const Expr* expr) {
+    if (dynamic_cast<const Variable*>(expr) || dynamic_cast<const Number*>(expr)) return true;
+    if (auto* index = dynamic_cast<const Index*>(expr)) {
+        return dynamic_cast<const Variable*>(index->object.get())
+            && hot_bounds_read(index->index.get());
+    }
+    const auto operands_are_reads = [](const auto* binary) {
+        return hot_bounds_read(binary->left.get()) && hot_bounds_read(binary->right.get());
+    };
+    if (auto* binary = dynamic_cast<const Add*>(expr)) return operands_are_reads(binary);
+    if (auto* binary = dynamic_cast<const Sub*>(expr)) return operands_are_reads(binary);
+    if (auto* binary = dynamic_cast<const Mul*>(expr)) return operands_are_reads(binary);
+    if (auto* binary = dynamic_cast<const Div*>(expr)) return operands_are_reads(binary);
+    if (auto* binary = dynamic_cast<const Mod*>(expr)) return operands_are_reads(binary);
+    if (auto* neg = dynamic_cast<const Neg*>(expr)) return hot_bounds_read(neg->value.get());
+    return false;
+}
+
+unsigned hot_bounds_limit(const For& loop) {
+    if (!loop.init || loop.init->kind != Stmt::Kind::Let || !loop.body
+        || !loop.step || loop.step->kind != Stmt::Kind::Assign || !loop.step->assign_stmt) return 0;
+    const auto& init = loop.init->let;
+    const auto* zero = dynamic_cast<const Number*>(init.value.get());
+    if (init.var_type != "int" || !zero || zero->value != 0) return 0;
+
+    const auto* cond = dynamic_cast<const CmpOp*>(loop.condition.get());
+    if (!cond || cond->op != "<") return 0;
+    const auto* counter = dynamic_cast<const Variable*>(cond->left.get());
+    const auto* limit = dynamic_cast<const Number*>(cond->right.get());
+    if (!counter || counter->name != init.name || !limit || limit->value == 0
+        || limit->value > std::numeric_limits<std::int32_t>::max()) return 0;
+
+    const auto& step = *loop.step->assign_stmt;
+    const auto* target = dynamic_cast<const Variable*>(step.name.get());
+    const auto* one = dynamic_cast<const Number*>(step.value.get());
+    if (!target || target->name != init.name || step.op != "+=" || !one || one->value != 1) return 0;
+
+    for (const auto& stmt : loop.body->body) {
+        // Only straight-line assignments. No calls, shadowing, control flow,
+        // defers, or lvalues that can alias the fresh scalar counter slot.
+        if (!stmt || stmt->kind != Stmt::Kind::Assign || !stmt->assign_stmt) return 0;
+        const auto& assignment = *stmt->assign_stmt;
+        if (auto* var = dynamic_cast<const Variable*>(assignment.name.get())) {
+            if (var->name == init.name) return 0;
+        } else if (!dynamic_cast<const Index*>(assignment.name.get())
+                   || !hot_bounds_read(assignment.name.get())) {
+            return 0;
+        }
+        if (!hot_bounds_read(assignment.value.get())) return 0;
+    }
+    // Starts at zero; after each body the fixed +1 reaches at most limit,
+    // a signed int. The condition makes [0, limit) the body-only range.
+    return static_cast<unsigned>(limit->value);
+}
+
 // Guard the operands after the caller has applied the language's width and
 // signedness coercion. LLVM integer division and remainder do not define
 // division by zero or signed MIN/-1. Aevix reports both as runtime errors.
@@ -1429,7 +1487,18 @@ llvm::Value* CodeGenerator::gen_index_ptr(const Index& top, llvm::Type*& elem_ty
             }
         }
 
-        if (!safe_const) {
+        bool safe_hot_counter = false;
+        if (hot_bounds_.counter_slot && var && !is_ref_var(var->name)
+            && !is_open && chain.size() == 1 && dim > 0
+            && !cur_arr->getArrayElementType()->isAggregateType()
+            && hot_bounds_.limit <= static_cast<unsigned>(dim)) {
+            if (auto* counter = dynamic_cast<const Variable*>((*it)->index.get())) {
+                llvm::Type* ty = nullptr;
+                safe_hot_counter = lookup_var(counter->name, ty) == hot_bounds_.counter_slot;
+            }
+        }
+
+        if (!safe_const && !safe_hot_counter) {
             llvm::Value* neg = builder->CreateICmpSLT(idx, builder->getInt32(0));
             llvm::Value* huge;
             if (dim >= 0) {
@@ -3562,7 +3631,19 @@ void CodeGenerator::generate_for(const For& f) {
 
     builder->SetInsertPoint(body_block);
     loop_ctx.push_back({merge_block, step_block, cleanup_frames_.size()});
+    const auto previous_proof = hot_bounds_;
+    if (sos_mode_ && hot_depth_ > 0) {
+        if (auto limit = hot_bounds_limit(f)) {
+            llvm::Type* ty = nullptr;
+            auto* slot = lookup_var(f.init->let.name, ty);
+            if (llvm::isa_and_nonnull<llvm::AllocaInst>(slot) && ty->isIntegerTy(32)
+                && lookup_var_type_name(f.init->let.name) == "int" && !is_ref_var(f.init->let.name)) {
+                hot_bounds_ = {slot, limit};
+            }
+        }
+    }
     generate_block(f.body);
+    hot_bounds_ = previous_proof;
     loop_ctx.pop_back();
     if (!block_has_terminator(builder->GetInsertBlock())) builder->CreateBr(step_block);
 

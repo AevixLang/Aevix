@@ -58,6 +58,13 @@ private:
     // attributes and loop optimization metadata.
     int hot_depth_ = 0;
     bool sos_mode_ = false;
+    // Valid only while emitting the straight-line body of a recognized loop.
+    struct HotBoundsProof {
+        llvm::Value* counter_slot = nullptr;
+        unsigned limit = 0;
+    };
+    HotBoundsProof hot_bounds_;
+
     bool function_may_escape_ = false;
 
     // Open loop bodies (for/while/for-in) while statements are generated.
