@@ -175,7 +175,9 @@ for i in -2..<1 {
 ```
 
 The operator `..<` is part of the range loop header. It separates two full
-bound expressions and can be surrounded by spaces.
+bound expressions and can be surrounded by spaces. Bare `..` and `..=` are
+not supported. For an inclusive end, use a C-style loop with an explicit
+condition such as `i <= end`.
 
 ### `break` / `continue`
 `break` exits the innermost loop; `continue` jumps to the next iteration

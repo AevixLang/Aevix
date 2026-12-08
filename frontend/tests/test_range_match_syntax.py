@@ -1,5 +1,6 @@
 """Exercise the range and match syntax through the native compiler CLI."""
 
+import json
 from pathlib import Path
 import subprocess
 
@@ -110,3 +111,43 @@ def test_invalid_range_or_match_is_rejected(tmp_path, source, message):
     result = run_source(tmp_path, source)
     assert result.returncode != 0
     assert message in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("header", "column"),
+    [
+        ("0..2", 11),
+        ("0 .. 2", 12),
+        ("0..=2", 11),
+        ("start..2", 15),
+    ],
+)
+def test_unsupported_range_spelling_has_an_actionable_diagnostic(tmp_path, header, column):
+    source = tmp_path / "range.aev"
+    source.write_text(f"for i in {header} {{ print i; }}\n", encoding="utf-8")
+    result = subprocess.run(
+        [ROOT / "aevix", "check", source, "--format", "json"],
+        capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode == 1 and result.stderr == ""
+    report = json.loads(result.stdout)
+    assert report["column_encoding"] == "utf-8-bytes"
+    assert len(report["diagnostics"]) == 1
+    diagnostic = report["diagnostics"][0]
+    assert diagnostic["code"] == "AEVIX_PARSE"
+    assert diagnostic["message"] == "unsupported range operator; use '..<' for a half-open range"
+    assert Path(diagnostic["source"]).resolve() == source.resolve()
+    assert diagnostic["range"]["start"] == {"line": 1, "column": column}
+
+
+def test_range_spelling_preserves_decimal_member_and_string_syntax(tmp_path):
+    result = run_source(tmp_path, '''
+        struct Limit { value: int }
+        let bound = Limit { 2 };
+        for i in 0..<bound.value { print i; }
+        for i in 3 ..< 4 { print i; }
+        print 0.5;
+        print "0..2";
+    ''')
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == ["0", "1", "3", "0.500000", "0..2"]
