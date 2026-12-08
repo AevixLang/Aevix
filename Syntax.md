@@ -621,6 +621,13 @@ import "std:text";      // only one module
 | `std:math` | `clamp`, `pow_int`, `fact`, `gcd`, `lcm`, `is_even`, `is_odd`, `pi`, `e` (float `sqrt`/`sin`/`cos`/`tan`/`log`/`exp`/`floor`/`ceil`/`pow` are builtins) |
 | `std:collections` | slice helpers and monomorphic hash maps/sets |
 
+The `std:io` helper `read_all()` reads the remaining stdin as received, preserving blank
+lines, line delimiters and embedded NUL bytes. It does not append a newline.
+It returns an empty string on empty input, I/O failure, a conflicting stdin
+borrow, or input longer than the signed 32-bit string length limit. For
+large or untrusted input, use an explicit byte cap with `file_contents` or
+read incrementally with `file_chunk` and check `file_status`.
+
 `pad_left(s, width, fill)` and `pad_right(s, width, fill)` count width in bytes. They add whole copies of `fill`, so the result may exceed `width`. An empty `fill`, or a string already at least `width` bytes long, leaves `s` unchanged.
 
 ### Collections

@@ -46,15 +46,15 @@ func read_line() : string {
     return input();
 }
 
-// Read all remaining stdin as a string.
+// Read stdin as bytes so a blank line cannot be mistaken for EOF.
 func read_all() : string {
-    let out = "";
-    while (true) {
-        let line = input();
-        if (len(line) == 0) { break; }
-        out = out + line + "\n";
-    }
-    return out;
+    let handle = file_stdin();
+    if (handle == 0) { return ""; }
+    let contents = file_contents(handle, 2147483647);
+    let status = file_status(handle);
+    let closed = file_close(handle);
+    if (status != 0 || !closed) { return ""; }
+    return contents;
 }
 
 // Print any number of values, space-separated, newline at end.
