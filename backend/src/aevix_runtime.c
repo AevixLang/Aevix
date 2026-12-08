@@ -43,12 +43,21 @@ typedef struct arena_frame {
     int64_t identity;
 } arena_frame;
 
-static arena_chunk* cur_chunk = NULL;
-static size_t cur_off = 0;
+typedef struct arena_state {
+    arena_chunk* cur_chunk;
+    size_t cur_off;
+    arena_frame frames[ARENA_MAX_EPOCHS];
+    size_t frame_depth;
+    int64_t last_epoch_identity;
+} arena_state;
 
-static arena_frame frames[ARENA_MAX_EPOCHS];
-static size_t frame_depth = 0;
-static int64_t last_epoch_identity = 0;
+typedef struct arena_checkpoint {
+    arena_state* owner;
+    int32_t depth;
+} arena_checkpoint;
+
+/* The synchronous generated-code ABI remains bound to one root arena. */
+static arena_state root_arena;
 
 #if defined(_WIN32)
 /* VirtualAlloc commits eagerly; Windows does not overcommit, so the arena is
@@ -86,16 +95,16 @@ static void arena_oom(void) {
 
 /* Makes sure the current chunk fits `need` more bytes, opening a new mapping
  * otherwise. Allocations never span chunk boundaries. */
-static void ensure_capacity(size_t need) {
-    if (cur_chunk != NULL && cur_off + need <= cur_chunk->capacity) return;
+static void ensure_capacity(arena_state* state, size_t need) {
+    if (state->cur_chunk != NULL && state->cur_off + need <= state->cur_chunk->capacity) return;
     const size_t capacity = need > ARENA_CHUNK ? need : ARENA_CHUNK;
     uint8_t* memory = NULL;
     if (!reserve_chunk(ARENA_ALIGN + capacity, &memory)) arena_oom();
     arena_chunk* fresh = (arena_chunk*)memory;
-    fresh->previous = cur_chunk;
+    fresh->previous = state->cur_chunk;
     fresh->capacity = capacity;
-    cur_chunk = fresh;
-    cur_off = 0;
+    state->cur_chunk = fresh;
+    state->cur_off = 0;
 }
 
 /* Internal compiler guard for integer /, %, and /= after coercion. */
@@ -119,42 +128,62 @@ void __aevix_invalid_array_length(void) {
     exit(1);
 }
 
-void* __aevix_alloc(int32_t bytes) {
+static void* arena_alloc(arena_state* state, int32_t bytes) {
     if (bytes < 0) arena_oom();
     size_t need = (size_t)bytes;
-    size_t aligned = (cur_off + (ARENA_ALIGN - 1)) & ~(ARENA_ALIGN - 1);
-    cur_off = aligned;
-    ensure_capacity(need);
-    uint8_t* p = (uint8_t*)cur_chunk + ARENA_ALIGN + cur_off;
-    cur_off += need;
+    size_t aligned = (state->cur_off + (ARENA_ALIGN - 1)) & ~(ARENA_ALIGN - 1);
+    state->cur_off = aligned;
+    ensure_capacity(state, need);
+    uint8_t* p = (uint8_t*)state->cur_chunk + ARENA_ALIGN + state->cur_off;
+    state->cur_off += need;
     return p;
 }
 
-int32_t __aevix_epoch_begin(void) {
-    if (cur_chunk == NULL) ensure_capacity(ARENA_CHUNK);
-    if (frame_depth >= ARENA_MAX_EPOCHS || last_epoch_identity == INT64_MAX) arena_oom();
-    frames[frame_depth].chunk = cur_chunk;
-    frames[frame_depth].off = cur_off;
-    frames[frame_depth].identity = ++last_epoch_identity;
-    return (int32_t)++frame_depth;
+static arena_checkpoint arena_epoch_begin(arena_state* state) {
+    if (state->cur_chunk == NULL) ensure_capacity(state, ARENA_CHUNK);
+    if (state->frame_depth >= ARENA_MAX_EPOCHS || state->last_epoch_identity == INT64_MAX) arena_oom();
+    state->frames[state->frame_depth].chunk = state->cur_chunk;
+    state->frames[state->frame_depth].off = state->cur_off;
+    state->frames[state->frame_depth].identity = ++state->last_epoch_identity;
+    return (arena_checkpoint){state, (int32_t)++state->frame_depth};
 }
 
-void __aevix_epoch_end(int32_t saved) {
-    if (saved <= 0 || (size_t)saved > frame_depth) arena_oom();
-    frame_depth = (size_t)saved - 1;
-    const arena_frame frame = frames[frame_depth];
-    while (cur_chunk != frame.chunk) {
-        arena_chunk* discarded = cur_chunk;
-        cur_chunk = discarded->previous;
+/* Checkpoint depths and epoch identities are meaningful only in their
+ * owning arena. Do not pass an epoch identity as a cross-arena capability. */
+static int arena_epoch_end(arena_state* state, arena_checkpoint checkpoint) {
+    const int32_t saved = checkpoint.depth;
+    if (checkpoint.owner != state || saved <= 0 || (size_t)saved > state->frame_depth) return 0;
+    state->frame_depth = (size_t)saved - 1;
+    const arena_frame frame = state->frames[state->frame_depth];
+    while (state->cur_chunk != frame.chunk) {
+        arena_chunk* discarded = state->cur_chunk;
+        state->cur_chunk = discarded->previous;
         release_chunk(discarded);
     }
-    cur_off = frame.off;
+    state->cur_off = frame.off;
+    return 1;
 }
 
 /* A backing allocation belongs to a particular frame, not its reused depth.
  * Zero is reserved for allocations outside explicit epochs. */
+static int64_t arena_epoch_id(const arena_state* state) {
+    return state->frame_depth == 0 ? 0 : state->frames[state->frame_depth - 1].identity;
+}
+
+void* __aevix_alloc(int32_t bytes) {
+    return arena_alloc(&root_arena, bytes);
+}
+
+int32_t __aevix_epoch_begin(void) {
+    return arena_epoch_begin(&root_arena).depth;
+}
+
+void __aevix_epoch_end(int32_t saved) {
+    if (!arena_epoch_end(&root_arena, (arena_checkpoint){&root_arena, saved})) arena_oom();
+}
+
 int64_t __aevix_arena_epoch_id(void) {
-    return frame_depth == 0 ? 0 : frames[frame_depth - 1].identity;
+    return arena_epoch_id(&root_arena);
 }
 
 /* Content equality for string slices: returns 1 if both slices hold the same
