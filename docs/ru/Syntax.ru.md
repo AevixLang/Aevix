@@ -589,6 +589,8 @@ import "std:text";      // только один модуль
 | `std:math` | `clamp`, `pow_int`, `fact`, `gcd`, `lcm`, `is_even`, `is_odd`, `pi`, `e` (плавающие `sqrt`/`sin`/`cos`/`tan`/`log`/`exp`/`floor`/`ceil`/`pow` — встроенные) |
 | `std:collections` | помощники для срезов и мономорфные хеш-таблицы map/set |
 
+`pad_left(s, width, fill)` и `pad_right(s, width, fill)` измеряют ширину в байтах. Они добавляют целые копии `fill`, поэтому результат может быть длиннее `width`. При пустом `fill` или достаточной исходной длине строка возвращается без изменений.
+
 ### Коллекции
 
 `std:collections` предоставляет функции для срезов на месте (`sort_int`,

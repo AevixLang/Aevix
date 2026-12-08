@@ -619,6 +619,8 @@ import "std:text";      // only one module
 | `std:math` | `clamp`, `pow_int`, `fact`, `gcd`, `lcm`, `is_even`, `is_odd`, `pi`, `e` (float `sqrt`/`sin`/`cos`/`tan`/`log`/`exp`/`floor`/`ceil`/`pow` are builtins) |
 | `std:collections` | slice helpers and monomorphic hash maps/sets |
 
+`pad_left(s, width, fill)` and `pad_right(s, width, fill)` count width in bytes. They add whole copies of `fill`, so the result may exceed `width`. An empty `fill`, or a string already at least `width` bytes long, leaves `s` unchanged.
+
 ### Collections
 
 `std:collections` provides in-place slice utilities (`sort_int`,

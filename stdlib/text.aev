@@ -22,8 +22,10 @@ func repeat(s: string, n: int) : string {
     return out;
 }
 
-// left-pad s with fill until it reaches width characters.
+// left-pad s by whole copies of fill to a minimum byte width.
 func pad_left(s: string, width: int, fill: string) : string {
+    // Empty fill cannot make progress toward the requested byte width.
+    if (len(fill) == 0) { return s; }
     let out = s;
     while (len(out) < width) {
         out = fill + out;
@@ -31,8 +33,10 @@ func pad_left(s: string, width: int, fill: string) : string {
     return out;
 }
 
-// right-pad s with fill until it reaches width characters.
+// right-pad s by whole copies of fill to a minimum byte width.
 func pad_right(s: string, width: int, fill: string) : string {
+    // Empty fill cannot make progress toward the requested byte width.
+    if (len(fill) == 0) { return s; }
     let out = s;
     while (len(out) < width) {
         out = out + fill;
