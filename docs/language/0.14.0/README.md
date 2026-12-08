@@ -1,0 +1,22 @@
+# Aevix 0.14.0 reference (unreleased)
+
+[All versions](../README.md) · [Changes from 0.13.0](CHANGES.md) ·
+[Release scope](RELEASE-SCOPE.md) · [Concurrency design (open)](CONCURRENCY-DESIGN.md)
+
+This edition describes intended behavior on `dev`, not a released toolchain.
+It is a standalone edition with the same chapter organization as 0.13.0.
+The separate change list is for readers upgrading from 0.13.0.
+
+1. [Lexical syntax and literals](lexical.md)
+2. [Types and values](types.md)
+3. [Expressions, operators and evaluation](expressions.md)
+4. [Declarations, statements and control flow](statements.md)
+5. [Storage, references, arenas and native layout](storage.md)
+6. [Modules, projects and source resolution](modules.md)
+7. [Standard library and built-in operations](stdlib.md)
+8. [Standard library signature index](api-index.md)
+
+## Runnable examples
+
+- [Control flow, record copying and references](examples/control_and_storage.aev)
+- [Unicode encoding and corrected numeric behavior](examples/utf8_and_numbers.aev)

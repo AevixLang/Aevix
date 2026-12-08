@@ -1,0 +1,21 @@
+# Aevix 0.13.0 reference
+
+[All versions](../README.md) · [0.14.0 changes](../0.14.0/CHANGES.md)
+
+This edition describes the release tag `v0.13.0`, source commit
+`f6f6827efc657e00c1289417b3e274b98fc7a768`. It does not describe
+unreleased behavior. It uses the LLVM-backed native toolchain in the release;
+the separate Aevix-Forge project does not define the language contract.
+
+1. [Lexical syntax and literals](lexical.md)
+2. [Types and values](types.md)
+3. [Expressions, operators and evaluation](expressions.md)
+4. [Declarations, statements and control flow](statements.md)
+5. [Storage, references, arenas and native layout](storage.md)
+6. [Modules, projects and source resolution](modules.md)
+7. [Standard library and built-in operations](stdlib.md)
+8. [Standard library signature index](api-index.md)
+
+## Runnable examples
+
+- [Control flow, record copying and references](examples/control_and_storage.aev)

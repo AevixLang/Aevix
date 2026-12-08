@@ -9,6 +9,15 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Strict Unicode scalar encoding with `utf8_encode` in `std:utf8`.
+- Opt-in project context for an explicit source file with `aevix check FILE --project`.
+- A [versioned language reference](docs/language/README.md) with a [detailed migration delta](docs/language/0.14.0/CHANGES.md).
+
+### Fixed
+
+- Preserve exact bytes in `read_all()` and in `read_file()` on sequential streams.
+- Handle signed 32-bit parsing overflow and correct signs, zero and overflow for `gcd`/`lcm`.
+- Do not hang on empty text padding; suggest the half-open `..<` operator in range diagnostics.
+
 
 ## [0.13.0] — 2026-12-06
 
