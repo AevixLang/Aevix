@@ -6,6 +6,14 @@ when compilation fails. A successful check returns status 0; input, native tool,
 or compiler failures return 1. Normal checks still print human-readable errors
 without `--format json`.
 
+An explicit file is checked without manifest-provided native signatures by
+default. Use `aevix check path/to/file.aev --project --format json` to check
+that file with the nearest `aevix.toml` found from the file's directory,
+regardless of the current directory. The file must resolve inside its project.
+This supplies the manifest's `[native]` signatures but does not check or link
+native object files. Without a file, check still uses the manifest's entry.
+The JSON schema and exit-status contract are unchanged.
+
 Schema version 1 includes `schema_version`, `column_encoding` and a
 `diagnostics` array. Diagnostic categories are `AEVIX_CHECK_INPUT` (CLI or
 manifest), `AEVIX_TOOL` (failed to start or failed silently), `AEVIX_IMPORT`,

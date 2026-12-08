@@ -711,7 +711,7 @@ func printUsage() {
 	fmt.Fprintln(os.Stderr, "Commands:")
 	fmt.Fprintln(os.Stderr, "  --version | doctor      Show version or check the compiler installation")
 	fmt.Fprintln(os.Stderr, "  new <name>               Create a project with source and tests")
-	fmt.Fprintln(os.Stderr, "  check [file.aev] [--format json]   Check a file or manifest entry")
+	fmt.Fprintln(os.Stderr, "  check [file.aev] [--project] [--format json]   Check a file or manifest entry")
 	fmt.Fprintln(os.Stderr, "  build [file.aev] [-o path] [--mode debug|release] [-v] [--stage <name>] [--sos | --sos-report] [--profile-generate | --profile <file>]")
 	fmt.Fprintln(os.Stderr, "  run [file.aev] [-v] [-- args...]    Build and run a source file or manifest entry")
 	fmt.Fprintln(os.Stderr, "  test                    Build and run tests listed in aevix.toml")

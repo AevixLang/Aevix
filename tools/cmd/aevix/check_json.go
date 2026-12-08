@@ -38,6 +38,7 @@ type checkReport struct {
 
 func executeCheck(args []string) int {
 	var source, format string
+	projectContext := false
 	var argErr error
 	for i := 0; i < len(args); i++ {
 		switch {
@@ -47,8 +48,10 @@ func executeCheck(args []string) int {
 			if format != "json" && format != "text" {
 				argErr = fmt.Errorf("unknown check format %q", format)
 			}
+		case args[i] == "--project" && !projectContext:
+			projectContext = true
 		case strings.HasPrefix(args[i], "-") || source != "":
-			argErr = fmt.Errorf("usage: aevix check [file.aev] [--format json|text]")
+			argErr = fmt.Errorf("usage: aevix check [file.aev] [--project] [--format json|text]")
 		default:
 			source = args[i]
 		}
@@ -56,7 +59,7 @@ func executeCheck(args []string) int {
 	path, err := "", argErr
 	var signatures map[string]nativeSignature
 	if err == nil {
-		path, signatures, err = resolveCheckSource(source)
+		path, signatures, err = resolveCheckSource(source, projectContext)
 	}
 	if format != "json" {
 		if err == nil {
