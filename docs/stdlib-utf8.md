@@ -1,5 +1,7 @@
 # UTF-8: `std:utf8`
 
+[Русский](ru/stdlib-utf8.md)
+
 `string` remains a byte slice: `len`, indexing, `substr` and `char_at`
 still use byte offsets and can produce invalid UTF-8. Import `std:utf8`
 when a program needs Unicode scalar values rather than bytes.
@@ -36,3 +38,14 @@ are rejected rather than replaced. A single decode does not validate any
 earlier bytes. Scalar counts are not grapheme counts: combining marks, CR,
 LF and the parts of joined emoji all count individually. The module does
 not perform normalization, case mapping or text segmentation.
+
+## Encode a scalar
+
+`utf8_encode(scalar)` takes an `int` and returns
+`Utf8Encoding {ok, text}`. Valid Unicode scalar values produce the
+shortest one- to four-byte encoding; for example `utf8_encode(127757)`
+returns `{true, "🌍"}`. U+0000 is valid and produces a string containing
+one zero byte. Negative values, surrogates U+D800–U+DFFF, and values above
+U+10FFFF produce `{false, ""}`. The encoder does not replace invalid
+values with U+FFFD. Encoded text uses the current arena like other
+dynamically constructed strings.

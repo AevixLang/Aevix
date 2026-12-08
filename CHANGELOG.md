@@ -6,6 +6,10 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Strict Unicode scalar encoding with `utf8_encode` in `std:utf8`.
+
 ## [0.13.0] — 2026-12-06
 
 ### Added
