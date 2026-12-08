@@ -739,18 +739,24 @@ void __aevix_dir_next(int32_t handle, uint8_t** out_ptr, int32_t* out_len) {
 }
 
 /* to_int(s): parses the leading decimal integer of a slice. Leading whitespace
- * and an optional '-' are honored; parsing stops at the first non-digit. */
+ * and an optional '-' are honored; parsing stops at the first non-digit.
+ * Return zero when no prefix is present or its value does not fit int32_t. */
 int32_t __aevix_parse_int(const uint8_t* s, int32_t len) {
     int32_t i = 0;
     while (i < len && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r')) ++i;
     int neg = 0;
     if (i < len && s[i] == '-') { neg = 1; ++i; }
-    int32_t acc = 0;
+    const uint32_t minimum_magnitude = (uint32_t)INT32_MAX + 1u;
+    const uint32_t limit = neg ? minimum_magnitude : (uint32_t)INT32_MAX;
+    uint32_t acc = 0;
     while (i < len && s[i] >= '0' && s[i] <= '9') {
-        acc = acc * 10 + (s[i] - '0');
+        uint32_t digit = (uint32_t)(s[i] - '0');
+        if (acc > (limit - digit) / 10u) return 0;
+        acc = acc * 10u + digit;
         ++i;
     }
-    return neg ? -acc : acc;
+    if (neg && acc == minimum_magnitude) return INT32_MIN;
+    return neg ? -(int32_t)acc : (int32_t)acc;
 }
 
 /* to_float(s): parses the leading floating-point number of a slice using a

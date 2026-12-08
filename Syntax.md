@@ -512,7 +512,7 @@ Built-in functions:
 | `read(fn)` | `read(fn: string) -> string` | Whole file as a string; `""` if unreadable |
 | `write(fn, s)` | `write(fn: string, s: string) -> bool` | Write `s` to `fn`, truncating; `true` on success |
 | `input()` | `input() -> string` | One line from stdin, without the trailing newline; `""` at EOF |
-| `to_int(s)` | `to_int(s: string) -> int` | Leading decimal integer of `s` (whitespace and `-` honored); `0` if none |
+| `to_int(s)` | `to_int(s: string) -> int` | Leading ASCII decimal prefix, after ASCII space/tab/CR/LF and an optional `-`; `0` if absent or outside signed 32-bit range |
 | `to_float(s)` | `to_float(s: string) -> float` | Leading floating-point number of `s`; `0.0` if none |
 | `to_str(n)` | `to_str(int or float) -> string` | Number rendered as text (floats use `%f`, matching `print`) |
 | `substr(s, start, n)` | `substr(s: string, start: int, n: int) -> string` | Clamped segment of `s`, copied to the arena |
