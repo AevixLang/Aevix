@@ -621,6 +621,11 @@ import "std:text";      // only one module
 | `std:math` | `clamp`, `pow_int`, `fact`, `gcd`, `lcm`, `is_even`, `is_odd`, `pi`, `e` (float `sqrt`/`sin`/`cos`/`tan`/`log`/`exp`/`floor`/`ceil`/`pow` are builtins) |
 | `std:collections` | slice helpers and monomorphic hash maps/sets |
 
+`gcd(a, b)` and `lcm(a, b)` return nonnegative signed 32-bit results
+regardless of input sign. `gcd(0, 0)` and `lcm(a, 0)` (or `lcm(0, b)`)
+return zero. A result too large for `int` raises the standard numeric
+conversion error instead of wrapping.
+
 The `std:io` helper `read_all()` reads the remaining stdin as received, preserving blank
 lines, line delimiters and embedded NUL bytes. It does not append a newline.
 It returns an empty string on empty input, I/O failure, a conflicting stdin

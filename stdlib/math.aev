@@ -40,21 +40,26 @@ func fact(n: int) : int {
     return r;
 }
 
-// gcd via Euclid
+// Widen before taking magnitudes so even the minimum int is exact.
 func gcd(a: int, b: int) : int {
-    if (a < 0) { a = -a; }
-    if (b < 0) { b = -b; }
-    while (b != 0) {
-        let t = b;
-        b = a % b;
-        a = t;
+    let left = to_i64(a);
+    let right = to_i64(b);
+    if (left < 0) { left = -left; }
+    if (right < 0) { right = -right; }
+    while (right != 0) {
+        let next = right;
+        right = left % right;
+        left = next;
     }
-    return a;
+    return to_i32(left);
 }
 
-// lcm via gcd
+// A zero operand has LCM zero, including the pair (0, 0).
 func lcm(a: int, b: int) : int {
-    return (a / gcd(a, b)) * b;
+    if (a == 0 || b == 0) { return 0; }
+    let product = (to_i64(a) / to_i64(gcd(a, b))) * to_i64(b);
+    if (product < 0) { product = -product; }
+    return to_i32(product);
 }
 
 // is n even?
