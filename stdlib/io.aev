@@ -31,9 +31,19 @@
 // owner-only file, and does not guarantee durability after power loss. Normal
 // exit cleans abandoned stages; abrupt termination can leave a sibling temp.
 
-// Read entire file as string; returns an empty string on failure.
+// Read exact bytes to EOF and release the owned handle on every outcome.
+func _io_read_and_close(handle: int) : string {
+    if (handle == 0) { return ""; }
+    let contents = file_contents(handle, 2147483647);
+    let status = file_status(handle);
+    let closed = file_close(handle);
+    if (status != 0 || !closed) { return ""; }
+    return contents;
+}
+
+// Read entire file as bytes (also works on POSIX pipes). Empty on failure.
 func read_file(path: string) : string {
-    return read(path);
+    return _io_read_and_close(file_open(path));
 }
 
 // Write entire string to file; returns true on success.
@@ -48,13 +58,7 @@ func read_line() : string {
 
 // Read stdin as bytes so a blank line cannot be mistaken for EOF.
 func read_all() : string {
-    let handle = file_stdin();
-    if (handle == 0) { return ""; }
-    let contents = file_contents(handle, 2147483647);
-    let status = file_status(handle);
-    let closed = file_close(handle);
-    if (status != 0 || !closed) { return ""; }
-    return contents;
+    return _io_read_and_close(file_stdin());
 }
 
 // Print any number of values, space-separated, newline at end.
