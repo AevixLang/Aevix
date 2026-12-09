@@ -18,6 +18,7 @@ the separate Aevix-Forge project does not define the language contract.
 9. [Scoped cleanup with `defer`](defer.md) · [Русский](defer.ru.md)
 
 10. [Calling C from Aevix](native-c.md) · [Русский](native-c.ru.md)
+11. [Byte-exact streaming from stdin](binary-streams.md) · [Русский](binary-streams.ru.md)
 
 ## Runnable examples
 

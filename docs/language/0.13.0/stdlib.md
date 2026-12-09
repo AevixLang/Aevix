@@ -25,6 +25,9 @@ This is the **0.13.0** library. Builtins belong to the compiler/runtime and need
 - `file_replace` stages a whole-file replacement. For streamed updates, `file_atomic_open` + `file_put` + `file_atomic_commit` stage data before replacing the destination; `file_close` on a staged handle aborts. These POSIX operations do not promise persistence through power loss. See the [tagged streaming implementation](https://github.com/AevixLang/Aevix/blob/v0.13.0/backend/src/aevix_runtime.c).
 - `std:path.path_join(base, right)` returns the other side if either side is empty. Absolute right operands replace the base; otherwise it inserts a slash only when needed. It does not normalize `..`, resolve symlinks, or confine the result to a directory.
 
+See [byte-exact streaming from stdin](binary-streams.md) for a runnable
+example with bounded reads, checked statuses and per-chunk cleanup.
+
 ## Text and Unicode
 
 | API | Release behavior |
