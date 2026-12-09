@@ -94,6 +94,29 @@ def test_u8_unsigned_compare_lit():
     assert out == ["true"]
 
 
+def test_u8_for_in_item_preserves_unsigned_conversions():
+    ec, out, err = run_and_capture(
+        "func check(items: u8[]) {\n"
+        "    for item in items { print to_i32(item), to_i64(item), to_u32(item); }\n"
+        "}\n"
+        "let fixed: u8[2] = [to_u8(128), to_u8(255)];\n"
+        "for item in fixed { print to_i32(item), to_i64(item), to_u32(item); }\n"
+        "let items: u8[] = [to_u8(127), to_u8(255)];\n"
+        "check(items);\n"
+    )
+    assert (ec, out, err) == (0, [
+        "128 128 128", "255 255 255", "127 127 127", "255 255 255",
+    ], "")
+
+
+def test_i8_for_in_item_still_sign_extends():
+    ec, out, err = run_and_capture(
+        "let items: i8[] = [to_i8(-128), to_i8(-1)];\n"
+        "for item in items { print to_i32(item), to_i64(item); }\n"
+    )
+    assert (ec, out, err) == (0, ["-128 -128", "-1 -1"], "")
+
+
 # --- signed i8 arithmetic (sign-extends at link time) ---
 
 def test_i8_arith_narrowing_vars():

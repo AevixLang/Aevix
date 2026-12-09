@@ -3846,7 +3846,11 @@ void CodeGenerator::generate_for_in(const ForIn& fi) {
 
     push_scope();
     auto xalloc = hot_alloca(elem, nullptr, fi.var);
-    define_var(fi.var, xalloc, elem);
+    // LLVM i8 erases the distinction between i8 and u8. Keep the
+    // iterable's unsigned-byte type so conversions zero-extend the item.
+    const bool unsigned_byte = elem->isIntegerTy(8)
+        && index_elem_type_name(expr_type_name(fi.iterable)) == "u8";
+    define_var(fi.var, xalloc, elem, unsigned_byte ? "u8" : "");
 
     auto i = hot_alloca(builder->getInt32Ty(), nullptr, "forin.i");
     builder->CreateStore(builder->getInt32(0), i);
