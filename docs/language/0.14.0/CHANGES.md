@@ -32,6 +32,7 @@ that the draft has shipped. Baseline: release tag `v0.13.0`.
 | `gcd(a,b)`, `lcm(a,b)` | Some negative and extreme inputs yielded incorrect signs; `lcm(0,0)` divided by zero. | Results are nonnegative if representable as `int`; otherwise the checked conversion fails. `gcd(0,0)=0`; `lcm` is zero when either operand is zero. |
 | Unary `-` on a computed `f32` | Some uses generated invalid LLVM IR and failed to compile. | Negates the `f32` value without widening it and flips the sign of zero. The type of unannotated negative float literals is unchanged. |
 | Conversion of `u8` items in `for … in` loops | Values above 127 could be misread as signed bytes, producing a negative result or an unsigned conversion error. | A known `u8` element retains its unsigned type; for example, converting a loop item holding byte 255 to `i32` yields 255, not −1. Signed `i8` items still sign-extend. |
+| Unsigned `u16`, `u32`, and `u64` items in `for … in` loops | LLVM could treat the implicit item as signed; for example, directly printing the maximum `u32` item could produce −1. | Fixed arrays and slices preserve the unsigned element type for printing, widening, and comparisons. Signed elements keep their existing behavior. |
 | Invalid range spellings | `..<` was the supported half-open range. Other spellings failed with less useful diagnostics. | `..` and `..=` remain invalid and receive a diagnostic suggesting `..<`. This is not a grammar addition. |
 
 ## Compatibility and tooling

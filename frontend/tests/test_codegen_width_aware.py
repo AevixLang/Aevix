@@ -117,6 +117,51 @@ def test_i8_for_in_item_still_sign_extends():
     assert (ec, out, err) == (0, ["-128 -128", "-1 -1"], "")
 
 
+def test_unsigned_wide_for_in_fixed_and_sliced():
+    ec, out, err = run_and_capture(
+        """
+        let hi16: u16 = 65535;
+        let hi32: u32 = 4294967295;
+        let hi64: u64 = 18446744073709551615;
+        let a: u16[2] = [hi16, to_u16(17)];
+        let b: u32[2] = [hi32, to_u32(19)];
+        let c: u64[2] = [hi64, to_u64(23)];
+        for v in a { print v, to_i32(v); }
+        for v in b { print v, to_i64(v); }
+        for v in c { print v, v > to_u64(99); }
+        let sa: u16[] = [hi16, to_u16(3)];
+        let sb: u32[] = [hi32, to_u32(5)];
+        let sc: u64[] = [hi64, to_u64(7)];
+        for v in sa { print v, to_i32(v); }
+        for v in sb { print v, to_i64(v); }
+        for v in sc { print v, v > to_u64(99); }
+        """
+    )
+    assert (ec, out, err) == (0, [
+        "65535 65535", "17 17", "4294967295 4294967295", "19 19",
+        "18446744073709551615 true", "23 false",
+        "65535 65535", "3 3", "4294967295 4294967295", "5 5",
+        "18446744073709551615 true", "7 false",
+    ], "")
+
+
+def test_signed_wide_for_in_still_prints_signed_values():
+    ec, out, err = run_and_capture(
+        """
+        let a: i16[2] = [to_i16(-32768), to_i16(-1)];
+        let b: i32[2] = [-2147483648, -1];
+        let c: i64[] = [to_i64(-5), to_i64(-1)];
+        for v in a { print v, to_i32(v); }
+        for v in b { print v, to_i64(v); }
+        for v in c { print v, v < to_i64(0); }
+        """
+    )
+    assert (ec, out, err) == (0, [
+        "-32768 -32768", "-1 -1", "-2147483648 -2147483648",
+        "-1 -1", "-5 true", "-1 true",
+    ], "")
+
+
 # --- signed i8 arithmetic (sign-extends at link time) ---
 
 def test_i8_arith_narrowing_vars():

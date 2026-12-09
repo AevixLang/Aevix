@@ -3846,11 +3846,15 @@ void CodeGenerator::generate_for_in(const ForIn& fi) {
 
     push_scope();
     auto xalloc = hot_alloca(elem, nullptr, fi.var);
-    // LLVM i8 erases the distinction between i8 and u8. Keep the
-    // iterable's unsigned-byte type so conversions zero-extend the item.
-    const bool unsigned_byte = elem->isIntegerTy(8)
-        && index_elem_type_name(expr_type_name(fi.iterable)) == "u8";
-    define_var(fi.var, xalloc, elem, unsigned_byte ? "u8" : "");
+    // LLVM integer types do not record signedness. Preserve the source
+    // element type only when it is a known unsigned width matching the IR.
+    const auto element_name = index_elem_type_name(expr_type_name(fi.iterable));
+    const bool unsigned_element =
+        (elem->isIntegerTy(8) && element_name == "u8") ||
+        (elem->isIntegerTy(16) && element_name == "u16") ||
+        (elem->isIntegerTy(32) && element_name == "u32") ||
+        (elem->isIntegerTy(64) && element_name == "u64");
+    define_var(fi.var, xalloc, elem, unsigned_element ? element_name : "");
 
     auto i = hot_alloca(builder->getInt32Ty(), nullptr, "forin.i");
     builder->CreateStore(builder->getInt32(0), i);
