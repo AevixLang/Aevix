@@ -1,6 +1,6 @@
 # Concurrency design for the 0.14.0 candidate
 
-[Release scope](RELEASE-SCOPE.md) · [Draft language reference](README.md)
+[Release scope](RELEASE-SCOPE.md) · [Draft language reference](README.md) · [Русский обзор](CONCURRENCY-DESIGN.ru.md)
 
 **Status: design open.** This is a work item, not accepted syntax or a
 shipped runtime feature. The goals are to let programs express useful
@@ -105,13 +105,21 @@ only copied scalar results and failure status after joining. This verifies
 the experimental ownership/cleanup model, **not** task support in Aevix or
 parallel throughput.
 
-The next internal change to validate is an explicit allocator state
-object: initialize and dispose two independent allocator/epoch states,
-prove that interleaving their actual allocations and rollbacks does not
-interfere, and keep the existing synchronous ABI wrappers unchanged.
-Thereafter a worker entry can use isolated state and a deliberately narrow
-call contract. Current file/dir registries and process-exit behavior are
-not covered by the probe.
+Two subsequent **internal prototypes** narrowed the remaining risk:
+
+| Probe | Result on macOS ARM64 and Linux x86-64 | Still unproved |
+| --- | --- | --- |
+| Explicit allocator state | 32 interleavings with two allocator states exercised growth, nested rollback, reset and destroy. A separate local change preserves public symbols and rejects foreign checkpoints even at the same nesting depth. | Integrating the new state into generated task entry points. |
+| Bounded worker queue | Eight scopes used two workers and a single pending slot. Two live arenas overlapped; the queue rejected submissions when full or closed, drained accepted work and joined before scope exit. Results were copied scalars; each accepted job cleaned up once. | Arbitrary Aevix callbacks, task-local I/O, asynchronous waiting, resource or ownership transfer, and graceful failure under resource pressure. |
+
+The next gate is to inject **second-worker startup failure** and
+**allocation failure inside an accepted job**. If startup fails, release and
+join any workers already created before handing the error to the caller.
+If an accepted job cannot allocate, publish a failed result, clean up its
+arena exactly once, and let other accepted jobs finish. Preserve the existing
+synchronous allocation and process-exit behavior until a separate reviewed
+language change says otherwise. Do not equate rejecting work before admission
+with failure of a job that was already accepted.
 
 ## Acceptance examples for a first implementation
 

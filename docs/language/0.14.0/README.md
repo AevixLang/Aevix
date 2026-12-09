@@ -1,7 +1,7 @@
 # Aevix 0.14.0 reference (unreleased)
 
 [All versions](../README.md) · [Changes from 0.13.0](CHANGES.md) ·
-[Release scope](RELEASE-SCOPE.md) · [Concurrency design (open)](CONCURRENCY-DESIGN.md)
+[Release scope](RELEASE-SCOPE.md) · [Concurrency design (open)](CONCURRENCY-DESIGN.md) · [Параллельность: обзор](CONCURRENCY-DESIGN.ru.md)
 
 This edition describes intended behavior on `dev`, not a released toolchain.
 It is a standalone edition with the same chapter organization as 0.13.0.
