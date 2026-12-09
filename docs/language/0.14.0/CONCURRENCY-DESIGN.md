@@ -122,12 +122,20 @@ The test exercised C scaffolding with scalar results, not compiled Aevix
 tasks. A separate comparison found identical exported runtime symbols and
 matching synchronous success and fatal-allocation output.
 
-The next gate is to connect a generated worker entry with an explicit
-allocator context and prove that values carrying task-local addresses
-cannot escape, including through nested aggregates. Preserve the existing
-synchronous allocation and process-exit behavior until a separate reviewed
-language change says otherwise. Do not equate rejecting work before admission
-with failure of a job that was already accepted.
+A third probe linked an ordinary **compiled Aevix function** into a C
+worker harness. On each target, two workers at a time entered generated
+code, met inside their first allocation with distinct live addresses, and
+made a second allocation inside an explicit `epoch`. Across 16 generated
+calls, each worker ended its epoch, returned the expected scalar, and left
+the synchronous root state unchanged. The C harness explicitly bound each
+worker's allocator; this is not a callable task API in Aevix.
+
+The next gate is to bind a generated task entry through a supported
+compiler/runtime interface and prove that values carrying task-local
+addresses cannot escape, including through nested aggregates. Preserve
+the existing synchronous allocation and process-exit behavior until a
+separate reviewed language change says otherwise. Do not equate rejecting
+work before admission with failure of a job that was already accepted.
 
 ## Acceptance examples for a first implementation
 
