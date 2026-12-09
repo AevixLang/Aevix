@@ -308,6 +308,7 @@ private:
             {"file_open", "int"}, {"file_create", "int"}, {"file_next", "string"},
             {"file_status", "int"}, {"file_close", "bool"}, {"file_put", "bool"},
             {"file_stdin", "int"}, {"stdout_put", "bool"}, {"file_replace", "bool"},
+            {"terminal_stdout_is_tty", "bool"}, {"terminal_stdout_size", "i64"},
             {"file_atomic_open", "int"}, {"file_atomic_commit", "bool"},
             {"file_contents", "string"},
             {"file_open_checked", "int"}, {"file_chunk", "string"},
@@ -1006,7 +1007,8 @@ std::string Checker::check_call(Call* c) {
         if (name == "len" && c->args.size() != 1)
             error("len() expects one argument", c->line, c->col);
         else if ((name == "argc" || name == "input" || name == "file_stdin" ||
-                  name == "arena_epoch_id") && c->args.size() != 0)
+                  name == "arena_epoch_id" || name == "terminal_stdout_is_tty" ||
+                  name == "terminal_stdout_size") && c->args.size() != 0)
             error(name + "() expects no arguments", c->line, c->col);
         else if (name == "arg" && c->args.size() != 1)
             error("arg() expects one argument", c->line, c->col);

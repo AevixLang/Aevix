@@ -236,6 +236,24 @@ func checked_mul_i64(lhs: i64, rhs: i64) : CheckedI64
 func path_join(base: string, right: string) : string
 ```
 
+## `std:terminal` (draft addition)
+
+[Module source](../../../stdlib/terminal.aev) · [Output contract](TERMINAL.md)
+
+Declared type: `Viewport`.
+
+```aev
+func is_output_tty() : bool
+func size() : Viewport
+func move_to(row: int, column: int) : bool
+func clear_screen() : bool
+func hide_cursor() : bool
+func show_cursor() : bool
+func reset_style() : bool
+func foreground_rgb(r: int, g: int, b: int) : bool
+func background_rgb(r: int, g: int, b: int) : bool
+```
+
 ## `std:text`
 
 [Module source](../../../stdlib/text.aev)

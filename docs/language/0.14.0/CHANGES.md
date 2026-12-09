@@ -8,6 +8,12 @@ that the draft has shipped. Baseline: release tag `v0.13.0`.
 
 ## New capabilities
 
+- **Terminal output:** `std:terminal` distinguishes a POSIX output TTY
+  from redirected stdout, reports the current viewport without consuming
+  stdin, and supports checked ANSI cursor and true-color commands.
+  Redirected output gets no escape bytes. See [the output contract](TERMINAL.md).
+  Key input and scoped terminal mode are not part of this change.
+
 - **Unicode encoding:** The `std:utf8` module's `utf8_encode(scalar)` returns
   `Utf8Encoding {ok, text}`. Valid Unicode scalar values produce the shortest
   UTF-8 byte sequence, including one zero byte for U+0000. Negative values,

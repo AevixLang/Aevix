@@ -23,6 +23,7 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/mman.h>
+#include <sys/ioctl.h>
 #include <unistd.h>
 #endif
 
@@ -487,6 +488,28 @@ int32_t __aevix_file_put(int32_t handle, const uint8_t* data, int32_t len) {
         return 0;
     }
     return 1;
+}
+
+/* Read-only output-terminal queries. Neither function consumes stdin or
+ * changes console mode; callers re-query after a resize. */
+int32_t __aevix_terminal_stdout_is_tty(void) {
+#if defined(_WIN32)
+    return 0; /* The ANSI terminal contract is POSIX for now. */
+#else
+    return isatty(STDOUT_FILENO) == 1;
+#endif
+}
+
+int64_t __aevix_terminal_stdout_size(void) {
+#if defined(_WIN32)
+    return 0;
+#else
+    struct winsize size = {0};
+    if (!__aevix_terminal_stdout_is_tty() ||
+        ioctl(STDOUT_FILENO, TIOCGWINSZ, &size) != 0 ||
+        size.ws_col == 0 || size.ws_row == 0) return 0;
+    return (int64_t)size.ws_row * INT64_C(65536) + size.ws_col;
+#endif
 }
 
 int32_t __aevix_stdout_put(const uint8_t* data, int32_t len) {

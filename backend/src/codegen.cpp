@@ -1197,6 +1197,7 @@ std::string CodeGenerator::expr_type_name(const std::shared_ptr<Expr>& e) {
             {"file_open", "int"}, {"file_create", "int"}, {"file_next", "string"},
             {"file_status", "int"}, {"file_close", "bool"}, {"file_put", "bool"},
             {"file_stdin", "int"}, {"stdout_put", "bool"}, {"file_replace", "bool"},
+            {"terminal_stdout_is_tty", "bool"}, {"terminal_stdout_size", "i64"},
             {"file_atomic_open", "int"}, {"file_atomic_commit", "bool"},
             {"file_contents", "string"},
             {"file_open_checked", "int"}, {"file_chunk", "string"},
@@ -2309,6 +2310,17 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
             if (ev->getType()->isFloatTy()) ev = builder->CreateFPExt(ev, builder->getDoubleTy(), "promote");
             auto f = llvm::Intrinsic::getOrInsertDeclaration(module.get(), llvm::Intrinsic::pow, {builder->getDoubleTy()});
             return builder->CreateCall(f, {bv, ev}, "pow");
+        }
+
+        if (call->callee == "terminal_stdout_is_tty" || call->callee == "terminal_stdout_size") {
+            if (!call->args.empty()) error(call->callee + "() expects no arguments");
+            const bool dimensions = call->callee == "terminal_stdout_size";
+            auto* result = dimensions ? builder->getInt64Ty() : builder->getInt32Ty();
+            auto callee = module->getOrInsertFunction("__aevix_" + call->callee,
+                llvm::FunctionType::get(result, {}, false));
+            auto* value = builder->CreateCall(callee, {});
+            if (dimensions) return value;
+            return builder->CreateICmpNE(value, builder->getInt32(0));
         }
 
         // Stream I/O. Sema validates arity and the exact operand types.

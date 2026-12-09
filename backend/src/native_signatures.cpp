@@ -49,6 +49,7 @@ bool reserved_native_symbol(std::string_view name) {
         "aevix_assert", "aevix_rand",
         "len", "argc", "arg", "read", "write", "input", "file_open", "file_create",
         "file_next", "file_status", "file_close", "file_put", "file_stdin", "stdout_put",
+        "terminal_stdout_is_tty", "terminal_stdout_size",
         "file_replace", "file_atomic_open", "file_atomic_commit", "file_contents",
         "stderr_line", "to_str", "to_int", "to_float", "to_i8", "to_i16", "to_i32",
         "to_i64", "to_u8", "to_u16", "to_u32", "to_u64", "to_f32", "to_f64",
