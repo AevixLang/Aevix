@@ -1,0 +1,10 @@
+func update(a: ref int[2]): int {
+    a[0] = 9;
+    return 0;
+}
+func inspect(before: int[2], ignored: int, after: int[2]) {
+    print before[0], after[0];
+}
+let a: int[2] = [1, 2];
+inspect(a, update(ref a), a);
+print a[0];

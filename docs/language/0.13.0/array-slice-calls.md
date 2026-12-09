@@ -48,3 +48,18 @@ Allocate the result in the surviving scope before entering the epoch, or
 return a scalar summary instead of a view into scratch memory. A copy of a
 slice descriptor does not extend the allocation's lifetime. See
 [storage and epochs](storage.md) and [aggregate type rules](types.md).
+
+## Argument order: keep a copy before a later write
+
+Ordinary Aevix call arguments are evaluated left to right. In
+[the fixed-array example](examples/array_call_order.aev), the first argument
+copies `a` with `a[0] == 1`. The middle argument calls `update(ref a)` and
+writes `9` to the caller's array. The last argument takes a new copy that
+already includes the write. The function prints `1 9` and the caller
+prints `9`. This is a fixed array of scalars; it does not imply a deep copy
+of a slice's backing buffer.
+
+Two distinct arrays may be supplied to two reference parameters of the
+matching type. Passing the same variable to both is rejected during
+semantic checking, not deferred to runtime. See
+[function calls and references](expressions.md#function-calls-and-references).
