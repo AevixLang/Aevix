@@ -24,7 +24,11 @@ apart from the documented corrected behavior.
    parallel semantics; prove a minimal safe implementation on the supported
    targets. [Design and acceptance gates](CONCURRENCY-DESIGN.md). The public
    syntax and releasable subset are not frozen.
-5. **Regression and packaging gates.** Compare normal and SOS builds,
+5. **Standard library foundations.** Implement the testable
+   [module plan](STDLIB-PLAN.md) ([Русский](STDLIB-PLAN.ru.md)). Prioritize
+   terminal input/output and time, and add concurrency primitives only with
+   their ownership and shutdown guarantees verified.
+6. **Regression and packaging gates.** Compare normal and SOS builds,
    run full native suites on macOS ARM64 and Linux x86-64, preserve the
    existing signed/relocatable install behavior, and test build/run/check
    and one representative multi-module application from the installed bundle.
