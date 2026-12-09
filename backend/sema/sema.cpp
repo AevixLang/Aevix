@@ -302,6 +302,7 @@ private:
             {"argc",   "int"},
             {"arena_epoch_id", "i64"},
             {"arg",    "string"},
+            {"time_monotonic_ns", "i64"}, {"time_sleep_ns", "int"},
             {"read",   "string"},
             {"write",  "bool"},
             {"input",  "string"},
@@ -963,6 +964,16 @@ std::string Checker::check_call(Call* c) {
     if (bi != builtins().end()) {
         // Validate argument counts and types for builtins.
         const std::string& name = c->callee;
+        if (name == "time_monotonic_ns" || name == "time_sleep_ns") {
+            if (name == "time_monotonic_ns") {
+                if (!c->args.empty()) error(name + "() expects no arguments", c->line, c->col);
+            } else if (c->args.size() != 1) {
+                error(name + "() expects one argument", c->line, c->col);
+            } else if (infer(c->args[0].get()) != "i64") {
+                error(name + "() duration must be i64", c->line, c->col);
+            }
+            return bi->second;
+        }
         if (name == "string_from_bytes") {
             if (c->args.size() != 2) {
                 error("string_from_bytes() expects two arguments", c->line, c->col);

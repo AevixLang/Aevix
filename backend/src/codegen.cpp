@@ -1192,6 +1192,7 @@ std::string CodeGenerator::expr_type_name(const std::shared_ptr<Expr>& e) {
         if (const auto fixed = aevix::fixed_conversion_target(call->callee); !fixed.empty())
             return std::string(fixed);
         static const std::map<std::string, std::string> builtin_returns = {
+            {"time_monotonic_ns", "i64"}, {"time_sleep_ns", "int"},
             {"len", "int"}, {"argc", "int"}, {"arg", "string"}, {"read", "string"},
             {"arena_epoch_id", "i64"},
             {"file_open", "int"}, {"file_create", "int"}, {"file_next", "string"},
@@ -2293,6 +2294,23 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
             else if (call->callee == "ceil") iid = llvm::Intrinsic::ceil;
             f = llvm::Intrinsic::getOrInsertDeclaration(module.get(), iid, {builder->getDoubleTy()});
             return builder->CreateCall(f, {av}, call->callee);
+        }
+
+        if (call->callee == "time_monotonic_ns" || call->callee == "time_sleep_ns") {
+            auto* i64 = builder->getInt64Ty();
+            auto* i32 = builder->getInt32Ty();
+            if (call->callee == "time_monotonic_ns") {
+                if (!call->args.empty()) error("time_monotonic_ns() expects no arguments");
+                auto fn = module->getOrInsertFunction("__aevix_time_monotonic_ns",
+                    llvm::FunctionType::get(i64, {}, false));
+                return builder->CreateCall(fn, {});
+            }
+            if (call->args.size() != 1) error("time_sleep_ns() expects one argument");
+            auto* duration = generate_expr(call->args[0]);
+            if (!duration || !duration->getType()->isIntegerTy(64)) error("time_sleep_ns() duration must be i64");
+            auto fn = module->getOrInsertFunction("__aevix_time_sleep_ns",
+                llvm::FunctionType::get(i32, {i64}, false));
+            return builder->CreateCall(fn, {duration});
         }
 
         // pow(base, exp) -> float

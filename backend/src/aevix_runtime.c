@@ -16,6 +16,7 @@
 #include <string.h>
 #include <math.h>
 #include <errno.h>
+#include <time.h>
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -1120,3 +1121,38 @@ double __aevix_exp_f64(double x) { return exp(x); }
 double __aevix_floor_f64(double x) { return floor(x); }
 double __aevix_ceil_f64(double x) { return ceil(x); }
 double __aevix_pow_f64(double base, double exp) { return pow(base, exp); }
+
+/* Time is independent of the arena and the local calendar. POSIX clock
+ * samples are converted without overflowing the signed language type. */
+int64_t __aevix_time_monotonic_ns(void) {
+#if defined(_WIN32)
+    return -1;
+#else
+    struct timespec value = {0};
+    if (clock_gettime(CLOCK_MONOTONIC, &value) != 0 ||
+        value.tv_sec < 0 || value.tv_nsec < 0 || value.tv_nsec >= 1000000000L)
+        return -1;
+    const uint64_t seconds = (uint64_t)value.tv_sec;
+    const uint64_t nanos = (uint64_t)value.tv_nsec;
+    if (seconds > ((uint64_t)INT64_MAX - nanos) / UINT64_C(1000000000))
+        return -1;
+    return (int64_t)(seconds * UINT64_C(1000000000) + nanos);
+#endif
+}
+
+/* 0: completed; -1: out of range; -2: interrupted; -3: OS unavailable.
+ * Do not silently retry after interruption: control belongs to the caller. */
+int32_t __aevix_time_sleep_ns(int64_t nanos) {
+    if (nanos < 0 || nanos > INT64_C(86400000000000)) return -1;
+    if (nanos == 0) return 0;
+#if defined(_WIN32)
+    return -3;
+#else
+    const struct timespec request = {
+        (time_t)(nanos / INT64_C(1000000000)),
+        (long)(nanos % INT64_C(1000000000))
+    };
+    if (nanosleep(&request, NULL) == 0) return 0;
+    return errno == EINTR ? -2 : -3;
+#endif
+}
