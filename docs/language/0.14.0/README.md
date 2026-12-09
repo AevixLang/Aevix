@@ -17,7 +17,10 @@ The separate change list is for readers upgrading from 0.13.0.
 8. [Standard library signature index](api-index.md)
 9. [Scoped cleanup with `defer`](defer.md) · [Русский](defer.ru.md)
 
+10. [Calling C from Aevix](native-c.md) · [Русский](native-c.ru.md)
+
 ## Runnable examples
 
 - [Control flow, record copying and references](examples/control_and_storage.aev)
 - [Unicode encoding and corrected numeric behavior](examples/utf8_and_numbers.aev)
+- [Call a C scalar function](examples/native_c/)

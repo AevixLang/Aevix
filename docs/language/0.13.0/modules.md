@@ -71,6 +71,9 @@ entry = "main.aev"
 - `aevix check main.aev --format json` checks that explicit source path. In 0.13.0 this path deliberately does **not** load manifest-native declarations. Imports still resolve using source/module locations.
 - Use `aevix build` to verify backend code generation and linking, or `aevix run` to execute the native result. `check` succeeding does not establish that a program builds or that execution avoids a runtime trap.
 
+See [native C interoperability](native-c.md) for a runnable example and
+the distinction between checking a declaration and linking its object.
+
 ## Diagnostic examples
 
 The 0.13.0 JSON check uses `schema_version: 1` and `column_encoding: "utf-8-bytes"`. Empty diagnostics mean that no error was produced by check. Diagnostics with available source metadata describe the actual file and a possibly point-shaped range. The path can be an imported file rather than the entry file; parse errors in that module and semantic errors in its declarations can both point there. Diagnostics without reliable positions omit the location instead of guessing one.

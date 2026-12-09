@@ -17,6 +17,9 @@ the separate Aevix-Forge project does not define the language contract.
 8. [Standard library signature index](api-index.md)
 9. [Scoped cleanup with `defer`](defer.md) · [Русский](defer.ru.md)
 
+10. [Calling C from Aevix](native-c.md) · [Русский](native-c.ru.md)
+
 ## Runnable examples
 
 - [Control flow, record copying and references](examples/control_and_storage.aev)
+- [Call a C scalar function](examples/native_c/)

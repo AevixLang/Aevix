@@ -72,6 +72,9 @@ entry = "main.aev"
 - `aevix check main.aev --project --format json` opts into native signatures from the nearest manifest found starting at the source file's directory. It does not check or link object files. The file must resolve inside its project; changing the shell's working directory does not change which project is selected for that file.
 - Use `aevix build` to verify backend code generation and linking, or `aevix run` to execute the native result. `check` succeeding does not establish that a program builds or that execution avoids a runtime trap.
 
+See [native C interoperability](native-c.md) for a runnable example and
+the distinction between checking a declaration and linking its object.
+
 ## Diagnostic examples
 
 The JSON check uses `schema_version: 1` and `column_encoding: "utf-8-bytes"`. Empty diagnostics mean that no error was produced by check. Diagnostics with available source metadata describe the actual file and a possibly point-shaped range. The path can be an imported file rather than the entry file; parse errors in that module and semantic errors in its declarations can both point there. Diagnostics without reliable positions omit the location instead of guessing one.
