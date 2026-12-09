@@ -1,0 +1,10 @@
+func make_pair(first: int): int[2] {
+    let pair: int[2] = [first, 2];
+    return pair;
+}
+func head(pair: int[2]): int {
+    return pair[0];
+}
+print head(make_pair(7));
+let pair = make_pair(9);
+print pair[0], pair[1];

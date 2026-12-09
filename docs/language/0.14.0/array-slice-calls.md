@@ -63,3 +63,16 @@ Two distinct arrays may be supplied to two reference parameters of the
 matching type. Passing the same variable to both is rejected during
 semantic checking, not deferred to runtime. See
 [function calls and references](expressions.md#function-calls-and-references).
+
+## Pass a fixed-array result by value
+
+A function that returns `int[2]` can feed another function with an
+`int[2]` value parameter directly: `head(make_pair(7))`. The element type
+and length must both match. This does not turn the returned value into
+writable storage at the caller: `change(ref make_pair(7))` is rejected
+because a `ref` parameter needs an lvalue. In this edition, write
+`let pair = make_pair(7);` before indexing the result rather than
+`make_pair(7)[0]`. The named array can then be indexed or used by reference.
+
+[Run the example](examples/array_return_argument.aev): it prints `7` for
+a directly passed result, then `9 2` for the named array's two elements.
