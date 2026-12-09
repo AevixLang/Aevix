@@ -19,6 +19,7 @@ The separate change list is for readers upgrading from 0.13.0.
 
 10. [Calling C from Aevix](native-c.md) · [Русский](native-c.ru.md)
 11. [Byte-exact streaming from stdin](binary-streams.md) · [Русский](binary-streams.ru.md)
+12. [Arrays and slices at call boundaries](array-slice-calls.md) · [Русский](array-slice-calls.ru.md)
 
 ## Runnable examples
 

@@ -8,6 +8,8 @@ A by-value scalar, fixed array or record can be reassigned without reassigning t
 
 Use each arena-backed collection through its documented API. In particular a copied list record still shares its backing storage, and its capacity/length metadata is not an independent collection. A file handle is a numeric token for an explicitly managed runtime resource; rolling back memory is not a replacement for `file_close` or the appropriate atomic commit. See [file utilities](../../../docs/file-utilities.md) and [collections](../../../docs/collections.md).
 
+See [arrays and slices at call boundaries](array-slice-calls.md) for a runnable comparison of fixed arrays, slice aliases, and a copy that survives an epoch.
+
 ## Arenas and epochs
 
 The program has a root arena. `new T[n]` produces a zeroed slice from arena storage, and many string operations allocate there too. Allocations do not have an individual `free` operation. `epoch { ... }` saves the current arena position and restores it when control leaves the block, including by `break`, `continue` or `return` when they actually cross its boundary. Nested epochs restore only their own and more recent allocations; a root or parent allocation may be used inside a child. Backend optimizations can remove or change a physical allocation while preserving this behavior.
