@@ -81,6 +81,12 @@ for (let i = 0; i < len(values); i += 1) {
 print total;
 ```
 
+### Unsigned loop items
+
+A known `u8`, `u16`, `u32`, or `u64` element retains its unsigned type in the loop binding. Printing, widening and comparisons use that unsigned type. Signed bindings retain their signed interpretation; the binding is still a value, not an alias to the element.
+
+See [unsigned_loop_items.aev](examples/unsigned_loop_items.aev) for exact output. [Русское пояснение](unsigned-loop-items.ru.md).
+
 ## Match statements and regions
 
 ```ebnf

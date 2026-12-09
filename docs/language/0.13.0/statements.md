@@ -81,6 +81,12 @@ for (let i = 0; i < len(values); i += 1) {
 print total;
 ```
 
+### Unsigned loop items
+
+In the released LLVM backend, directly printing the maximum `u32` or `u64` from the implicit fixed-array loop binding prints `-1` in the checked example, while looking up the same element by index prints the unsigned decimal. Use an explicit indexed read when preserving the unsigned interpretation is important. This is a release-specific code generation issue, not a change to the array's stored bits.
+
+See [unsigned_loop_items.aev](examples/unsigned_loop_items.aev) for exact output. [Русское пояснение](unsigned-loop-items.ru.md).
+
 ## Match statements and regions
 
 ```ebnf
