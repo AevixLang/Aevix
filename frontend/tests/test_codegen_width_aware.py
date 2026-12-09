@@ -322,3 +322,25 @@ def test_compound_assignment_accepts_int_alias_in_both_directions():
     result, output, error = run_and_capture(code)
     assert result == 0, error
     assert output == ["11", "13"]
+
+
+def test_narrow_value_arguments_materialize_in_range_integer_literals():
+    for kind, low, high in [
+        ("i8", -128, 127), ("u8", 0, 255), ("i16", -32768, 32767), ("u16", 0, 65535)
+    ]:
+        ec, out, err = run_and_capture(
+            f"func read_value(value: {kind}): i32 {{ return to_i32(value); }}\n"
+            f"print read_value({low}), read_value({high});\n"
+        )
+        assert (ec, out, err) == (0, [f"{low} {high}"], "")
+
+
+def test_narrow_value_arguments_do_not_truncate_invalid_literals_or_variables():
+    for kind, invalid in [("i8", -129), ("u8", 256), ("i16", 32768), ("u16", -1)]:
+        signature = f"func read_value(value: {kind}): i32 {{ return to_i32(value); }}\n"
+        for args in [
+            f"print read_value({invalid});\n",
+            "let wide: i32 = 1;\nprint read_value(wide);\n",
+        ]:
+            ec, err = compile_only(signature + args)
+            assert ec != 0, (kind, args, err)

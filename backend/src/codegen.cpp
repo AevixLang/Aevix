@@ -2608,8 +2608,24 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
                 // error names the offending argument (array/slice coercions are
                 // left to coerce_expr_to, which handles fixed↔slice moves).
                 const std::string an = expr_type_name(call->args[i]);
+                // Sema allows an in-range literal to acquire the narrow
+                // parameter type. Keep the same bounds when codegen runs
+                // directly, and don't permit narrowing a nonliteral.
+                bool narrow_literal_fits = false;
+                if (ptn == "i8" || ptn == "u8" || ptn == "i16" || ptn == "u16") {
+                    const Expr* operand = call->args[i].get();
+                    const auto* neg = dynamic_cast<const Neg*>(operand);
+                    if (neg) operand = neg->value.get();
+                    if (const auto* n = dynamic_cast<const Number*>(operand)) {
+                        const int bits = type_width_bits(ptn);
+                        const bool is_unsigned = ptn[0] == 'u';
+                        const auto bound = (1ULL << (is_unsigned ? bits : bits - 1));
+                        narrow_literal_fits = (!neg || !is_unsigned) &&
+                            n->value <= bound - (neg ? 0 : 1);
+                    }
+                }
                 if (!an.empty() && an != ptn && an.find('[') == std::string::npos
-                    && !can_implicit_coerce(an, ptn)) {
+                    && !narrow_literal_fits && !can_implicit_coerce(an, ptn)) {
                     llvm::Type* param_ty = func->getArg(i)->getType();
                     std::string got = llvm_type_name(llvm_type_from_name(an));
                     error("Argument " + std::to_string(i + 1) + " of '" + call->callee

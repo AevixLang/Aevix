@@ -81,6 +81,12 @@ print x;
 
 The result is `6`. `add_one(4);` and `add_one(x + 1);` parse but fail the reference check.
 
+For ordinary Aevix functions, an in-range integer literal can take the
+type of a by-value `i8`, `u8`, `i16` or `u16` parameter. For example,
+`put(255)` is valid for `put(n: u8)`; `put(256)` is not. A wider
+variable is not implicitly narrowed: use `put(to_u8(value))` if that
+conversion is intended. This does not change `ref` or native C calls.
+
 ## Match as a value
 
 ```ebnf

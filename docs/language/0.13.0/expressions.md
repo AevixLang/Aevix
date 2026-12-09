@@ -81,6 +81,12 @@ print x;
 
 The result is `6`. `add_one(4);` and `add_one(x + 1);` parse but fail the reference check.
 
+In 0.13.0, use an explicit conversion when supplying an integer literal
+to a by-value `i8`, `u8`, `i16` or `u16` parameter, for example
+`put(to_u8(255))`. The checker can accept the in-range `put(255)`,
+but the released native backend rejects it. A variable of the exact
+type also works.
+
 ## Match as a value
 
 ```ebnf
