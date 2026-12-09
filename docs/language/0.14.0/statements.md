@@ -91,6 +91,8 @@ region = ( "hot" | "epoch" ), block ;
 defer-stmt = "defer", direct-call, ";" ;
 ```
 
+For exit order, argument timing, and examples, see [scoped cleanup](defer.md).
+
 A match statement runs the matching block without fallthrough. Match cases must be type-compatible with the scrutinee. A default is optional for non-enum statements. An enum match without default must cover every variant. Repeated enum cases and duplicate defaults are rejected. The parser also accepts the legacy colon separator for **statement** arms, and optional commas between arms. Prefer `=>` for new source. [Match expressions](expressions.md#match-as-a-value) have different result/default rules and do not accept a colon separator.
 
 `hot` and `epoch` are blocks, not function modifiers. A hot block exposes a region to optimization policy; it does not change the meaning of its statements. Epoch restores arena state when execution leaves it, including exits through `break`, `continue` or `return`. Do not retain a slice, string or arena-linked aggregate allocated in an epoch past that epoch. Scalar values can survive. An epoch inside a hot region is rejected.

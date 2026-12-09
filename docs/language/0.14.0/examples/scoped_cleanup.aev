@@ -1,0 +1,21 @@
+func mark(x: int) { print x; }
+func emit_sum(x: int, y: int) { print x + y; }
+func mark_value(x: int): int { print x; return x; }
+
+func scoped(): int {
+    let n = 5;
+    defer mark(n);
+    n = 99;
+    defer emit_sum(mark_value(1), mark_value(2));
+
+    for i in 1..<3 {
+        epoch {
+            defer mark(i + 10);
+            continue;
+        }
+    }
+
+    return mark_value(60);
+}
+
+print scoped();

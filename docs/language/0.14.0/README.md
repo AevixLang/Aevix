@@ -15,6 +15,7 @@ The separate change list is for readers upgrading from 0.13.0.
 6. [Modules, projects and source resolution](modules.md)
 7. [Standard library and built-in operations](stdlib.md)
 8. [Standard library signature index](api-index.md)
+9. [Scoped cleanup with `defer`](defer.md) · [Русский](defer.ru.md)
 
 ## Runnable examples
 
