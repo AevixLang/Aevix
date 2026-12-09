@@ -112,11 +112,19 @@ Two subsequent **internal prototypes** narrowed the remaining risk:
 | Explicit allocator state | 32 interleavings with two allocator states exercised growth, nested rollback, reset and destroy. A separate local change preserves public symbols and rejects foreign checkpoints even at the same nesting depth. | Integrating the new state into generated task entry points. |
 | Bounded worker queue | Eight scopes used two workers and a single pending slot. Two live arenas overlapped; the queue rejected submissions when full or closed, drained accepted work and joined before scope exit. Results were copied scalars; each accepted job cleaned up once. | Arbitrary Aevix callbacks, task-local I/O, asynchronous waiting, resource or ownership transfer, and graceful failure under resource pressure. |
 
-The next gate is to inject **second-worker startup failure** and
-**allocation failure inside an accepted job**. If startup fails, release and
-join any workers already created before handing the error to the caller.
-If an accepted job cannot allocate, publish a failed result, clean up its
-arena exactly once, and let other accepted jobs finish. Preserve the existing
+A follow-up failure probe injected **first/second worker startup failures**
+and **mapping failure inside an accepted job**. On each target it checked 16
+failed startups, eight accepted jobs returning `ENOMEM`, and 16 successful
+jobs that were unaffected. Failed startup joined any worker already started
+and accepted no jobs. Failed mapping left the allocator cursor unchanged,
+allowed rollback, and reported failure without shutting down the scope.
+The test exercised C scaffolding with scalar results, not compiled Aevix
+tasks. A separate comparison found identical exported runtime symbols and
+matching synchronous success and fatal-allocation output.
+
+The next gate is to connect a generated worker entry with an explicit
+allocator context and prove that values carrying task-local addresses
+cannot escape, including through nested aggregates. Preserve the existing
 synchronous allocation and process-exit behavior until a separate reviewed
 language change says otherwise. Do not equate rejecting work before admission
 with failure of a job that was already accepted.
