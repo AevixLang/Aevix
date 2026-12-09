@@ -44,7 +44,8 @@ python3 tools/check-language-reference.py --compiler /path/to/0.13.0/aevix --edi
 ```
 
 The first command also runs in compiler CI and checks the chapter structure,
-local link paths and code fences. The second additionally compares standalone
+local link paths, edition boundaries, and code fences. Cross-edition links
+are reserved for navigation between an edition index and migration summary. The second additionally compares standalone
 example output with committed expected bytes. Pass the corresponding
 release (or a compiler built from the intended development version);
 this tool does not download one or infer its version from moving branches.

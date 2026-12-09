@@ -20,6 +20,31 @@ CHAPTERS = {
 }
 
 
+def edition_of(path):
+    if path != REFERENCE and REFERENCE not in path.parents:
+        return None
+    parts = path.relative_to(REFERENCE).parts
+    if len(parts) < 2 or not VERSION.fullmatch(parts[0]):
+        return None
+    return tuple(map(int, parts[0].split(".")))
+
+
+def permits_edition_link(source, target):
+    origin, destination = edition_of(source), edition_of(target)
+    if origin is None or destination is None or origin == destination:
+        return True
+    # Only the edition root's index and migration summary can lead directly
+    # to another edition. Chapters and examples must stay self-contained.
+    origin_page = source.relative_to(REFERENCE).parts[1:]
+    destination_page = target.relative_to(REFERENCE).parts[1:]
+    return (
+        (origin_page == ("README.md",) and destination_page == ("CHANGES.md",)
+         and destination > origin)
+        or (origin_page == ("CHANGES.md",) and destination_page == ("README.md",)
+            and destination < origin)
+    )
+
+
 def check_editions():
     editions = sorted(p for p in REFERENCE.iterdir() if p.is_dir() and VERSION.fullmatch(p.name))
     if not editions:
@@ -52,6 +77,10 @@ def check_editions():
                 target = (source.parent / unquote(link.path)).resolve()
                 if (target != ROOT and ROOT not in target.parents) or not target.exists():
                     raise ValueError(f"{source.relative_to(ROOT)}:{line_number}: invalid link {raw}")
+                if not permits_edition_link(source, target):
+                    raise ValueError(
+                        f"{source.relative_to(ROOT)}:{line_number}: cross-edition link {raw}"
+                    )
         if fence:
             raise ValueError(f"{source.relative_to(ROOT)}: unterminated code fence")
     print("Checked reference chapters and links:", ", ".join(p.name for p in editions))
