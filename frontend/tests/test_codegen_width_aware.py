@@ -124,6 +124,26 @@ def test_f32_arith():
     assert out == ["3.750000", "3.375000"]
 
 
+def test_f32_negation_inferred_type():
+    ec, out, err = run_and_capture(
+        "let x: f32 = 3.25;\n"
+        "let y = -x;\n"
+        "func accept(x: ref f32) { print x; }\n"
+        "accept(ref y);\n"
+    )
+    assert (ec, out, err) == (0, ["-3.250000"], "")
+
+
+def test_f32_negation_return_type_and_signed_zero():
+    ec, out, err = run_and_capture(
+        "func negate(x: f32): f32 { return -x; }\n"
+        "let positive = to_f32(0.0);\n"
+        "let negative = to_f32(-0.0);\n"
+        "print negate(positive), negate(negative), negate(to_f32(3.25));\n"
+    )
+    assert (ec, out, err) == (0, ["-0.000000 0.000000 -3.250000"], "")
+
+
 # --- enums: variant inference, equality, printing ---
 
 def test_enum_print_and_compare():

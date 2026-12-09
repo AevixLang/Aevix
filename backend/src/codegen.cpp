@@ -2713,7 +2713,7 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
         auto val = generate_expr(neg->value);
         if (!val) return nullptr;
         require_numeric(val, "unary -");
-        if (val->getType()->isDoubleTy()) return builder->CreateFNeg(val, "negtmp");
+        if (val->getType()->isFloatingPointTy()) return builder->CreateFNeg(val, "negtmp");
         return builder->CreateNeg(val, "negtmp");
     }
     if (auto cmp = std::dynamic_pointer_cast<CmpOp>(expr)) {

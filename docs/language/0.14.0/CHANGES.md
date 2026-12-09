@@ -30,6 +30,7 @@ that the draft has shipped. Baseline: release tag `v0.13.0`.
 | `std:io`: `read_all()` | A blank line could be mistaken for EOF; a missing final newline could be synthesized. | Reads remaining stdin bytes exactly through EOF, including blank lines, CRLF and an unterminated final line. Returns empty on failure and closes the stream handle, not the process's stdin descriptor. |
 | `std:io`: `read_file(path)` | Convenience wrapper used the seek-based `read(path)`; a POSIX named pipe could return empty despite having data. | Uses the file stream API to read exact bytes through EOF, and releases the handle. Failure still returns an empty string. A pipe may block until its producer closes; raw `read(path)` is unchanged. |
 | `gcd(a,b)`, `lcm(a,b)` | Some negative and extreme inputs yielded incorrect signs; `lcm(0,0)` divided by zero. | Results are nonnegative if representable as `int`; otherwise the checked conversion fails. `gcd(0,0)=0`; `lcm` is zero when either operand is zero. |
+| Unary `-` on a computed `f32` | Some uses generated invalid LLVM IR and failed to compile. | Negates the `f32` value without widening it and flips the sign of zero. The type of unannotated negative float literals is unchanged. |
 | Invalid range spellings | `..<` was the supported half-open range. Other spellings failed with less useful diagnostics. | `..` and `..=` remain invalid and receive a diagnostic suggesting `..<`. This is not a grammar addition. |
 
 ## Compatibility and tooling
