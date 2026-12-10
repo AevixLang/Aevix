@@ -1,5 +1,7 @@
 # Statements and declarations
 
+**English** · [Русский](statements.ru.md)
+
 These syntax skeletons describe the native parser in the Aevix 0.14.0 draft, followed by constraints imposed during semantic checking or native code generation. See [expressions](expressions.md) for term syntax and [modules](modules.md) for entry files and imports.
 
 ## Blocks, bindings, and simple statements

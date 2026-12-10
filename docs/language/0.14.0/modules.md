@@ -1,5 +1,7 @@
 # Modules, projects, and source checks
 
+**English** · [Русский](modules.ru.md)
+
 This chapter covers the Aevix 0.14.0 draft frontend and CLI. Import resolution and project configuration are separate: an import resolves a source path or dependency name; a project manifest selects an entry point and can supply build information.
 
 ## Entry source and module syntax

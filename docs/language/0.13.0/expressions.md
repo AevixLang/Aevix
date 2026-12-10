@@ -1,5 +1,7 @@
 # Expressions
 
+**English** · [Русский](expressions.ru.md)
+
 Expression syntax below follows the parser shipped in Aevix 0.13.0. The parser's acceptance is not a promise that an operation is well typed or implemented by the backend. See [lexical structure](lexical.md) for literal spelling and [statements](statements.md) for assignments and statement-level control flow.
 
 ## Grammar and precedence
