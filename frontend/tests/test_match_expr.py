@@ -218,3 +218,63 @@ def test_case_value_type_mismatch_is_rejected():
     )
     assert rc != 0
     assert "mismatch" in err
+
+
+def test_match_epoch_assignment_checks_case_value_provenance():
+    rc, err = compile_only(
+        'let outer = "original";\n'
+        'epoch {\n'
+        '    let local = "temporary" + "!";\n'
+        '    outer = match (1) { case 1 => local, default => "constant" };\n'
+        '}\n'
+    )
+    assert rc != 0
+    assert "value assigned outside its epoch" in err
+
+
+def test_nested_match_epoch_assignment_checks_default_value_provenance():
+    rc, err = compile_only(
+        'let outer = "original";\n'
+        'epoch {\n'
+        '    outer = match (2) { case 1 => "constant", default =>\n'
+        '        match (3) { case 0 => "constant", default => "temporary" + "!" }\n'
+        '    };\n'
+        '}\n'
+    )
+    assert rc != 0
+    assert "value assigned outside its epoch" in err
+
+
+def test_match_epoch_return_keeps_existing_arena_restriction():
+    rc, err = compile_only(
+        'func choose(key: int): string {\n'
+        '    epoch {\n'
+        '        return match (key) { case 1 => "temporary" + "!", default => "constant" };\n'
+        '    }\n'
+        '}\n'
+    )
+    assert rc != 0
+    assert "cannot return arena-allocated value from epoch" in err
+
+
+def test_match_does_not_inherit_the_epoch_of_its_selector():
+    rc, err = compile_only(
+        'let outer = "original";\n'
+        'epoch {\n'
+        '    let local = "a" + "!";\n'
+        '    outer = match (local) { case "a!" => "yes", default => "no" };\n'
+        '}\n'
+        'print outer;\n'
+    )
+    assert rc == 0, err
+
+
+def test_match_scalar_arm_is_safe_to_return_from_epoch():
+    rc, err = compile_only(
+        'func choose(key: int): int {\n'
+        '    epoch {\n'
+        '        return match (key) { case 1 => 2, default => 3 };\n'
+        '    }\n'
+        '}\n'
+    )
+    assert rc == 0, err

@@ -120,6 +120,10 @@ struct MatchExprCase {
     std::shared_ptr<Expr> body;
 };
 
+struct Propagate : public Expr {
+    std::shared_ptr<Expr> operand;
+};
+
 struct MatchExpr : public Expr {
     std::shared_ptr<Expr> scrutinee;
     std::vector<MatchExprCase> cases;
@@ -228,6 +232,8 @@ struct StructDecl {
 struct EnumDecl {
     std::string name;
     std::vector<std::string> variants;   // in declaration order
+    // Empty entry means the variant is unit-like; order matches variants.
+    std::vector<std::string> payload_types;
 };
 
 struct Stmt {

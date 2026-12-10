@@ -1,10 +1,12 @@
 """Regression tests for portable binary package assembly."""
+import hashlib
 from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
 from tempfile import TemporaryDirectory
 
-from build_bundle import elf_dep, source_commit
+from build_bundle import digest as bundle_digest, elf_dep, source_commit
+from render_release import digest as launcher_digest
 
 
 class ElfDependencies(TestCase):
@@ -39,3 +41,14 @@ class SourceCommit(TestCase):
                 with self.assertRaisesRegex(ValueError, "does not match"):
                     source_commit(root, "e" * 40)
                 self.assertEqual(source_commit(root, None), "d" * 40)
+
+
+class ArchiveDigests(TestCase):
+    def test_hashes_empty_and_multichunk_files(self):
+        with TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "archive"
+            for data in (b"", bytes(range(256)) * 8193 + b"\x00last"):
+                archive.write_bytes(data)
+                expected = hashlib.sha256(data).hexdigest()
+                self.assertEqual(bundle_digest(archive), expected)
+                self.assertEqual(launcher_digest(archive), expected)

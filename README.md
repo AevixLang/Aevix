@@ -79,7 +79,7 @@ aevix/
 ## Compiler Pipeline
 
 ```text
-main.aev ──► [frontend: C++] ──► ast.json (schema v7)
+main.aev ──► [frontend: C++] ──► ast.json (schema v9)
      ──► [sema: C++] ──► static analysis (types, scopes, epoch safety)
      ──► [backend: C++ + LLVM] ──► output.ll (LLVM IR)
      ──► [opt -O2] ──► output.opt.ll (optimized IR, consumes `hot` metadata)
@@ -89,7 +89,7 @@ main.aev ──► [frontend: C++] ──► ast.json (schema v7)
 
 ## Install and build with Aevix
 
-- [Install Aevix in one command](docs/install.md) on macOS ARM64 or Ubuntu x86-64. [Distribution details](docs/distribution.md) cover builder requirements.
+- [Install Aevix on macOS ARM64 or Ubuntu x86-64](docs/install.md). [Distribution details](docs/distribution.md) cover builder requirements.
 - [Project commands](docs/project-cli.md) cover creating a project, choosing a build profile, and checking code.
 - [Locked and offline packages](docs/packages-locked.md) describe how to reproduce an installation without changing its lock.
 - [Aevix Join](examples/aevix-join/README.md) streams large TSV tables into an atomic output file.

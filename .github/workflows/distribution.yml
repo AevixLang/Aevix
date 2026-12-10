@@ -4,14 +4,36 @@ on:
   pull_request:
     branches: [dev, main]
   push:
-    branches: [dev, main]
+    branches: [dev, main, release/candidate]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      value: ${{ steps.version.outputs.value }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=0.15.0-ci
+          if [ "$GITHUB_REF_NAME" = release/candidate ]; then
+            version="$(sed -nE 's/^## \[([0-9]+\.[0-9]+\.[0-9]+)\] — [0-9-]+$/\1/p' CHANGELOG.md | sed -n '1p')"
+            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            python3 tools/check-changelog.py --version "$version"
+            test -f "docs/language/$version/README.md"
+          fi
+          printf 'value=%s\n' "$version" >> "$GITHUB_OUTPUT"
+
   package:
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -24,7 +46,7 @@ jobs:
     timeout-minutes: 35
     env:
       TARGET: ${{ matrix.target }}
-      VERSION: 0.10.0-ci
+      VERSION: ${{ needs.version.outputs.value }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -67,6 +89,7 @@ jobs:
           test "$("$LLVM_PREFIX/bin/llvm-config" --version | cut -d. -f1)" = 23
           if [ "$RUNNER_OS" = macOS ]; then
             export PATH="$PATH:$LLVM_PREFIX/bin"
+            json_header="$(brew --prefix nlohmann-json)/include/nlohmann/json.hpp"
             license=(
               "LLVM.txt=$LLVM_PREFIX/LICENSE.TXT"
               "Z3.txt=$(brew --prefix z3)/LICENSE.txt"
@@ -75,6 +98,7 @@ jobs:
             )
           else
             export PATH="$LLVM_PREFIX/bin:$PATH"
+            json_header=/usr/include/nlohmann/json.hpp
             license=(
               "LLVM.txt=/usr/share/doc/llvm-23/copyright"
               "Clang.txt=/usr/share/doc/clang-23/copyright"
@@ -86,13 +110,23 @@ jobs:
           export CMAKE_BUILD_PARALLEL_LEVEL=3
           BUILD_DIR="$RUNNER_TEMP/aevix-native-dist"
           mkdir -p "$BUILD_DIR"
+          lock_args=(--llvm-bin "$LLVM_PREFIX/bin" --nlohmann-header "$json_header")
+          toolchain_lock="$BUILD_DIR/aevix-toolchain-$TARGET.lock.json"
+          python3 tools/distribution/toolchain_lock.py "${lock_args[@]}" --capture "$toolchain_lock"
           python3 -m unittest discover -s tools/distribution -p "test_*.py"
           tools/check-compiler.sh "$RUNNER_TEMP/compiler"
+          if [ "$GITHUB_REF_NAME" = release/candidate ]; then
+            python3 tools/check-language-reference.py --compiler ./aevix --edition "$VERSION"
+          fi
           args=()
           for notice in "${license[@]}"; do args+=(--license "$notice"); done
           python3 tools/distribution/build_bundle.py --llvm-prefix "$LLVM_PREFIX" --version "$VERSION" \
             --output "$BUILD_DIR/aevix-$VERSION-$TARGET.tar.gz" "${args[@]}"
           (cd tools && go build -trimpath -o "$BUILD_DIR/aevix-install-$TARGET" ./cmd/aevix-install)
+          sha=$(cut -d ' ' -f1 "$BUILD_DIR/aevix-$VERSION-$TARGET.tar.gz.sha256")
+          go run tools/distribution/test_release_signature.go "$TARGET" "$VERSION" "$sha" \
+            > "$BUILD_DIR/ci-disposable-signature.txt"
+          python3 tools/distribution/toolchain_lock.py "${lock_args[@]}" --verify "$toolchain_lock"
       - name: Upload candidate package
         uses: actions/upload-artifact@v6
         with:
@@ -102,7 +136,7 @@ jobs:
           if-no-files-found: error
 
   install:
-    needs: package
+    needs: [version, package]
     strategy:
       fail-fast: false
       matrix:
@@ -115,7 +149,7 @@ jobs:
     timeout-minutes: 15
     env:
       TARGET: ${{ matrix.target }}
-      VERSION: 0.10.0-ci
+      VERSION: ${{ needs.version.outputs.value }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -125,6 +159,7 @@ jobs:
             examples/acceptance/test_report.py
             examples/aevix-report/
             examples/report-format/
+            examples/aevix-backup/
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v7
         with:
@@ -138,5 +173,7 @@ jobs:
           bundle="$BUILD_DIR/aevix-$VERSION-$TARGET.tar.gz"
           installer="$BUILD_DIR/aevix-install-$TARGET"
           sha=$(cut -d ' ' -f1 "$bundle.sha256")
+          read -r AEVIX_SMOKE_PUBLIC_KEY AEVIX_SMOKE_SIGNATURE < "$BUILD_DIR/ci-disposable-signature.txt"
+          export AEVIX_SMOKE_PUBLIC_KEY AEVIX_SMOKE_SIGNATURE
           chmod +x "$installer"
           sh tools/distribution/check_installed.sh "$installer" "$bundle" "$sha" "$VERSION" "$GITHUB_WORKSPACE"

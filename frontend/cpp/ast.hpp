@@ -75,6 +75,7 @@ struct StructLiteral {
 
 struct UnaryMinus { ExprPtr operand; };
 struct LogicalNot { ExprPtr operand; };
+struct Propagate { ExprPtr operand; };
 
 struct Add { ExprPtr left, right; };
 struct Sub { ExprPtr left, right; };
@@ -107,7 +108,7 @@ using ExprVariant = std::variant<
     UnaryMinus, LogicalNot,
     Add, Sub, Mul, Div, Mod,
     CmpOp, And, Or,
-    MatchExpr
+    MatchExpr, Propagate
 >;
 
 struct Expr {
@@ -203,9 +204,14 @@ struct StructField {
     std::string var_type;
 };
 
+struct EnumVariant {
+    std::string name;
+    std::optional<std::string> payload;
+};
+
 struct EnumDecl {
     std::string name;
-    std::vector<std::string> variants;
+    std::vector<EnumVariant> variants;
 };
 
 struct Defer { ExprPtr call; };

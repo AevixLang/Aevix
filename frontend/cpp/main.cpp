@@ -61,6 +61,7 @@ int main(int argc, char** argv) {
             resolver.stdlib_dir_ = find_stdlib(argv[0]);
             prog = resolver.load(src_path);
         }
+        aevix::materialize_builtin_sums(prog);
         std::string json = aevix::JsonWriter::to_json(prog);
 
         std::ofstream out(out_path);

@@ -13,6 +13,7 @@ import (
 )
 
 const moduleAlias = "family_native"
+const nativeASTSchema = 9
 
 type nativeField struct {
 	Name  string `json:"name"`
@@ -45,8 +46,8 @@ func readNativeAST(frontend, module, astFile string) ([]nativeDeclaration, error
 		Version int                 `json:"schemaVersion"`
 		Body    []nativeDeclaration `json:"body"`
 	}
-	if err := json.Unmarshal(data, &ast); err != nil || ast.Version != 7 {
-		return nil, issue("E_TOOLCHAIN", module, "", "expected a native frontend emitting AST schema 7")
+	if err := json.Unmarshal(data, &ast); err != nil || ast.Version != nativeASTSchema {
+		return nil, issue("E_TOOLCHAIN", module, "", fmt.Sprintf("expected a native frontend emitting AST schema %d", nativeASTSchema))
 	}
 	return ast.Body, nil
 }

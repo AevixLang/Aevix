@@ -172,6 +172,22 @@ private:
     std::map<std::string, std::vector<std::string>> enum_variants_;
     std::map<std::string, int> enum_variant_indices_; // "Color.red" -> 0
 
+    struct PayloadLayout {
+        llvm::StructType* ir = nullptr;
+        std::vector<std::string> types;
+        std::vector<unsigned> slots;
+    };
+    std::map<std::string, PayloadLayout> payload_layouts_;
+    std::set<std::string> plain_payload_records_;
+    std::pair<int, std::string> payload_pattern(const std::string& nominal,
+                                                const std::shared_ptr<Expr>& pattern);
+    llvm::Value* payload_value(const std::string& nominal, int tag,
+                               const std::shared_ptr<Expr>& initializer);
+    void payload_bind(const PayloadLayout& layout, int tag, llvm::Value* value,
+                      const std::string& name);
+    llvm::Value* generate_payload_match(const std::string& nominal, llvm::Value* scr,
+                                        const Match* statement, const MatchExpr* expression);
+
     // Source position of the current expression/statement, used by error().
     int current_line = 0;
     int current_col = 0;

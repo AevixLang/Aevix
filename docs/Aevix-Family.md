@@ -44,7 +44,7 @@ has no string, `ref`, array, slice, pointer or arena type. The native module
 retains the full Aevix language in its implementation. Run only trusted native
 modules because the command compiles and executes them.
 
-The frontend compares declarations in native AST schema 7 before execution.
+The frontend compares declarations in native AST schema 9 before execution.
 Generated variable types and literals go through normal Aevix semantic
 analysis. Interface or call version errors have code `E_VERSION`, shape and
 value mismatches use `E_CONTRACT` or `E_TYPE`, and native signature mismatches
