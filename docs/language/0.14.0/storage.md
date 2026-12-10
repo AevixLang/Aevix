@@ -1,5 +1,7 @@
 # Storage, copying and lifetimes
 
+**English** · [Русский](storage.ru.md)
+
 This chapter describes **Aevix 0.14.0 (unreleased)**. Keep the **language rule** (what values and aliases do) distinct from the **LLVM implementation** (how one build lays out native data). Read [types and values](types.md) for type syntax.
 
 ## Ownership in everyday code

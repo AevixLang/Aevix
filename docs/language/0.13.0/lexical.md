@@ -1,5 +1,7 @@
 # Lexical structure
 
+**English** · [Русский](lexical.ru.md)
+
 This chapter describes the native frontend shipped in Aevix 0.13.0. It distinguishes tokens the lexer recognizes from constructs accepted by the parser and semantic checker. See [expressions](expressions.md), [statements](statements.md), and [modules](modules.md) for the larger syntax.
 
 ## Source files, positions, and whitespace

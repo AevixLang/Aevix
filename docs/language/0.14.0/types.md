@@ -1,5 +1,7 @@
 # Types and values
 
+**English** · [Русский](types.ru.md)
+
 This chapter describes **Aevix 0.14.0 (unreleased)**. See the [syntax chapter](../../../Syntax.md#1-type-system), [explicit conversion contract](../../../docs/fixed-width-conversions.md), and [storage and lifetime](storage.md).
 
 ## Scalar types
