@@ -20,7 +20,9 @@ that the draft has shipped. Baseline: release tag `v0.13.0`.
   from redirected stdout, reports the current viewport without consuming
   stdin, and supports checked ANSI cursor and true-color commands.
   Redirected output gets no escape bytes. See [the output contract](TERMINAL.md).
-  Key input and scoped terminal mode are not part of this change.
+- **Terminal input:** `std:terminal` adds explicitly opened, bounded local
+  keyboard sessions without Enter. Input ownership, key codes, timeouts,
+  and restoration are described in [the keyboard contract](TERMINAL.md#local-keyboard-sessions).
 
 - **Unicode encoding:** The `std:utf8` module's `utf8_encode(scalar)` returns
   `Utf8Encoding {ok, text}`. Valid Unicode scalar values produce the shortest

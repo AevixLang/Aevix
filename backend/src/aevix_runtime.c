@@ -25,6 +25,10 @@
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/ioctl.h>
+#include <poll.h>
+#include <signal.h>
+#include <termios.h>
+#include <time.h>
 #include <unistd.h>
 #endif
 
@@ -239,9 +243,28 @@ int32_t __aevix_write_file(const uint8_t* path, const uint8_t* data, int32_t len
     return w == (size_t)len ? 1 : 0;
 }
 
+/* Stdio may buffer unread bytes even after a handle closes. A process that
+ * has borrowed it does not switch back to direct fd reads. */
+static int aevix_stdin_line_used;
+#include "aevix_terminal_input.inc"
+
+static int aevix_terminal_keys_owns_input(void) {
+#if defined(_WIN32)
+    return 0;
+#else
+    return aevix_raw_active != 0;
+#endif
+}
+
 /* Reads one line from stdin (without the trailing newline) into the arena.
  * On EOF returns NULL/0, i.e. the caller sees "". */
 void __aevix_read_line(uint8_t** out_ptr, int32_t* out_len) {
+    if (aevix_terminal_keys_owns_input()) {
+        *out_ptr = NULL;
+        *out_len = 0;
+        return;
+    }
+    aevix_stdin_line_used = 1;
     char* line = NULL;
     size_t cap = 0;
     ssize_t n = getline(&line, &cap, stdin);
@@ -339,6 +362,7 @@ int32_t __aevix_file_create(const uint8_t* path, int32_t len) {
 
 /* Borrow stdio's buffered stream so bytes buffered by input() are not lost. */
 int32_t __aevix_file_stdin(void) {
+    if (aevix_terminal_keys_owns_input()) return 0;
     size_t free_slot = FILE_SLOT_COUNT;
     for (size_t i = 0; i < FILE_SLOT_COUNT; ++i) {
         if (file_slots[i].file == stdin) return 0;
@@ -347,6 +371,7 @@ int32_t __aevix_file_stdin(void) {
     if (free_slot == FILE_SLOT_COUNT || next_file_handle > INT32_MAX) return 0;
     int32_t handle = (int32_t)next_file_handle++;
     file_slots[free_slot] = (struct aevix_file_stream){.file = stdin, .handle = handle, .status = FILE_OK, .mode = FILE_READ};
+    aevix_stdin_line_used = 1;
     return handle;
 }
 

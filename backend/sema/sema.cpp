@@ -310,6 +310,7 @@ private:
             {"file_status", "int"}, {"file_close", "bool"}, {"file_put", "bool"},
             {"file_stdin", "int"}, {"stdout_put", "bool"}, {"file_replace", "bool"},
             {"terminal_stdout_is_tty", "bool"}, {"terminal_stdout_size", "i64"},
+            {"terminal_keys_open", "int"}, {"terminal_keys_close", "bool"}, {"terminal_keys_read", "int"},
             {"file_atomic_open", "int"}, {"file_atomic_commit", "bool"},
             {"file_contents", "string"},
             {"file_open_checked", "int"}, {"file_chunk", "string"},
@@ -971,6 +972,19 @@ std::string Checker::check_call(Call* c) {
                 error(name + "() expects one argument", c->line, c->col);
             } else if (infer(c->args[0].get()) != "i64") {
                 error(name + "() duration must be i64", c->line, c->col);
+            }
+            return bi->second;
+        }
+        if (name == "terminal_keys_open" || name == "terminal_keys_close" || name == "terminal_keys_read") {
+            const size_t count = name == "terminal_keys_open" ? 0 : (name == "terminal_keys_close" ? 1 : 2);
+            if (c->args.size() != count) {
+                error(name + "() expects " + std::to_string(count) + " argument(s)", c->line, c->col);
+                return bi->second;
+            }
+            for (size_t i = 0; i < count; ++i) {
+                auto ty = infer(c->args[i].get());
+                if (ty != "int" && ty != "i32")
+                    error(name + "() requires int arguments", c->line, c->col);
             }
             return bi->second;
         }

@@ -14,13 +14,13 @@ This is the **0.14.0 draft** library. Builtins belong to the compiler/runtime an
 | `std:math` | Higher-level integer math, checked i64 arithmetic and constants | [math.aev](../../../stdlib/math.aev), [checked math contract](../../../docs/checked-math.md) |
 | `std:path` | Lexical POSIX path joining | [path.aev](../../../stdlib/path.aev), [filesystem contract](../../../docs/file-utilities.md) |
 | `std:time` | Monotonic time, checked durations and bounded blocking waits | [time.aev](../../../stdlib/time.aev), [contract](TIME.md) |
-| `std:terminal` | Output viewport, cursor and RGB helpers | [terminal.aev](../../../stdlib/terminal.aev), [contract](TERMINAL.md) |
+| `std:terminal` | Viewport, colors, cursor and scoped local input | [terminal.aev](../../../stdlib/terminal.aev), [contract](TERMINAL.md) |
 | `std:text` | Byte-oriented text helpers with ASCII case comparison | [text.aev](../../../stdlib/text.aev) |
 | `std:utf8` | UTF-8 scalar decoding, validation and encoding | [utf8.aev](../../../stdlib/utf8.aev), [UTF-8 contract](../../stdlib-utf8.md) |
 
 ## Console, arguments, files and paths
 
-- [`std:terminal` output viewport and screen controls](TERMINAL.md) ([Русский](TERMINAL.ru.md)).
+- [`std:terminal` screen controls and local keyboard input](TERMINAL.md) ([Русский](TERMINAL.ru.md)).
 - Builtins `argc()` and `arg(i)` exclude the executable name. Indices start at zero; out-of-range returns the empty string. `std:args.parse_args(names, takes_value)` returns `CliArguments` with `code`, `index`, `token`, `positional_count`, `positionals`, `option_values` and `seen`. It accepts at most 64 schema entries and 256 arguments; use only the first `positional_count` slots. Options use separate values; `--` ends option parsing. No short aliases or `--name=value`. Error codes 1–5 mean invalid schema, too many arguments, unknown option, duplicate option and missing value.
 - In `std:io`, `read_file(path)` and `read_all()` read exact bytes through EOF and release the stream handle. The former accepts a POSIX named pipe; the latter preserves blank lines, CRLF and a missing final newline on stdin. Empty input and failure both return an empty string. Use bounded stream APIs and explicit status codes when you need to distinguish results. `read_line()` wraps `input()`; `write_file` truncates and is not an atomic replacement.
 - `std:io.print_line(args)` prints strings space-separated with a newline; `print_lines(lines)` prints one string per line. Builtin `print` is a statement and accepts multiple comma-separated values. For byte-exact output without a newline, use `stdout_put`; for a diagnostic line, `stderr_line`.

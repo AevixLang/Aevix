@@ -53,3 +53,8 @@ func background_rgb(r: int, g: int, b: int): bool {
     if (!_terminal_rgb(r, g, b)) { return false; }
     return _terminal_csi(f"48;2;{r};{g};{b}m");
 }
+
+// Local key input session: single synchronous owner, before buffered stdin.
+func open_keys(): int { return terminal_keys_open(); }
+func read_key(handle: int, timeout_ms: int): int { return terminal_keys_read(handle, timeout_ms); }
+func close_keys(handle: int): bool { return terminal_keys_close(handle); }

@@ -240,7 +240,7 @@ func path_join(base: string, right: string) : string
 
 ## `std:terminal` (draft addition)
 
-[Module source](../../../stdlib/terminal.aev) · [Output contract](TERMINAL.md)
+[Module source](../../../stdlib/terminal.aev) · [Terminal contract](TERMINAL.md) · [Русский](TERMINAL.ru.md)
 
 Declared type: `Viewport`.
 
@@ -254,6 +254,9 @@ func show_cursor() : bool
 func reset_style() : bool
 func foreground_rgb(r: int, g: int, b: int) : bool
 func background_rgb(r: int, g: int, b: int) : bool
+func open_keys() : int
+func read_key(handle: int, timeout_ms: int) : int
+func close_keys(handle: int) : bool
 ```
 
 ## `std:text`
