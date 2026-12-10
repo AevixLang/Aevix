@@ -1195,6 +1195,7 @@ std::string CodeGenerator::expr_type_name(const std::shared_ptr<Expr>& e) {
         static const std::map<std::string, std::string> builtin_returns = {
             {"time_monotonic_ns", "i64"}, {"time_sleep_ns", "int"},
             {"task_pair_i64", "int"},
+            {"task_pool_open", "int"}, {"task_submit_i64", "int"}, {"task_cancel", "int"}, {"task_take_i64", "int"}, {"task_pool_close", "int"},
             {"len", "int"}, {"argc", "int"}, {"arg", "string"}, {"read", "string"},
             {"arena_epoch_id", "i64"},
             {"file_open", "int"}, {"file_create", "int"}, {"file_next", "string"},
@@ -2613,6 +2614,50 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
                 return builder->CreateCall(fabs, {av}, "abs.f");
             }
             error("abs() requires an int or float");
+        }
+
+        if (auto signature=aevix_task_policy::pool_args(call->callee); !signature.empty()) {
+            using A = aevix_task_policy::PoolArg;
+            std::vector<size_t> refs;
+            for (size_t i=0;i<signature.size();++i)
+                if (signature[i]==A::word_ref) refs.push_back(i);
+            if(call->args.size()!=signature.size() || call->explicit_ref_args!=refs)
+                error(call->callee + " has invalid argument or explicit ref positions");
+            auto* ptr=llvm::PointerType::getUnqual(*context);
+            auto* i64=builder->getInt64Ty();
+            auto* i32=builder->getInt32Ty();
+            std::vector<llvm::Value*> args;
+            std::vector<llvm::Type*> types;
+            for(size_t i=0;i<signature.size();++i) {
+                llvm::Value* value=nullptr;
+                llvm::Type* type=nullptr;
+                const auto* var=dynamic_cast<const Variable*>(call->args[i].get());
+                if(signature[i]==A::worker) {
+                    if(!var || !scalar_task_functions_.count(var->name))
+                        error("ineligible "+call->callee+" worker");
+                    type=ptr;
+                    value=functions.at(var->name);
+                } else if(signature[i]==A::word_ref) {
+                    if(!var || expr_type_name(call->args[i])!="i64")
+                        error("task result requires i64 variable storage");
+                    llvm::Type* storage=nullptr;
+                    value=gen_ref_arg_ptr(call->args[i],storage);
+                    if(storage!=i64) error("task result requires i64 variable storage");
+                    type=ptr;
+                } else {
+                    type=signature[i]==A::int_value ? i32 : i64;
+                    const auto source=expr_type_name(call->args[i]);
+                    if(signature[i]==A::int_value ? (source!="int" && source!="i32") : source!="i64")
+                        error(call->callee+" argument storage does not match the scalar task signature");
+                    value=generate_expr(call->args[i]);
+                }
+                if(!value || value->getType()!=type) error("invalid scalar task storage");
+                args.push_back(value);
+                types.push_back(type);
+            }
+            auto intrinsic=module->getOrInsertFunction("__aevix_"+call->callee,
+                llvm::FunctionType::get(i32,types,false));
+            return builder->CreateCall(intrinsic,args);
         }
 
         if (call->callee == "task_pair_i64") {

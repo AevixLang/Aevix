@@ -308,6 +308,7 @@ private:
             {"write",  "bool"},
             {"input",  "string"},
             {"task_pair_i64", "int"},
+            {"task_pool_open", "int"}, {"task_submit_i64", "int"}, {"task_cancel", "int"}, {"task_take_i64", "int"}, {"task_pool_close", "int"},
             {"file_open", "int"}, {"file_create", "int"}, {"file_next", "string"},
             {"file_status", "int"}, {"file_close", "bool"}, {"file_put", "bool"},
             {"file_stdin", "int"}, {"stdout_put", "bool"}, {"file_replace", "bool"},
@@ -904,6 +905,34 @@ void Checker::check_struct_lit(StructLiteral* sl) {
 }
 
 std::string Checker::check_call(Call* c) {
+    if (auto signature=aevix_task_policy::pool_args(c->callee); !signature.empty()) {
+        using A = aevix_task_policy::PoolArg;
+        std::vector<size_t> refs;
+        for (size_t i=0;i<signature.size();++i)
+            if (signature[i]==A::word_ref) refs.push_back(i);
+        if(c->args.size()!=signature.size() || c->explicit_ref_args!=refs) {
+            error(c->callee + " has invalid argument or explicit ref positions", c->line, c->col);
+            return "int";
+        }
+        for (size_t i=0;i<signature.size();++i) {
+            const auto* arg=c->args[i].get();
+            const auto* name=dynamic_cast<const Variable*>(arg);
+            if (signature[i]==A::worker) {
+                const FuncDecl* worker=nullptr;
+                if(name) for(const auto& stmt:program_.body)
+                    if(stmt->kind==Stmt::Kind::FuncDecl && stmt->func_decl->name==name->name)
+                        worker=stmt->func_decl.get();
+                if(!worker || !aevix_task_policy::admits(*worker))
+                    error(c->callee+" worker must be an eligible local scalar i64(i64) function",arg->line,arg->col);
+            } else {
+                const auto type=infer(c->args[i].get());
+                if(signature[i]==A::int_value ? (type!="int" && type!="i32") :
+                    (type!="i64" || (signature[i]==A::word_ref && !name)))
+                    error(c->callee+" argument storage does not match the scalar task signature",arg->line,arg->col);
+            }
+        }
+        return "int";
+    }
     if (c->callee == "task_pair_i64") {
         if (c->args.size() != 5 || c->explicit_ref_args != std::vector<std::size_t>{3, 4}) {
             error("task_pair_i64 expects worker, two i64 inputs and two explicit ref outputs", c->line, c->col);

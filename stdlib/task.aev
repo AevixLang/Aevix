@@ -1,0 +1,6 @@
+// Checked scalar callbacks are supplied directly to task_submit_i64.
+func open(workers: int, capacity: int): int { return task_pool_open(workers, capacity); }
+func cancel(pool: int, job: int): int { return task_cancel(pool, job); }
+func take_i64(pool: int, job: int, result: ref i64): int { return task_take_i64(pool, job, ref result); }
+func close(pool: int): bool { return task_pool_close(pool) != 0; }
+func close_on_exit(pool: int) { task_pool_close(pool); }

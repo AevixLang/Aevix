@@ -9,6 +9,15 @@
 
 namespace aevix_task_policy {
 enum class Value { invalid, word, boolean };
+enum class PoolArg { int_value, word_value, worker, word_ref };
+inline std::vector<PoolArg> pool_args(const std::string& name) {
+    using A = PoolArg;
+    if (name == "task_pool_open" || name == "task_cancel") return {A::int_value,A::int_value};
+    if (name == "task_submit_i64") return {A::int_value,A::worker,A::word_value};
+    if (name == "task_take_i64") return {A::int_value,A::int_value,A::word_ref};
+    if (name == "task_pool_close") return {A::int_value};
+    return {};
+}
 struct Locals {
     std::map<std::string, Value> names;
     std::set<std::string> readonly;

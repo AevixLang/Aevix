@@ -48,7 +48,7 @@ bool reserved_native_symbol(std::string_view name) {
         "_start", "main", "printf", "strlen", "memcpy", "memmove", "memset", "memcmp",
         "aevix_assert", "aevix_rand",
         "time_monotonic_ns", "time_sleep_ns",
-        "task_pair_i64", "len", "argc", "arg", "read", "write", "input", "file_open", "file_create",
+        "task_pair_i64", "task_pool_open", "task_submit_i64", "task_cancel", "task_take_i64", "task_pool_close", "len", "argc", "arg", "read", "write", "input", "file_open", "file_create",
         "file_next", "file_status", "file_close", "file_put", "file_stdin", "stdout_put",
         "terminal_stdout_is_tty", "terminal_stdout_size",
         "terminal_keys_open", "terminal_keys_close", "terminal_keys_read",

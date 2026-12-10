@@ -8,6 +8,11 @@ that the draft has shipped. Baseline: release tag `v0.13.0`.
 
 ## New capabilities
 
+- **Bounded scalar CPU tasks:** use a checked pair of workers or an explicit
+  `std:task` executor, with copied inputs, bounded outstanding jobs, and
+  pending-only cancellation. These APIs do not promise arbitrary worker
+  code or async I/O. See [the task contract](TASK.md) ([Русский](TASK.ru.md)).
+
 - **Lexical POSIX paths:** `std:path` adds absolute-path testing, basename
   and parent extraction without opening files or resolving symlinks. See
   [the path contract](PATH.md) ([Русский](PATH.ru.md)).

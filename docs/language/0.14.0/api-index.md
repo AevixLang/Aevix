@@ -241,6 +241,22 @@ func path_basename(path: string) : string
 func path_parent(path: string) : string
 ```
 
+## `std:task` (draft addition)
+
+[Task contract](TASK.md) · [Русский](TASK.ru.md) · [Scalar pair](SCALAR-TASK-PAIR.md)
+
+```aev
+func open(workers: int, capacity: int) : int
+func cancel(pool: int, job: int) : int
+func take_i64(pool: int, job: int, result: ref i64) : int
+func close(pool: int) : bool
+func close_on_exit(pool: int)
+```
+
+Submission uses the compiler intrinsic `task_submit_i64(pool, worker, value)`
+to validate the named function. A direct, blocking two-worker call uses
+`task_pair_i64(worker, first, second, ref first_result, ref second_result)`.
+
 ## `std:terminal` (draft addition)
 
 [Module source](../../../stdlib/terminal.aev) · [Terminal contract](TERMINAL.md) · [Русский](TERMINAL.ru.md)
