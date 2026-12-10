@@ -273,6 +273,17 @@ func strip_suffix(s: string, suffix: string) : string
 func equals_ignore_case(a: string, b: string) : bool
 ```
 
+## `std:time` (draft addition)
+
+[Module source](../../../stdlib/time.aev) · [Time contract](TIME.md) · [Русский](TIME.ru.md)
+
+```aev
+func monotonic_ns() : i64
+func elapsed_ns(start: i64, finish: i64) : i64
+func sleep_ns(duration: i64) : int
+func sleep_ms(duration: int) : int
+```
+
 ## `std:utf8`
 
 [Module source](../../../stdlib/utf8.aev)

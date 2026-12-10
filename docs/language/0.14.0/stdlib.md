@@ -13,6 +13,7 @@ This is the **0.14.0 draft** library. Builtins belong to the compiler/runtime an
 | `std:json` | Syntax validation, typed spans, scalar readers/writers | [json.aev](../../../stdlib/json.aev), [JSON contract](../../../docs/stdlib-json.md) |
 | `std:math` | Higher-level integer math, checked i64 arithmetic and constants | [math.aev](../../../stdlib/math.aev), [checked math contract](../../../docs/checked-math.md) |
 | `std:path` | Lexical POSIX path joining | [path.aev](../../../stdlib/path.aev), [filesystem contract](../../../docs/file-utilities.md) |
+| `std:time` | Monotonic time, checked durations and bounded blocking waits | [time.aev](../../../stdlib/time.aev), [contract](TIME.md) |
 | `std:terminal` | Output viewport, cursor and RGB helpers | [terminal.aev](../../../stdlib/terminal.aev), [contract](TERMINAL.md) |
 | `std:text` | Byte-oriented text helpers with ASCII case comparison | [text.aev](../../../stdlib/text.aev) |
 | `std:utf8` | UTF-8 scalar decoding, validation and encoding | [utf8.aev](../../../stdlib/utf8.aev), [UTF-8 contract](../../stdlib-utf8.md) |

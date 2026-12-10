@@ -8,6 +8,10 @@ that the draft has shipped. Baseline: release tag `v0.13.0`.
 
 ## New capabilities
 
+- **Monotonic time:** `std:time` measures elapsed time and offers checked,
+  bounded blocking waits with explicit interruption. It is not a UTC clock
+  or an async timer. See [the time contract](TIME.md) ([Русский](TIME.ru.md)).
+
 - **Bounded reads:** `std:io.read_file_bounded` and `read_stdin_bounded`
   distinguish successful empty input from failure or an exceeded byte limit.
   See [file utilities](../../file-utilities.md). Existing helpers are unchanged.

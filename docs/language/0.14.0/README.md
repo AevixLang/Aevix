@@ -21,6 +21,8 @@ The separate change list is for readers upgrading from 0.13.0.
 11. [Byte-exact streaming from stdin](binary-streams.md) · [Русский](binary-streams.ru.md)
 12. [Arrays and slices at call boundaries](array-slice-calls.md) · [Русский](array-slice-calls.ru.md)
 
+13. [Monotonic time and blocking waits](TIME.md) · [Русский](TIME.ru.md)
+
 ## Runnable examples
 
 - [Control flow, record copying and references](examples/control_and_storage.aev)
