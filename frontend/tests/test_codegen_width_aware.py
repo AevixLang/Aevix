@@ -280,6 +280,16 @@ def test_implicit_int_const_wraps_into_i8_with_no_width_error():
     assert out == [","]
 
 
+def test_backend_narrow_literals_truncate_with_llvm_assertions():
+    ec, out, err = run_and_capture(
+        "let positive: i8 = 300;\n"
+        "let negative: i8 = -300;\n"
+        "let wide: u16 = 65537;\n"
+        "print to_i32(positive), to_i32(negative), to_i32(wide);\n"
+    )
+    assert (ec, out, err) == (0, ["44 -44 1"], "")
+
+
 def test_implicit_int_var_narrowing_rejected():
     # Narrowing an i32 VARIABLE to i8 is not implicit — it requires to_ .
     ec, err = compile_only("let x: int = 300;\nlet b: i8 = x;\n")

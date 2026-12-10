@@ -1386,8 +1386,10 @@ llvm::Value* CodeGenerator::coerce_expr_to(const std::shared_ptr<Expr>& e, const
 
     if (auto n = std::dynamic_pointer_cast<Number>(e)) {
         if (is_int_type_name(dest)) {
-            return llvm::ConstantInt::get(llvm_type_from_name(dest),
-                llvm::APInt(type_width_bits(dest), n->value));
+            // The context has already selected the target width. Make its
+            // modulo behavior explicit even when LLVM assertions are enabled.
+            auto bits = llvm::APInt(64, n->value).zextOrTrunc(type_width_bits(dest));
+            return llvm::ConstantInt::get(llvm_type_from_name(dest), bits);
         }
         if (is_float_type_name(dest)) {
             return llvm::ConstantFP::get(llvm_type_from_name(dest), (double)n->value);
@@ -1401,7 +1403,7 @@ llvm::Value* CodeGenerator::coerce_expr_to(const std::shared_ptr<Expr>& e, const
     if (auto neg = std::dynamic_pointer_cast<Neg>(e)) {
         if (auto inner = std::dynamic_pointer_cast<Number>(neg->value)) {
             if (is_int_type_name(dest)) {
-                llvm::APInt w(type_width_bits(dest), inner->value);
+                auto w = llvm::APInt(64, inner->value).zextOrTrunc(type_width_bits(dest));
                 w = -w;
                 return llvm::ConstantInt::get(llvm_type_from_name(dest), w);
             }
