@@ -178,6 +178,7 @@ private:
         std::vector<unsigned> slots;
     };
     std::map<std::string, PayloadLayout> payload_layouts_;
+    std::set<std::string> plain_payload_records_;
     std::pair<int, std::string> payload_pattern(const std::string& nominal,
                                                 const std::shared_ptr<Expr>& pattern);
     llvm::Value* payload_value(const std::string& nominal, int tag,

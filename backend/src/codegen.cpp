@@ -873,7 +873,7 @@ void CodeGenerator::register_enum(const EnumDecl& ed) {
                 const bool primitive = is_numeric_type_name(base) || base == "bool" || base == "string";
                 const bool primitive_shape = type == base || type == base + "[]";
                 const bool unit_enum = type != ed.name && is_enum(type) && !payload_layouts_.count(type);
-                if (!(primitive && primitive_shape) && !unit_enum)
+                if (!(primitive && primitive_shape) && !unit_enum && !plain_payload_records_.count(type))
                     error("Unsupported enum payload type " + type);
                 auto* ir = llvm_type_from_name(type);
                 fields.push_back(ir);
@@ -4579,18 +4579,32 @@ void CodeGenerator::finalize() {
 
 void CodeGenerator::generate_program(const Program& program,
                                      const aevix::NativeSignatures& native) {
-    // A tagged enum can contain a unit enum, and a struct can contain either.
-    // Register the three kinds in order rather than relying on source order.
+    // Build layouts in dependency order: unit enums, records with only
+    // scalar and unit-enum fields, tagged enums, then other records.
     auto tagged_enum = [](const EnumDecl& decl) {
         return std::any_of(decl.payload_types.begin(), decl.payload_types.end(),
                            [](const auto& type) { return !type.empty(); });
     };
-    for (const bool tagged : {false, true}) {
-        for (const auto& stmt : program.body) {
-            if (stmt->kind == Stmt::Kind::EnumDecl && stmt->enum_decl &&
-                tagged_enum(*stmt->enum_decl) == tagged)
-                register_enum(*stmt->enum_decl);
+    for (const auto& stmt : program.body) {
+        if (stmt->kind == Stmt::Kind::EnumDecl && stmt->enum_decl && !tagged_enum(*stmt->enum_decl))
+            register_enum(*stmt->enum_decl);
+    }
+    for (const auto& stmt : program.body) {
+        if (stmt->kind != Stmt::Kind::StructDecl || !stmt->struct_decl) continue;
+        const auto& structure = *stmt->struct_decl;
+        const auto eligible = [this](const auto& field) {
+            const auto& type = field.var_type;
+            return type == base_type_of(type) &&
+                   (is_numeric_type_name(type) || type == "bool" || type == "string" || is_enum(type));
+        };
+        if (std::all_of(structure.fields.begin(), structure.fields.end(), eligible)) {
+            register_struct(structure);
+            plain_payload_records_.insert(structure.name);
         }
+    }
+    for (const auto& stmt : program.body) {
+        if (stmt->kind == Stmt::Kind::EnumDecl && stmt->enum_decl && tagged_enum(*stmt->enum_decl))
+            register_enum(*stmt->enum_decl);
     }
     for (const auto& stmt : program.body) {
         if (stmt->kind == Stmt::Kind::StructDecl && stmt->struct_decl) register_struct(*stmt->struct_decl);

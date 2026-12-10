@@ -324,13 +324,24 @@ private:
         return t == "bool" || t == "string" || is_numeric(t);
     }
 
+    bool is_plain_payload_record(const std::string& t) {
+        const auto record = structs_.find(t);
+        if (record == structs_.end()) return false;
+        for (const auto& field : record->second.fields) {
+            const auto& type = field.var_type;
+            if (!is_primitive(type) && !(enums_.count(type) && !payload_enums_.count(type)))
+                return false;
+        }
+        return true;
+    }
+
     // True when the type references arena-allocated memory (slices, arrays,
     // strings, or structs containing such fields). Register-only types
     // (int, float, bool, enum) are safe to return from epochs.
     bool is_arena_linked_type(const std::string& t) {
         if (auto tagged = payload_enums_.find(t); tagged != payload_enums_.end()) {
             for (const auto& variant : tagged->second)
-                if (variant.second == "string" || is_slice(variant.second)) return true;
+                if (!variant.second.empty() && is_arena_linked_type(variant.second)) return true;
             return false;
         }
         if (is_slice(t) || t == "string") return true;
@@ -1870,8 +1881,9 @@ bool Checker::run() {
         }
     }
     // Validate after collecting all enum declarations so nominal error kinds
-    // are independent of source/module order. Nested tagged values and
-    // recursive by-value layouts are not part of this first contract.
+    // are independent of source/module order. Records are allowed only
+    // when all their fields are primitive or unit enum values; nested
+    // sums and recursive by-value layouts remain outside this contract.
     for (size_t i = 0; i < program_.body.size(); ++i) {
         const auto& stmt = *program_.body[i];
         if (stmt.kind != Stmt::Kind::EnumDecl || !stmt.enum_decl) continue;
@@ -1879,7 +1891,8 @@ bool Checker::run() {
         for (const auto& payload : stmt.enum_decl->payload_types) {
             if (payload.empty() || is_primitive(payload) ||
                 (is_slice(payload) && is_primitive(element_type(payload))) ||
-                (enums_.count(payload) && !payload_enums_.count(payload)))
+                (enums_.count(payload) && !payload_enums_.count(payload)) ||
+                is_plain_payload_record(payload))
                 continue;
             error("unsupported enum payload type", stmt.line, stmt.col);
         }
