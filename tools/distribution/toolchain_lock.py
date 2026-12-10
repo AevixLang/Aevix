@@ -125,7 +125,7 @@ def main():
     args = parser.parse_args()
     try:
         for name in ("go", "cmake", "cc", "cxx"):
-            setattr(args, name, getattr(args, name) or found(name))
+            setattr(args, name, getattr(args, name) or found("c++" if name == "cxx" else name))
         actual = capture(args)
         if args.capture:
             with args.capture.open("x", encoding="utf-8") as lockfile:
