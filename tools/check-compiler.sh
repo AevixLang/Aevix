@@ -45,6 +45,8 @@ python3 examples/acceptance/test_report.py --aevix ./aevix --aevix-pm ./aevix-pm
 
 python3 examples/acceptance/test_catalog.py --aevix ./aevix --aevix-pm ./aevix-pm --stress | tee "$report_dir/catalog-project.log"
 
+python3 examples/aevix-backup/test_backup.py --aevix ./aevix | tee "$report_dir/backup-project.log"
+
 ./aevix selftest -q frontend/tests --junitxml="$report_dir/selftest.xml"
 python3 - "$report_dir/selftest.xml" <<'PY'
 import sys

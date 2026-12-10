@@ -1,0 +1,160 @@
+// A bounded, byte-exact, single-file snapshot example. Snapshot version 1.
+import "std:io" as io;
+
+enum Failure { Input, Output, Commit, Read, Write, Limit, Format, Checksum, Changed }
+
+struct Digest {
+    length: i64,
+    checksum: i64
+}
+
+func label(problem: Failure): string {
+    return match(problem) {
+        case Failure.Input => "cannot open input",
+        case Failure.Output => "cannot stage output",
+        case Failure.Commit => "cannot publish staged output",
+        case Failure.Read => "input read or close failed",
+        case Failure.Write => "staged write failed",
+        case Failure.Limit => "input exceeds 512 MiB",
+        case Failure.Format => "bad snapshot header",
+        case Failure.Checksum => "snapshot length or checksum mismatch",
+        case Failure.Changed => "input changed between reading and copying"
+    };
+}
+
+func same(a:Digest, b:Digest):bool {
+    return a.length == b.length && a.checksum == b.checksum;
+}
+
+func write_header(output:int, digest:Digest):bool {
+    return file_put(output, "AEVIX-BACKUP-1\n" + to_str(digest.length) + "\n" +
+                    to_str(digest.checksum) + "\n");
+}
+
+func bounded_decimal(text:string, max_value:i64):Option<i64> {
+    let n = len(text);
+    if (n == 0 || n > 10 || (n > 1 && byte_at(text, 0) == 48)) { return Option<i64>.None; }
+    let value:i64 = 0;
+    for (let i=0; i<n; i+=1) {
+        let digit=byte_at(text,i)-48;
+        if (digit < 0 || digit > 9) { return Option<i64>.None; }
+        value = value * 10 + to_i64(digit);
+        if (value > max_value) { return Option<i64>.None; }
+    }
+    return Option<i64>.Some(value);
+}
+
+func read_header(input:int):Result<Digest,Failure> {
+    let magic=file_next(input,16);
+    if (file_status(input) != 0 || magic != "AEVIX-BACKUP-1") { return Result<Digest,Failure>.Err(Failure.Format); }
+    let length=file_next(input,10);
+    if (file_status(input) != 0) { return Result<Digest,Failure>.Err(Failure.Format); }
+    let checksum=file_next(input,10);
+    if (file_status(input) != 0) { return Result<Digest,Failure>.Err(Failure.Format); }
+    let bytes=match(bounded_decimal(length,to_i64(536870912))) {
+        case Option.Some(n)=>n, case Option.None=>to_i64(-1)
+    };
+    let checksum_max:i64=4294967295;
+    let code=match(bounded_decimal(checksum,checksum_max)) {
+        case Option.Some(n)=>n, case Option.None=>to_i64(-1)
+    };
+    if (bytes < 0 || code < 0) { return Result<Digest,Failure>.Err(Failure.Format); }
+    return Result<Digest,Failure>.Ok(Digest {bytes, code});
+}
+
+func pump(input:int, output:int):Result<Digest,Failure> {
+    let count:i64=0;
+    let a=1;
+    let b=0;
+    let done=false;
+    while (!done) {
+        epoch {
+            match(io.read_chunk_result(input,32768)) {
+                case io.ReadOutcome.Data(bytes): {
+                    let n=len(bytes);
+                    count += to_i64(n);
+                    if (count > to_i64(536870912)) { return Result<Digest,Failure>.Err(Failure.Limit); }
+                    if (output > 0 && !file_put(output,bytes)) {
+                        return Result<Digest,Failure>.Err(Failure.Write);
+                    }
+                    // Adler-32 is for accidental corruption, not authenticity.
+                    for (let i=0; i<n; i+=1) {
+                        a=(a+byte_at(bytes,i))%65521;
+                        b=(b+a)%65521;
+                    }
+                }
+                case io.ReadOutcome.End: {done=true;}
+                case io.ReadOutcome.Failed(_): {return Result<Digest,Failure>.Err(Failure.Read);}
+            }
+        }
+    }
+    return Result<Digest,Failure>.Ok(Digest {count,to_i64(b)*65536+to_i64(a)});
+}
+
+func digest_file(path:string):Result<Digest,Failure> {
+    let handle=file_open_checked(path);
+    if (handle <= 0) {return Result<Digest,Failure>.Err(Failure.Input);}
+    let result=pump(handle,0);
+    if (!file_close(handle)) {return Result<Digest,Failure>.Err(Failure.Read);}
+    return result;
+}
+
+func copy_file(source:string, target:string):Result<Digest,Failure> {
+    let original=digest_file(source)?;
+    let input=file_open_checked(source);
+    if (input <= 0) {return Result<Digest,Failure>.Err(Failure.Input);}
+    defer file_close(input);
+    let output=file_atomic_open(target);
+    if (output <= 0) {return Result<Digest,Failure>.Err(Failure.Output);}
+    // Until commit this closes and unlinks the staged file on every return.
+    defer file_close(output);
+    if (!write_header(output,original)) {return Result<Digest,Failure>.Err(Failure.Write);}
+    let copied=pump(input,output)?;
+    if (!same(original,copied)) {return Result<Digest,Failure>.Err(Failure.Changed);}
+    if (!file_atomic_commit(output)) {return Result<Digest,Failure>.Err(Failure.Commit);}
+    return Result<Digest,Failure>.Ok(copied);
+}
+
+func restore_or_check(snapshot:string, target:string, restore:bool):Result<Digest,Failure> {
+    let input=file_open_checked(snapshot);
+    if (input <= 0) {return Result<Digest,Failure>.Err(Failure.Input);}
+    defer file_close(input);
+    let expected=read_header(input)?;
+    if (!restore) {
+        let observed=pump(input,0)?;
+        if (!same(expected,observed)) {return Result<Digest,Failure>.Err(Failure.Checksum);}
+        return Result<Digest,Failure>.Ok(observed);
+    }
+    let output=file_atomic_open(target);
+    if (output <= 0) {return Result<Digest,Failure>.Err(Failure.Output);}
+    defer file_close(output);
+    let observed=pump(input,output)?;
+    if (!same(expected,observed)) {return Result<Digest,Failure>.Err(Failure.Checksum);}
+    if (!file_atomic_commit(output)) {return Result<Digest,Failure>.Err(Failure.Commit);}
+    return Result<Digest,Failure>.Ok(observed);
+}
+
+func show(result:Result<Digest,Failure>) {
+    match(result) {
+        case Result.Ok(digest): {print digest.length, digest.checksum;}
+        case Result.Err(problem): {stderr_line(label(problem));exit(1);}
+    }
+}
+
+func usage() {
+    stderr_line("usage: backup dry-run SOURCE | copy SOURCE SNAPSHOT | check SNAPSHOT | restore SNAPSHOT TARGET");
+    exit(2);
+}
+
+let command=arg(0);
+if (command == "dry-run" && argc() == 2) {
+    show(digest_file(arg(1)));
+} else if (command == "copy" && argc() == 3 && arg(1) != arg(2)) {
+    show(copy_file(arg(1),arg(2)));
+} else if (command == "check" && argc() == 2) {
+    show(restore_or_check(arg(1),"",false));
+} else if (command == "restore" && argc() == 3 && arg(1) != arg(2)) {
+    show(restore_or_check(arg(1),arg(2),true));
+} else {
+    usage();
+}
