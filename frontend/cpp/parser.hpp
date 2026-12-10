@@ -1,6 +1,7 @@
 #pragma once
 #include "ast.hpp"
 #include "lexer.hpp"
+#include "builtin_sum.hpp"
 #include <functional>
 #include <utility>
 
@@ -75,12 +76,50 @@ private:
 
     // ---- Type parsing ----
 
-    std::string parse_type_name() {
+    std::string parse_sum_type(const std::string& kind) {
+        expect(TokType::LT, "expected '<'");
+        BuiltinSum sum{kind, {parse_type_name(false)}};
+        if (kind == "Result") {
+            expect(TokType::COMMA, "Result takes two type arguments: Result<T,E>");
+            sum.arguments.push_back(parse_type_name(false));
+        }
+        expect(TokType::GT, "expected '>' after type arguments");
+        return sum.spelling();
+    }
+
+    bool looks_like_sum_variant() const {
+        if (tokens[pos].type != TokType::LT) return false;
+        // A constructor or pattern needs the dot immediately after the type
+        // arguments. Without it, '<' remains the ordinary comparison token.
+        for (std::size_t i = pos + 1; i + 1 < tokens.size(); ++i) {
+            switch (tokens[i].type) {
+                case TokType::GT: return tokens[i + 1].type == TokType::DOT;
+                case TokType::LBRACKET: case TokType::RBRACKET:
+                case TokType::NUMBER: case TokType::IDENT:
+                case TokType::COMMA: case TokType::DOT:
+                case TokType::T_INT: case TokType::T_FLOAT: case TokType::T_BOOL:
+                case TokType::T_STRING: case TokType::T_I8: case TokType::T_I16:
+                case TokType::T_I32: case TokType::T_I64: case TokType::T_U8:
+                case TokType::T_U16: case TokType::T_U32: case TokType::T_U64:
+                case TokType::T_F32: case TokType::T_F64:
+                    break;
+                default: return false;
+            }
+        }
+        return false;
+    }
+
+    std::string parse_type_name(bool allow_sum = true) {
         std::string name;
         if (is_type_keyword(peek().type)) {
             name = advance().value;
         } else if (check(TokType::IDENT)) {
             name = advance().value;
+            if (is_builtin_sum(name) && check(TokType::LT)) {
+                if (!allow_sum)
+                    throw SourceError("nested Result and Option types are not supported", peek().line, peek().col);
+                return parse_sum_type(name);
+            }
             // Qualified type from an aliased import: `ns.Type`. The importer
             // rewrites it to the prefixed declaration name before sema.
             while (check(TokType::DOT)) {
@@ -767,6 +806,8 @@ private:
         int sl = peek().line, sc = peek().col;
 
         Token name = expect(TokType::IDENT, "expected identifier");
+        if (is_builtin_sum(name.value) && looks_like_sum_variant())
+            name.value = parse_sum_type(name.value);
         ExprPtr result = std::make_shared<Expr>(Expr{Variable{name.value}, sl, sc});
         return parse_suffixes(result);
     }

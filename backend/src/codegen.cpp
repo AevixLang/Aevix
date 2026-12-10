@@ -6,6 +6,7 @@
 // the final machine-executable code.
 // ============================================================================
 #include "codegen.hpp"
+#include "builtin_sum_name.hpp"
 #include "task_policy.hpp"
 #include "conversions.hpp"
 #include "sos_context.hpp"
@@ -3800,7 +3801,7 @@ std::pair<int, std::string> CodeGenerator::payload_pattern(const std::string& no
         if (auto* v = dynamic_cast<const Variable*>(ma->object.get())) owner = v->name;
         variant = ma->member;
     }
-    const auto tag = owner == nominal ? enum_variant_index(nominal, variant) : -1;
+    const auto tag = aevix_builtin_sum::pattern_owner(nominal, owner) ? enum_variant_index(nominal, variant) : -1;
     if (tag < 0 || binding.empty() == (payload_layouts_.at(nominal).slots[tag] != 0))
         error("Invalid enum match variant");
     return {tag, binding};

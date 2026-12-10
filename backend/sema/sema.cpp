@@ -6,6 +6,7 @@
 // Exit code: 0 on success, 1 when any diagnostic was emitted.
 // ============================================================
 #include "json_reader.hpp"
+#include "builtin_sum_name.hpp"
 #include "diagnostic.hpp"
 #include "conversions.hpp"
 #include "native_signatures.hpp"
@@ -236,9 +237,9 @@ private:
                 p.variant = member->member;
             }
         }
-        const auto* type = owner == nominal ? payload_for(nominal, p.variant) : nullptr;
+        const auto* type = aevix_builtin_sum::pattern_owner(nominal, owner) ? payload_for(nominal, p.variant) : nullptr;
         if (!type) {
-            error("match pattern requires a variant of " + nominal, e->line, e->col);
+            error("match pattern requires a variant of " + aevix_builtin_sum::describe(nominal), e->line, e->col);
             return {};
         }
         p.type = *type;
@@ -258,7 +259,7 @@ private:
         if (has_default) return true;
         for (const auto& variant : enums_.at(nominal)) {
             if (!seen.count(variant)) {
-                error("non-exhaustive match on " + nominal + ": missing variant '" + variant + "'", line, col);
+                error("non-exhaustive match on " + aevix_builtin_sum::describe(nominal) + ": missing variant '" + variant + "'", line, col);
                 return false;
             }
         }
@@ -1703,7 +1704,8 @@ void Checker::check_stmt(Stmt& s) {
         break;
     }
     case Stmt::Kind::CallStmt:
-        if (s.call_stmt) check_call(s.call_stmt.get());
+        if (s.call_stmt && aevix_builtin_sum::is_kind(check_call(s.call_stmt.get()), "Result"))
+            error("unused Result: match it or return it explicitly", s.line, s.col);
         break;
     case Stmt::Kind::StructDecl:
         break; // collected in pass 1

@@ -43,6 +43,16 @@ inline bool is_decl_stmt(const StmtPtr& s) {
 
 inline void rename_type(const RenameFn& fn, std::string& name) {
     if (name.empty()) return;
+    if (auto sum = read_builtin_sum(name)) {
+        const auto mapped = fn(name);
+        if (!mapped.empty()) {
+            name = mapped;
+            return;
+        }
+        for (auto& arg : sum->arguments) rename_type(fn, arg);
+        name = sum->spelling();
+        return;
+    }
     size_t bracket = name.find('[');
     std::string base = bracket == std::string::npos ? name : name.substr(0, bracket);
     std::string rest = bracket == std::string::npos ? "" : name.substr(bracket);
@@ -68,8 +78,9 @@ inline void rename_expr_node(ExprVariant& node, const RenameFn& fn) {
         std::string mapped = fn(c->callee);
         if (!mapped.empty()) c->callee = mapped;
         else if (const auto dot = c->callee.rfind('.'); dot != std::string::npos) {
-            std::string owner = fn(c->callee.substr(0, dot));
-            if (!owner.empty()) c->callee = owner + c->callee.substr(dot);
+            std::string owner = c->callee.substr(0, dot);
+            rename_type(fn, owner);
+            c->callee = owner + c->callee.substr(dot);
         }
         for (auto& arg : c->args) rename_expr(arg, fn);
     } else if (auto* m = std::get_if<MemberAccess>(&node)) {
@@ -80,8 +91,7 @@ inline void rename_expr_node(ExprVariant& node, const RenameFn& fn) {
                 node = Variable{mapped};
                 return;
             }
-            std::string base = fn(v->name);
-            if (!base.empty()) v->name = base;
+            rename_type(fn, v->name);
             return;
         }
         rename_expr(m->object, fn);
@@ -187,6 +197,37 @@ inline void rename_stmt(StmtPtr& s, const RenameFn& fn) {
 
 inline void rename_stmts(std::vector<StmtPtr>& body, const RenameFn& fn) {
     for (auto& s : body) rename_stmt(s, fn);
+}
+
+inline void materialize_builtin_sums(Program& program) {
+    std::set<std::string> seen;
+    std::vector<std::pair<StmtPtr, std::string>> generated;
+    for (std::size_t i = 0; i < program.body.size(); ++i) {
+        const auto& original = program.body[i];
+        RenameFn intern = [&](const std::string& spelling) -> std::string {
+            const auto sum = read_builtin_sum(spelling);
+            if (!sum) return "";
+            const auto internal = sum->internal_name();
+            if (seen.insert(internal).second) {
+                EnumDecl declaration;
+                declaration.name = internal;
+                if (sum->kind == "Option") {
+                    declaration.variants = {{"None", {}}, {"Some", sum->arguments[0]}};
+                } else {
+                    declaration.variants = {{"Ok", sum->arguments[0]}, {"Err", sum->arguments[1]}};
+                }
+                auto stmt = std::make_shared<Stmt>(Stmt{
+                    std::move(declaration), original->line, original->col});
+                generated.emplace_back(std::move(stmt), program.sources[i]);
+            }
+            return internal;
+        };
+        rename_stmt(program.body[i], intern);
+    }
+    for (auto& [stmt, source] : generated) {
+        program.body.push_back(std::move(stmt));
+        program.sources.push_back(std::move(source));
+    }
 }
 
 class ImportResolver {
