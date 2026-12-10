@@ -868,8 +868,13 @@ void CodeGenerator::register_enum(const EnumDecl& ed) {
         for (const auto& type : layout.types) {
             layout.slots.push_back(type.empty() ? 0u : static_cast<unsigned>(fields.size()));
             if (!type.empty()) {
+                const auto base = base_type_of(type);
+                const bool primitive = is_numeric_type_name(base) || base == "bool" || base == "string";
+                const bool primitive_shape = type == base || type == base + "[]";
+                const bool unit_enum = type != ed.name && is_enum(type) && !payload_layouts_.count(type);
+                if (!(primitive && primitive_shape) && !unit_enum)
+                    error("Unsupported enum payload type " + type);
                 auto* ir = llvm_type_from_name(type);
-                if (ir->isVoidTy()) error("Unsupported enum payload type " + type);
                 fields.push_back(ir);
             }
         }
@@ -4531,10 +4536,18 @@ void CodeGenerator::finalize() {
 
 void CodeGenerator::generate_program(const Program& program,
                                      const aevix::NativeSignatures& native) {
-    // Enum payloads are primitive or primitive slices. Register their layouts
-    // first so a struct field can use an enum regardless of declaration order.
-    for (const auto& stmt : program.body) {
-        if (stmt->kind == Stmt::Kind::EnumDecl && stmt->enum_decl) register_enum(*stmt->enum_decl);
+    // A tagged enum can contain a unit enum, and a struct can contain either.
+    // Register the three kinds in order rather than relying on source order.
+    auto tagged_enum = [](const EnumDecl& decl) {
+        return std::any_of(decl.payload_types.begin(), decl.payload_types.end(),
+                           [](const auto& type) { return !type.empty(); });
+    };
+    for (const bool tagged : {false, true}) {
+        for (const auto& stmt : program.body) {
+            if (stmt->kind == Stmt::Kind::EnumDecl && stmt->enum_decl &&
+                tagged_enum(*stmt->enum_decl) == tagged)
+                register_enum(*stmt->enum_decl);
+        }
     }
     for (const auto& stmt : program.body) {
         if (stmt->kind == Stmt::Kind::StructDecl && stmt->struct_decl) register_struct(*stmt->struct_decl);

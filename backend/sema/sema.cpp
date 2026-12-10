@@ -1835,16 +1835,27 @@ bool Checker::run() {
                 if (!seen.insert(v).second) error("duplicate enum variant", s->line, s->col);
                 if (!tagged) continue;
                 const auto& payload = e->payload_types[i];
-                if (!payload.empty() && !is_primitive(payload) &&
-                    !(is_slice(payload) && is_primitive(element_type(payload)))) {
-                    error("unsupported enum payload type", s->line, s->col);
-                }
                 payload_enums_[e->name][v] = payload;
             }
             break;
         }
         default:
             break;
+        }
+    }
+    // Validate after collecting all enum declarations so nominal error kinds
+    // are independent of source/module order. Nested tagged values and
+    // recursive by-value layouts are not part of this first contract.
+    for (size_t i = 0; i < program_.body.size(); ++i) {
+        const auto& stmt = *program_.body[i];
+        if (stmt.kind != Stmt::Kind::EnumDecl || !stmt.enum_decl) continue;
+        current_file_ = source_for(i);
+        for (const auto& payload : stmt.enum_decl->payload_types) {
+            if (payload.empty() || is_primitive(payload) ||
+                (is_slice(payload) && is_primitive(element_type(payload))) ||
+                (enums_.count(payload) && !payload_enums_.count(payload)))
+                continue;
+            error("unsupported enum payload type", stmt.line, stmt.col);
         }
     }
     // Type/function/enum names share one namespace.

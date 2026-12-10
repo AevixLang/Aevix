@@ -95,6 +95,41 @@ AGGREGATES = {
  'joined-record':(base+'let x=match(1){case 1=>R.Value(5),default=>R.Empty};print match(x){case R.Value(n)=>n,default=>0};','5\n'),
 }
 
+UNIT_ENUMS = {
+    "forward-error-kind": ('''
+enum Outcome { Err(Failure), Ok(int) }
+enum Failure { Missing, Denied }
+let r=Outcome.Err(Failure.Missing);
+print match(r){case Outcome.Err(code)=>match(code){case Failure.Missing=>1,case Failure.Denied=>2},case Outcome.Ok(n)=>n};
+''', "1\n"),
+    "existing-unit-display": ('''
+enum Failure { Missing, Denied }
+enum Outcome { Err(Failure), Ok(int) }
+let r=Outcome.Err(Failure.Denied);
+match(r){case Outcome.Err(code):{print code;} case Outcome.Ok(n):{print n;}}
+''', "Denied\n"),
+    "imported-kind": ('''
+import "provider.aev" as lib;
+let r=lib.failed();
+print match(r){case lib.Outcome.Err(code)=>match(code){case lib.Failure.Missing=>1,case lib.Failure.Denied=>2},case lib.Outcome.Ok(n)=>n};
+''', "2\n"),
+}
+
+UNIT_ENUM_ERRORS = {
+    "unknown": ("enum Envelope { Err(Unknown) }", "unsupported enum payload type"),
+    "nested": ("enum Envelope { Err(Other) } enum Other { Item(int) }", "unsupported enum payload type"),
+    "recursive": ("enum Envelope { Nested(Envelope) }", "unsupported enum payload type"),
+    "wrong-nominal": (
+        "enum A { Item } enum B { Item } enum Envelope { Err(A) } let x=Envelope.Err(B.Item);",
+        "enum constructor payload type mismatch",
+    ),
+    "numeric-not-an-enum": (
+        "enum A { Item } enum Envelope { Err(A) } let x=Envelope.Err(0);",
+        "enum constructor payload type mismatch",
+    ),
+}
+
+
 STATIC = {
  'expr': ('let r=Reading.Value(8); let n=match(r){case Reading.Empty=>0, case Reading.Value(v)=>v+1, case Reading.Text(_)=>-1}; print n;', ''),
  'stmt': ('func read(r:Reading):int {match(r){case Reading.Empty:{return 0;} case Reading.Value(v):{return v;} case Reading.Text(_):{return -1;}}}', ''),
@@ -156,7 +191,10 @@ def run_native_examples(examples):
             directory = Path(work)
             (directory / "provider.aev").write_text(
                 "enum Reading { Value(int), Empty }\n"
-                "func make(n:int): Reading {return Reading.Value(n);}\n",
+                "func make(n:int): Reading {return Reading.Value(n);}\n"
+                "enum Outcome { Err(Failure), Ok(int) }\n"
+                "enum Failure { Missing, Denied }\n"
+                "func failed(): Outcome {return Outcome.Err(Failure.Denied);}\n",
                 encoding="utf-8",
             )
             source, tree = parse_example(directory, code)
@@ -182,3 +220,17 @@ def test_tagged_enum_native_basics():
 
 def test_tagged_enum_native_aggregates():
     run_native_examples(AGGREGATES)
+
+
+def test_tagged_enum_unit_payloads():
+    run_native_examples(UNIT_ENUMS)
+
+
+def test_tagged_enum_rejects_unsupported_nominals():
+    for name, (code, diagnostic) in UNIT_ENUM_ERRORS.items():
+        with tempfile.TemporaryDirectory() as work:
+            directory = Path(work)
+            source, tree = parse_example(directory, code)
+            result = command(BUILD / "aevix-sema", tree, source, cwd=directory)
+            assert result.returncode == 1, (name, result.stderr)
+            assert diagnostic.encode() in result.stderr, (name, result.stderr)
