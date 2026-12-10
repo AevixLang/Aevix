@@ -228,6 +228,8 @@ struct StructDecl {
 struct EnumDecl {
     std::string name;
     std::vector<std::string> variants;   // in declaration order
+    // Empty entry means the variant is unit-like; order matches variants.
+    std::vector<std::string> payload_types;
 };
 
 struct Stmt {

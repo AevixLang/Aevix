@@ -67,6 +67,10 @@ inline void rename_expr_node(ExprVariant& node, const RenameFn& fn) {
     } else if (auto* c = std::get_if<Call>(&node)) {
         std::string mapped = fn(c->callee);
         if (!mapped.empty()) c->callee = mapped;
+        else if (const auto dot = c->callee.rfind('.'); dot != std::string::npos) {
+            std::string owner = fn(c->callee.substr(0, dot));
+            if (!owner.empty()) c->callee = owner + c->callee.substr(dot);
+        }
         for (auto& arg : c->args) rename_expr(arg, fn);
     } else if (auto* m = std::get_if<MemberAccess>(&node)) {
         if (auto* v = std::get_if<Variable>(&m->object->node)) {
@@ -172,6 +176,8 @@ inline void rename_stmt(StmtPtr& s, const RenameFn& fn) {
     } else if (auto* e = std::get_if<EnumDecl>(&s->node)) {
         std::string mapped = fn(e->name);
         if (!mapped.empty()) e->name = mapped;
+        for (auto& variant : e->variants)
+            rename_type(fn, variant.payload);
     } else if (auto* d = std::get_if<Defer>(&s->node)) {
         rename_expr(d->call, fn);
     } else if (auto* e = std::get_if<Expr>(&s->node)) {

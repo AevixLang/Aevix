@@ -520,7 +520,7 @@ void CodeGenerator::push_scope() {
     named_types.emplace_back();
     var_type_names_.emplace_back();
     ref_scopes_.emplace_back();
-    scope_open_arrays_count.push_back(open_arrays.size());
+    scope_open_arrays_count.push_back(open_array_order.size());
 }
 
 void CodeGenerator::pop_scope() {
@@ -714,6 +714,7 @@ llvm::Type* CodeGenerator::scalar_type_for(const std::string& base) {
     if (base == "f32") return builder->getFloatTy();
     if (base == "bool") return builder->getInt1Ty();
     if (base == "string") return builder->getInt8Ty(); // legacy; string is normally a slice
+    if (auto tagged = payload_layouts_.find(base); tagged != payload_layouts_.end()) return tagged->second.ir;
     if (enum_names_.find(base) != enum_names_.end()) return builder->getInt32Ty();
     return nullptr;
 }
@@ -860,6 +861,21 @@ void CodeGenerator::register_enum(const EnumDecl& ed) {
     if (enum_names_.find(ed.name) != enum_names_.end()) return;
     enum_names_.insert(ed.name);
     enum_variants_[ed.name] = ed.variants;
+    if (std::any_of(ed.payload_types.begin(), ed.payload_types.end(), [](const auto& t) { return !t.empty(); })) {
+        PayloadLayout layout;
+        layout.types = ed.payload_types;
+        std::vector<llvm::Type*> fields{builder->getInt32Ty()};
+        for (const auto& type : layout.types) {
+            layout.slots.push_back(type.empty() ? 0u : static_cast<unsigned>(fields.size()));
+            if (!type.empty()) {
+                auto* ir = llvm_type_from_name(type);
+                if (ir->isVoidTy()) error("Unsupported enum payload type " + type);
+                fields.push_back(ir);
+            }
+        }
+        layout.ir = llvm::StructType::create(*context, fields, ed.name);
+        payload_layouts_.emplace(ed.name, std::move(layout));
+    }
     for (std::size_t i = 0; i < ed.variants.size(); ++i) {
         enum_variant_indices_[ed.name + "." + ed.variants[i]] = (int)i;
     }
@@ -1188,6 +1204,11 @@ std::string CodeGenerator::expr_type_name(const std::shared_ptr<Expr>& e) {
     if (auto sl = std::dynamic_pointer_cast<StructLiteral>(e)) return sl->name;
     if (auto n = std::dynamic_pointer_cast<New>(e)) return n->base + "[]";
     if (auto call = std::dynamic_pointer_cast<Call>(e)) {
+        const auto period = call->callee.rfind('.');
+        if (period != std::string::npos) {
+            auto owner = call->callee.substr(0, period);
+            if (payload_layouts_.count(owner)) return owner;
+        }
         auto it = return_type_names_.find(call->callee);
         if (it != return_type_names_.end()) return it->second;
         if (const auto fixed = aevix::fixed_conversion_target(call->callee); !fixed.empty())
@@ -1236,7 +1257,19 @@ std::string CodeGenerator::expr_type_name(const std::shared_ptr<Expr>& e) {
     if (std::dynamic_pointer_cast<Or>(e)) return "bool";
     if (std::dynamic_pointer_cast<Not>(e)) return "bool";
     if (auto mx = std::dynamic_pointer_cast<MatchExpr>(e)) {
-        if (!mx->cases.empty()) return expr_type_name(mx->cases[0].body);
+        if (!mx->cases.empty()) {
+            const auto nominal = expr_type_name(mx->scrutinee);
+            if (auto found = payload_layouts_.find(nominal); found != payload_layouts_.end()) {
+                auto [tag, binding] = payload_pattern(nominal, mx->cases[0].value);
+                var_type_names_.emplace_back();
+                if (!binding.empty() && binding != "_")
+                    var_type_names_.back()[binding] = found->second.types[tag];
+                auto type = expr_type_name(mx->cases[0].body);
+                var_type_names_.pop_back();
+                return type;
+            }
+            return expr_type_name(mx->cases[0].body);
+        }
         if (mx->default_body) return expr_type_name(mx->default_body);
     }
     return "";
@@ -1911,6 +1944,7 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
         if (is_enum_variant_expr(expr)) {
             auto vobj = std::dynamic_pointer_cast<Variable>(ma->object);
             int idx = enum_variant_index(vobj->name, ma->member);
+            if (payload_layouts_.count(vobj->name)) return payload_value(vobj->name, idx, {});
             if (idx < 0) error("Unknown enum variant: " + vobj->name + "." + ma->member);
             return builder->getInt32(idx);
         }
@@ -1925,6 +1959,16 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
         return gen_new(*n);
     }
     if (auto call = std::dynamic_pointer_cast<Call>(expr)) {
+        const auto period = call->callee.rfind('.');
+        if (period != std::string::npos) {
+            auto owner = call->callee.substr(0, period);
+            if (auto t = payload_layouts_.find(owner); t != payload_layouts_.end()) {
+                const auto tag = enum_variant_index(owner, call->callee.substr(period + 1));
+                if (call->args.size() != 1 || !call->explicit_ref_args.empty())
+                    error("Enum constructor requires one by-value payload");
+                return payload_value(owner, tag, call->args[0]);
+            }
+        }
         // Handle len() builtin
         if (call->callee == "len" && call->args.size() == 1) {
             auto av = generate_expr(call->args[0]);
@@ -2868,6 +2912,8 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
         return builder->CreateNeg(val, "negtmp");
     }
     if (auto cmp = std::dynamic_pointer_cast<CmpOp>(expr)) {
+        if (payload_layouts_.count(expr_type_name(cmp->left)) || payload_layouts_.count(expr_type_name(cmp->right)))
+            error("Compare enum payloads through match");
         auto left = generate_expr(cmp->left);
         auto right = generate_expr(cmp->right);
         if (!left || !right) return nullptr;
@@ -3584,6 +3630,21 @@ void CodeGenerator::emit_print_value(const std::shared_ptr<Expr>& value) {
     if (!val) return;
 
     llvm::Type* ty = val->getType();
+    std::set<llvm::Type*> inspected;
+    const auto contains_payload = [&](auto&& visit, llvm::Type* type) -> bool {
+        if (!type || !inspected.insert(type).second) return false;
+        if (auto* array = llvm::dyn_cast<llvm::ArrayType>(type))
+            return visit(visit, array->getElementType());
+        if (auto* structure = llvm::dyn_cast<llvm::StructType>(type)) {
+            if (structure->hasName() && payload_layouts_.count(structure->getName().str()))
+                return true;
+            if (is_slice_ty(structure)) return visit(visit, slice_elem_type(structure));
+            for (auto* field : structure->elements())
+                if (visit(visit, field)) return true;
+        }
+        return false;
+    };
+    if (contains_payload(contains_payload, ty)) error("Print enum payloads through match");
     bool is_structured = ty->isArrayTy() || is_slice_ty(ty) || ty->isStructTy();
     if (!is_structured) {
         std::string aname = expr_type_name(value);
@@ -3701,9 +3762,141 @@ void CodeGenerator::generate_block(const std::shared_ptr<Block>& block) {
     pop_scope();
 }
 
+llvm::Value* CodeGenerator::payload_value(const std::string& nominal, int tag,
+                                          const std::shared_ptr<Expr>& initializer) {
+    const auto& layout = payload_layouts_.at(nominal);
+    if (tag < 0 || static_cast<unsigned>(tag) >= layout.types.size()) error("Unknown enum variant");
+    const unsigned slot = layout.slots[tag];
+    if (static_cast<bool>(initializer) != (slot != 0)) error("Wrong enum variant payload arity");
+    llvm::Value* value = llvm::Constant::getNullValue(layout.ir);
+    value = builder->CreateInsertValue(value, builder->getInt32(tag), 0);
+    if (initializer) {
+        auto* payload = coerce_expr_to(initializer, layout.types[tag]);
+        if (!payload || payload->getType() != layout.ir->getElementType(slot))
+            error("Wrong enum variant payload type");
+        value = builder->CreateInsertValue(value, payload, slot);
+    }
+    return value;
+}
+
+std::pair<int, std::string> CodeGenerator::payload_pattern(const std::string& nominal,
+                                                          const std::shared_ptr<Expr>& p) {
+    std::string owner, variant, binding;
+    if (auto* cp = dynamic_cast<const Call*>(p.get())) {
+        const auto dot = cp->callee.rfind('.');
+        if (dot != std::string::npos) {
+            owner = cp->callee.substr(0, dot);
+            variant = cp->callee.substr(dot + 1);
+        }
+        if (cp->args.size() == 1 && cp->explicit_ref_args.empty())
+            if (auto* v = dynamic_cast<const Variable*>(cp->args[0].get())) binding = v->name;
+        if (binding.empty()) error("Invalid enum payload binding");
+    } else if (auto* ma = dynamic_cast<const MemberAccess*>(p.get())) {
+        if (auto* v = dynamic_cast<const Variable*>(ma->object.get())) owner = v->name;
+        variant = ma->member;
+    }
+    const auto tag = owner == nominal ? enum_variant_index(nominal, variant) : -1;
+    if (tag < 0 || binding.empty() == (payload_layouts_.at(nominal).slots[tag] != 0))
+        error("Invalid enum match variant");
+    return {tag, binding};
+}
+
+void CodeGenerator::payload_bind(const PayloadLayout& layout, int tag, llvm::Value* value,
+                                 const std::string& name) {
+    if (name.empty() || name == "_") return;
+    auto* projected = builder->CreateExtractValue(value, layout.slots[tag], "enum.payload");
+    auto* slot = create_alloca(projected->getType(), nullptr, "enum.bound");
+    builder->CreateStore(projected, slot);
+    define_var(name, slot, projected->getType(), layout.types[tag]);
+    if (layout.types[tag].size() >= 2 &&
+        layout.types[tag].compare(layout.types[tag].size() - 2, 2, "[]") == 0) {
+        auto* slice = llvm::cast<llvm::StructType>(projected->getType());
+        register_open_array(name, slice_elem_type(slice));
+        open_array_elem_type_names[name] = base_type_of(layout.types[tag]);
+        open_epochs[name] = epoch_depth();
+    }
+}
+
+llvm::Value* CodeGenerator::generate_payload_match(const std::string& nominal, llvm::Value* scr,
+                                                   const Match* m, const MatchExpr* mx) {
+    const auto& layout = payload_layouts_.at(nominal);
+    if (scr->getType() != layout.ir) error("Wrong enum match type");
+    auto* fn = builder->GetInsertBlock()->getParent();
+    auto* merge = llvm::BasicBlock::Create(*context, "enum.match.end", fn);
+    auto* fallback = llvm::BasicBlock::Create(*context, "enum.match.other", fn);
+    const auto count = m ? m->cases.size() : mx->cases.size();
+    auto* tag_ir = builder->CreateExtractValue(scr, 0, "enum.tag");
+    auto* selection = builder->CreateSwitch(tag_ir, fallback, count);
+    std::set<int> seen;
+    std::vector<std::pair<llvm::Value*, llvm::BasicBlock*>> values;
+    auto emit_arm = [&](const std::shared_ptr<Block>& statements, const std::shared_ptr<Expr>& expression) {
+        if (statements) generate_block(statements);
+        if (expression) {
+            auto* value = generate_expr(expression);
+            if (!value || block_has_terminator(builder->GetInsertBlock()))
+                error("Enum match expression arm needs a value");
+            values.emplace_back(value, builder->GetInsertBlock());
+        }
+        if (!block_has_terminator(builder->GetInsertBlock())) builder->CreateBr(merge);
+    };
+    for (std::size_t n = 0; n < count; ++n) {
+        const auto& pattern = m ? m->cases[n].value : mx->cases[n].value;
+        auto [tag, binding] = payload_pattern(nominal, pattern);
+        if (!seen.insert(tag).second) error("Duplicate case in enum match");
+        auto* block = llvm::BasicBlock::Create(*context, "enum.match.case", fn);
+        selection->addCase(builder->getInt32(tag), block);
+        builder->SetInsertPoint(block);
+        push_scope();
+        // Slice metadata predates lexical scopes. A pattern can shadow a
+        // slice with either another slice or a scalar; preserve the outer
+        // descriptor until we have removed the arm's local variables.
+        const bool shadows_slice = !binding.empty() && binding != "_" && is_open_array(binding);
+        auto* saved_elem = shadows_slice ? open_array_elem_type(binding) : nullptr;
+        auto saved_name = open_array_elem_type_names.extract(binding == "_" ? "" : binding);
+        auto saved_epoch = open_epochs.extract(binding == "_" ? "" : binding);
+        if (shadows_slice) {
+            open_arrays.erase(binding);
+            open_array_elem_types.erase(binding);
+        }
+        payload_bind(layout, tag, scr, binding);
+        if (m) emit_arm(m->cases[n].body, {});
+        else emit_arm({}, mx->cases[n].body);
+        pop_scope();
+        if (!binding.empty() && binding != "_") open_array_elem_type_names.erase(binding);
+        if (shadows_slice) {
+            open_arrays.insert(binding);
+            open_array_elem_types[binding] = saved_elem;
+        }
+        if (!saved_name.empty()) open_array_elem_type_names.insert(std::move(saved_name));
+        if (!saved_epoch.empty()) open_epochs.insert(std::move(saved_epoch));
+    }
+    builder->SetInsertPoint(fallback);
+    if (m && m->default_body) emit_arm(m->default_body, {});
+    else if (mx && mx->default_body) emit_arm({}, mx->default_body);
+    else {
+        if (seen.size() != layout.types.size()) error("Non-exhaustive match on " + nominal);
+        builder->CreateCall(exit_func, {builder->getInt32(1)});
+        builder->CreateUnreachable();
+    }
+    builder->SetInsertPoint(merge);
+    if (!mx) return nullptr;
+    if (values.empty()) error("Empty enum match expression");
+    auto* phi = builder->CreatePHI(values[0].first->getType(), values.size(), "enum.match.value");
+    for (auto [value, from] : values) {
+        if (value->getType() != phi->getType()) error("Incompatible enum match expression results");
+        phi->addIncoming(value, from);
+    }
+    return phi;
+}
+
 void CodeGenerator::generate_match(const Match& m) {
+    const auto nominal = expr_type_name(m.scrutinee);
     llvm::Value* scr = generate_expr(m.scrutinee);
     if (!scr) return;
+    if (payload_layouts_.count(nominal)) {
+        generate_payload_match(nominal, scr, &m, nullptr);
+        return;
+    }
 
     auto current = builder->GetInsertBlock();
     if (current->getTerminatorOrNull()) return;
@@ -3762,8 +3955,10 @@ void CodeGenerator::generate_match(const Match& m) {
 }
 
 llvm::Value* CodeGenerator::generate_match_expr(const MatchExpr& m) {
+    const auto nominal = expr_type_name(m.scrutinee);
     llvm::Value* scr = generate_expr(m.scrutinee);
     if (!scr) return nullptr;
+    if (payload_layouts_.count(nominal)) return generate_payload_match(nominal, scr, nullptr, &m);
 
     auto current = builder->GetInsertBlock();
     if (current->getTerminatorOrNull()) return nullptr;
@@ -4336,12 +4531,13 @@ void CodeGenerator::finalize() {
 
 void CodeGenerator::generate_program(const Program& program,
                                      const aevix::NativeSignatures& native) {
-    // Pass 1: register struct types and enum names (needed before function signatures)
-    for (const auto& stmt : program.body) {
-        if (stmt->kind == Stmt::Kind::StructDecl && stmt->struct_decl) register_struct(*stmt->struct_decl);
-    }
+    // Enum payloads are primitive or primitive slices. Register their layouts
+    // first so a struct field can use an enum regardless of declaration order.
     for (const auto& stmt : program.body) {
         if (stmt->kind == Stmt::Kind::EnumDecl && stmt->enum_decl) register_enum(*stmt->enum_decl);
+    }
+    for (const auto& stmt : program.body) {
+        if (stmt->kind == Stmt::Kind::StructDecl && stmt->struct_decl) register_struct(*stmt->struct_decl);
     }
     for (const auto& stmt : program.body) {
         if (stmt->kind == Stmt::Kind::FuncDecl && stmt->func_decl) {

@@ -211,6 +211,99 @@ private:
     // Enum name -> variant names (program order).
     std::map<std::string, std::vector<std::string>> enums_;
     std::set<const Match*> exhaustive_matches_;
+    std::map<std::string, std::map<std::string, std::string>> payload_enums_;
+    std::map<const MatchExpr*, std::pair<int, bool>> match_payload_origins_;
+
+    struct PayloadPattern {
+        std::string variant;
+        std::string binding;
+        std::string type;
+    };
+
+    PayloadPattern check_payload_pattern(const std::string& nominal, Expr* e) {
+        PayloadPattern p;
+        std::string owner;
+        const auto* call = dynamic_cast<const Call*>(e);
+        if (call) {
+            const auto dot = call->callee.rfind('.');
+            if (dot != std::string::npos) {
+                owner = call->callee.substr(0, dot);
+                p.variant = call->callee.substr(dot + 1);
+            }
+        } else if (auto* member = dynamic_cast<MemberAccess*>(e)) {
+            if (auto* name = dynamic_cast<Variable*>(member->object.get())) {
+                owner = name->name;
+                p.variant = member->member;
+            }
+        }
+        const auto* type = owner == nominal ? payload_for(nominal, p.variant) : nullptr;
+        if (!type) {
+            error("match pattern requires a variant of " + nominal, e->line, e->col);
+            return {};
+        }
+        p.type = *type;
+        if (p.type.empty() && !call) return p;
+        if (!p.type.empty() && call && call->explicit_ref_args.empty() && call->args.size() == 1) {
+            if (auto* binding = dynamic_cast<Variable*>(call->args[0].get())) {
+                p.binding = binding->name;
+                return p;
+            }
+        }
+        error("match payload pattern requires exactly one binding for a variant with data", e->line, e->col);
+        return {};
+    }
+
+    bool check_payload_coverage(const std::string& nominal, const std::set<std::string>& seen,
+                                bool has_default, int line, int col) {
+        if (has_default) return true;
+        for (const auto& variant : enums_.at(nominal)) {
+            if (!seen.count(variant)) {
+                error("non-exhaustive match on " + nominal + ": missing variant '" + variant + "'", line, col);
+                return false;
+            }
+        }
+        return true;
+    }
+
+    template<class Body>
+    void with_payload_binding(const PayloadPattern& p, int origin, int line, int col, Body body) {
+        auto original_epoch = epoch_of_;
+        auto original_scope = scope_depth_of_;
+        scopes_.push_back({});
+        ++scope_depth_;
+        if (!p.binding.empty() && p.binding != "_") {
+            declare_var(p.binding, p.type, line, col);
+            epoch_of_[p.binding] = origin;
+        }
+        body();
+        --scope_depth_;
+        scopes_.pop_back();
+        epoch_of_ = std::move(original_epoch);
+        scope_depth_of_ = std::move(original_scope);
+    }
+
+    const std::string* payload_for(const std::string& type, const std::string& variant) const {
+        auto descriptor = payload_enums_.find(type);
+        if (descriptor == payload_enums_.end()) return nullptr;
+        auto found = descriptor->second.find(variant);
+        return found == descriptor->second.end() ? nullptr : &found->second;
+    }
+
+    bool contains_payload_enum(const std::string& type, std::set<std::string>& visited) {
+        const auto base = type.substr(0, type.find('['));
+        if (payload_enums_.count(base)) return true;
+        if (!visited.insert(base).second) return false;
+        const auto structure = structs_.find(base);
+        if (structure == structs_.end()) return false;
+        for (const auto& field : structure->second.fields)
+            if (contains_payload_enum(field.var_type, visited)) return true;
+        return false;
+    }
+
+    bool contains_payload_enum(const std::string& type) {
+        std::set<std::string> visited;
+        return contains_payload_enum(type, visited);
+    }
 
     // Scope stack. Top-level statements live at depth 0; every block,
     // function body, epoch, loop and if enters a new scope.
@@ -234,6 +327,11 @@ private:
     // strings, or structs containing such fields). Register-only types
     // (int, float, bool, enum) are safe to return from epochs.
     bool is_arena_linked_type(const std::string& t) {
+        if (auto tagged = payload_enums_.find(t); tagged != payload_enums_.end()) {
+            for (const auto& variant : tagged->second)
+                if (variant.second == "string" || is_slice(variant.second)) return true;
+            return false;
+        }
         if (is_slice(t) || t == "string") return true;
         if (is_fixed_array(t)) return true;
         auto it = structs_.find(t);
@@ -246,7 +344,14 @@ private:
 
     // True when the expression may reference arena memory.
     bool is_arena_linked_expr(Expr* e) {
+        if (auto* c = dynamic_cast<Call*>(e)) {
+            const auto period = c->callee.rfind('.');
+            if (period != std::string::npos && payload_enums_.count(c->callee.substr(0, period)))
+                return c->args.size() == 1 && is_arena_linked_expr(c->args[0].get());
+        }
         if (auto* match = dynamic_cast<MatchExpr*>(e)) {
+            if (auto found = match_payload_origins_.find(match); found != match_payload_origins_.end())
+                return found->second.second;
             for (const auto& arm : match->cases)
                 if (is_arena_linked_expr(arm.body.get())) return true;
             return match->default_body && is_arena_linked_expr(match->default_body.get());
@@ -561,6 +666,10 @@ std::string Checker::infer(Expr* e) {
         return bin_arith(m->left.get(), m->right.get(), e->line, e->col);
     if (auto* c = dynamic_cast<CmpOp*>(e)) {
         std::string t1 = infer(c->left.get()), t2 = infer(c->right.get());
+        if (contains_payload_enum(t1) || contains_payload_enum(t2)) {
+            error("compare enum payloads through match", e->line, e->col);
+            return "bool";
+        }
         if (!t1.empty() && !t2.empty()) {
             const bool relational = c->op == "<" || c->op == ">" ||
                                     c->op == "<=" || c->op == ">=";
@@ -600,6 +709,34 @@ std::string Checker::infer(Expr* e) {
     }
     if (auto* mx = dynamic_cast<MatchExpr*>(e)) {
         std::string scrut = infer(mx->scrutinee.get());
+        if (payload_enums_.count(scrut)) {
+            const int origin = arena_origin(mx->scrutinee.get());
+            std::pair<int, bool> result_provenance{-1, false};
+            std::set<std::string> seen;
+            std::string result;
+            auto check_value = [&](Expr* body) {
+                const auto type = infer(body);
+                if (result.empty()) result = type;
+                else if (!type.empty() && type != result)
+                    error("match expression branches have different types", body->line, body->col);
+                if (!type.empty()) {
+                    result_provenance.first = std::max(result_provenance.first, arena_origin(body));
+                    result_provenance.second |= is_arena_linked_expr(body);
+                }
+            };
+            for (auto& arm : mx->cases) {
+                auto p = check_payload_pattern(scrut, arm.value.get());
+                if (p.variant.empty()) continue;
+                if (!seen.insert(p.variant).second)
+                    error("duplicate case '" + p.variant + "' in match", arm.value->line, arm.value->col);
+                with_payload_binding(p, origin, arm.value->line, arm.value->col,
+                                     [&] { check_value(arm.body.get()); });
+            }
+            if (mx->default_body) check_value(mx->default_body.get());
+            check_payload_coverage(scrut, seen, static_cast<bool>(mx->default_body), e->line, e->col);
+            match_payload_origins_[mx] = result_provenance;
+            return result;
+        }
         bool is_enum = !scrut.empty() && enums_.count(scrut) > 0;
         std::vector<std::string> covered;
         std::string result;
@@ -666,6 +803,10 @@ std::string Checker::infer(Expr* e) {
                     error("unknown enum variant", e->line, e->col);
                     return "";
                 }
+                if (const auto* payload = payload_for(tv->name, ma->member);
+                    payload && !payload->empty()) {
+                    error("enum variant requires its payload", e->line, e->col);
+                }
                 return tv->name;
             }
         }
@@ -731,9 +872,15 @@ std::string Checker::bin_arith(Expr* l, Expr* r, int line, int col) {
 // ---------------------------------------------------------------------------
 
 int Checker::arena_origin(Expr* e) {
-    // A match yields one arm's value. Track the shortest possible lifetime
-    // of the yielded values, not the lifetime of the selector or patterns.
+    if (auto* c = dynamic_cast<Call*>(e)) {
+        const auto period = c->callee.rfind('.');
+        if (period != std::string::npos && payload_enums_.count(c->callee.substr(0, period)))
+            return c->args.size() == 1 ? arena_origin(c->args[0].get()) : -1;
+    }
+    // A match yields one arm's value, not its selector or patterns.
     if (auto* match = dynamic_cast<MatchExpr*>(e)) {
+        if (auto found = match_payload_origins_.find(match); found != match_payload_origins_.end())
+            return found->second.first;
         int depth = -1;
         for (const auto& arm : match->cases)
             depth = std::max(depth, arena_origin(arm.body.get()));
@@ -921,6 +1068,18 @@ void Checker::check_struct_lit(StructLiteral* sl) {
 }
 
 std::string Checker::check_call(Call* c) {
+    const auto period = c->callee.rfind('.');
+    if (period != std::string::npos) {
+        const auto type = c->callee.substr(0, period);
+        if (payload_enums_.count(type)) {
+            const auto* payload = payload_for(type, c->callee.substr(period + 1));
+            if (!payload || payload->empty() || c->args.size() != 1 || !c->explicit_ref_args.empty())
+                error("enum constructor requires one by-value payload", c->line, c->col);
+            else if (!assignable_expr(*payload, c->args[0].get()))
+                error("enum constructor payload type mismatch", c->line, c->col);
+            return type;
+        }
+    }
     if (auto signature=aevix_task_policy::pool_args(c->callee); !signature.empty()) {
         using A = aevix_task_policy::PoolArg;
         std::vector<size_t> refs;
@@ -1340,7 +1499,10 @@ void Checker::check_stmt(Stmt& s) {
         hot_depth_--;
         break;
     case Stmt::Kind::Print:
-        for (auto& a : s.print.args) infer(a.get());
+        for (auto& a : s.print.args) {
+            if (contains_payload_enum(infer(a.get())))
+                error("print enum payloads through match", a->line, a->col);
+        }
         break;
     case Stmt::Kind::If:
         infer(s.if_stmt->condition.get());
@@ -1350,6 +1512,22 @@ void Checker::check_stmt(Stmt& s) {
     case Stmt::Kind::Match:
         if (s.match_stmt) {
             const std::string scrut_type = infer(s.match_stmt->scrutinee.get());
+            if (payload_enums_.count(scrut_type)) {
+                const int origin = arena_origin(s.match_stmt->scrutinee.get());
+                std::set<std::string> seen;
+                for (auto& arm : s.match_stmt->cases) {
+                    auto p = check_payload_pattern(scrut_type, arm.value.get());
+                    if (p.variant.empty()) continue;
+                    if (!seen.insert(p.variant).second)
+                        error("duplicate case '" + p.variant + "' in match", arm.value->line, arm.value->col);
+                    with_payload_binding(p, origin, arm.value->line, arm.value->col,
+                                         [&] { check_block(arm.body->body); });
+                }
+                if (s.match_stmt->default_body) check_block(s.match_stmt->default_body->body);
+                if (check_payload_coverage(scrut_type, seen, static_cast<bool>(s.match_stmt->default_body), s.line, s.col))
+                    exhaustive_matches_.insert(s.match_stmt.get());
+                break;
+            }
             // Track covered variants when the scrutinee is an enum, so an
             // exhaustive match can be accepted and a missing one rejected.
             std::vector<std::string> covered;
@@ -1650,9 +1828,19 @@ bool Checker::run() {
                 break;
             }
             std::set<std::string> seen;
-            for (const std::string& v : e->variants)
-                if (!seen.insert(v).second)
-                    error("duplicate enum variant", s->line, s->col);
+            const bool tagged = std::any_of(e->payload_types.begin(), e->payload_types.end(),
+                                            [](const std::string& t) { return !t.empty(); });
+            for (std::size_t i = 0; i < e->variants.size(); ++i) {
+                const auto& v = e->variants[i];
+                if (!seen.insert(v).second) error("duplicate enum variant", s->line, s->col);
+                if (!tagged) continue;
+                const auto& payload = e->payload_types[i];
+                if (!payload.empty() && !is_primitive(payload) &&
+                    !(is_slice(payload) && is_primitive(element_type(payload)))) {
+                    error("unsupported enum payload type", s->line, s->col);
+                }
+                payload_enums_[e->name][v] = payload;
+            }
             break;
         }
         default:

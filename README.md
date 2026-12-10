@@ -79,7 +79,7 @@ aevix/
 ## Compiler Pipeline
 
 ```text
-main.aev ──► [frontend: C++] ──► ast.json (schema v7)
+main.aev ──► [frontend: C++] ──► ast.json (schema v8)
      ──► [sema: C++] ──► static analysis (types, scopes, epoch safety)
      ──► [backend: C++ + LLVM] ──► output.ll (LLVM IR)
      ──► [opt -O2] ──► output.opt.ll (optimized IR, consumes `hot` metadata)

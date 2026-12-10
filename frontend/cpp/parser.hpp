@@ -451,13 +451,15 @@ private:
         advance(); // enum
         Token name = expect(TokType::IDENT, "expected enum name");
         expect(TokType::LBRACE, "expected '{'");
-        std::vector<std::string> variants;
-        if (!check(TokType::RBRACE)) {
-            variants.push_back(expect(TokType::IDENT, "expected variant").value);
-            while (match(TokType::COMMA)) {
-                if (check(TokType::RBRACE)) break;
-                variants.push_back(expect(TokType::IDENT, "expected variant").value);
+        std::vector<EnumVariant> variants;
+        while (!check(TokType::RBRACE)) {
+            EnumVariant variant{expect(TokType::IDENT, "expected variant").value, std::nullopt};
+            if (match(TokType::LPAREN)) {
+                variant.payload = parse_type_name();
+                expect(TokType::RPAREN, "expected ')' after single variant payload type");
             }
+            variants.push_back(std::move(variant));
+            if (!match(TokType::COMMA)) break;
         }
         expect(TokType::RBRACE, "expected '}'");
         return std::make_shared<Stmt>(EnumDecl{name.value, variants});

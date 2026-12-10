@@ -12,7 +12,7 @@
 
 // Version of the frontend -> backend AST JSON schema. The frontend stamps
 // every ast.json with this value; anything else is rejected up front.
-constexpr int SCHEMA_VERSION = 7;
+constexpr int SCHEMA_VERSION = 8;
 
 static std::shared_ptr<Expr> parse_expr(const json& j);
 
@@ -385,7 +385,22 @@ static std::shared_ptr<Stmt> parse_stmt(const json& j) {
         auto ed = std::make_shared<EnumDecl>();
         ed->name = j["name"];
         for (const auto& v : j["variants"]) {
-            ed->variants.push_back(v.get<std::string>());
+            if (v.is_string()) {
+                ed->variants.push_back(v.get<std::string>());
+                ed->payload_types.emplace_back();
+                continue;
+            }
+            if (!v.is_object() || v.size() != 2 ||
+                !v.contains("name") || !v["name"].is_string() ||
+                !v.contains("payloadType") || !v["payloadType"].is_string()) {
+                throw std::runtime_error("invalid enum payload descriptor");
+            }
+            const auto name = v["name"].get<std::string>();
+            const auto payload = v["payloadType"].get<std::string>();
+            if (name.empty() || payload.empty())
+                throw std::runtime_error("empty enum variant name or payload type");
+            ed->variants.push_back(name);
+            ed->payload_types.push_back(payload);
         }
         stmt->enum_decl = ed;
     }

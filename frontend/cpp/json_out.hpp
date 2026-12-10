@@ -32,7 +32,7 @@ public:
     }
 
 private:
-    static constexpr int SCHEMA_VERSION = 7;
+    static constexpr int SCHEMA_VERSION = 8;
 
     static void indent(std::ostringstream& os, int depth) {
         os << std::string(depth, ' ');
@@ -231,7 +231,13 @@ private:
         os << "{\"type\": \"EnumDecl\", \"name\": \"" << escape(n.name) << "\", \"variants\": [";
         for (size_t i = 0; i < n.variants.size(); i++) {
             if (i > 0) os << ", ";
-            os << "\"" << escape(n.variants[i]) << "\"";
+            const auto& variant = n.variants[i];
+            if (variant.payload) {
+                os << "{\"name\": \"" << escape(variant.name)
+                   << "\", \"payloadType\": \"" << escape(*variant.payload) << "\"}";
+            } else {
+                os << "\"" << escape(variant.name) << "\"";
+            }
         }
         os << "]}";
     }

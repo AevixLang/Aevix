@@ -24,7 +24,7 @@ def command(*args):
 def test_native_ast_keeps_marker_indices_and_omits_them_for_legacy_calls():
     ast = parse_dict("mix(a, ref b, c, ref d); mix(a, b, c, d);")
     explicit, legacy = ast["body"]
-    assert ast["schemaVersion"] == 7
+    assert ast["schemaVersion"] == 8
     assert explicit["type"] == legacy["type"] == "Call"
     assert explicit["explicit_ref_args"] == [1, 3]
     assert "explicit_ref_args" not in legacy
