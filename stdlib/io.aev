@@ -130,3 +130,92 @@ func read_stdin_bounded(max_bytes: int): FsReadResult {
     if (handle == 0) { return FsReadResult { "", 2 }; }
     return _io_read_bounded_and_close(handle, max_bytes);
 }
+
+// Typed, opt-in operations. Existing helpers and numeric codes stay intact.
+enum FsKind { NotFound, Denied, Limit, InvalidArgument, Io }
+enum FsOperation { OpenInput, OpenDirectory, Read, Close, StageOutput, Write, Commit }
+
+struct FsError {
+    operation: FsOperation,
+    kind: FsKind,
+    path: string
+}
+
+enum ReadOutcome { Data(string), End, Failed(FsKind) }
+
+func _fs_kind(status: int): FsKind {
+    return match (status) {
+        case 3 => FsKind.Limit,
+        case 4 => FsKind.NotFound,
+        case 5 => FsKind.Denied,
+        default => FsKind.Io
+    };
+}
+
+func open_input_result(path: string): Result<int,FsError> {
+    let handle = file_open_checked(path);
+    if (handle > 0) { return Result<int,FsError>.Ok(handle); }
+    return Result<int,FsError>.Err(FsError { FsOperation.OpenInput, _fs_kind(0-handle), path });
+}
+
+func open_directory_result(path: string, max_entries: int): Result<int,FsError> {
+    if (max_entries < 0) {
+        return Result<int,FsError>.Err(FsError { FsOperation.OpenDirectory, FsKind.InvalidArgument, path });
+    }
+    let handle = dir_open(path, max_entries);
+    if (handle > 0) { return Result<int,FsError>.Ok(handle); }
+    return Result<int,FsError>.Err(FsError { FsOperation.OpenDirectory, _fs_kind(0-handle), path });
+}
+
+func read_file_result(path: string, max_bytes: int): Result<string,FsError> {
+    if (max_bytes < 0) {
+        return Result<string,FsError>.Err(FsError { FsOperation.Read, FsKind.InvalidArgument, path });
+    }
+    let handle = open_input_result(path)?;
+    let bytes = file_contents(handle, max_bytes);
+    let status = file_status(handle);
+    let closed = file_close(handle);
+    if (status != 0) {
+        return Result<string,FsError>.Err(FsError { FsOperation.Read, _fs_kind(status), path });
+    }
+    if (!closed) {
+        return Result<string,FsError>.Err(FsError { FsOperation.Close, FsKind.Io, path });
+    }
+    return Result<string,FsError>.Ok(bytes);
+}
+
+func _fs_stream_outcome(bytes: string, status: int): ReadOutcome {
+    if (status == 0) { return ReadOutcome.Data(bytes); }
+    if (status == 1) { return ReadOutcome.End; }
+    return ReadOutcome.Failed(_fs_kind(status));
+}
+
+func read_chunk_result(handle: int, max_bytes: int): ReadOutcome {
+    let bytes = file_chunk(handle, max_bytes);
+    return _fs_stream_outcome(bytes, file_status(handle));
+}
+
+func read_line_result(handle: int, max_bytes: int): ReadOutcome {
+    let bytes = file_next(handle, max_bytes);
+    return _fs_stream_outcome(bytes, file_status(handle));
+}
+
+func next_entry_result(handle: int): ReadOutcome {
+    let name = dir_next(handle);
+    return _fs_stream_outcome(name, dir_status(handle));
+}
+
+func replace_file_result(path: string, bytes: string): Result<bool,FsError> {
+    let handle = file_atomic_open(path);
+    if (handle <= 0) {
+        return Result<bool,FsError>.Err(FsError { FsOperation.StageOutput, FsKind.Io, path });
+    }
+    if (!file_put(handle, bytes)) {
+        file_close(handle);
+        return Result<bool,FsError>.Err(FsError { FsOperation.Write, FsKind.Io, path });
+    }
+    if (!file_atomic_commit(handle)) {
+        return Result<bool,FsError>.Err(FsError { FsOperation.Commit, FsKind.Io, path });
+    }
+    return Result<bool,FsError>.Ok(true);
+}
