@@ -6,6 +6,29 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Enums carry typed payloads, with exhaustive matching and arm-local bindings.
+- Built-in `Result<T, E>` and `Option<T>`, plus postfix `?` for returning a
+  compatible error through the normal `defer` and epoch cleanup path.
+- Typed filesystem operations in `std:io` distinguish blank data, EOF, and a
+  structured error. Existing file helpers remain available.
+- A locked Aevix backup example verifies, copies, and restores a single file
+  without replacing the previous snapshot on a failed write.
+- A [bilingual versioned reference](docs/language/0.15.0/README.md) with a
+  [migration guide](docs/language/0.15.0/CHANGES.md) from 0.14.
+
+### Changed
+
+- The compiler's JSON AST uses schema 9; rebuild stored intermediate files from source.
+- Native distribution checks record the toolchain inputs and exercise signed
+  installation with a disposable key. This is separate from release signing.
+
+### Fixed
+
+- A `match` value follows the lifetime of the selected result, not its selector.
+- Distribution tools find the standard C++ driver and hash archives on older Python.
+
 ## [0.14.0] — 2026-12-10
 
 ### Added

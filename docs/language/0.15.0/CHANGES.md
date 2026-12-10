@@ -29,6 +29,9 @@ The internal JSON AST advances from schema 7 to 9. Build or install matching
 frontend, checker, backend and Family CLI binaries together. Recreate stored
 intermediate ASTs from source instead of editing their version number.
 
-## Not yet verified
+## Distribution checks
 
-A signed 0.15 distribution and a clean macOS ARM64 build are release gates.
+The full candidate passed on macOS ARM64, including a package installed into
+a fresh prefix with a disposable signature. A Linux x86-64 rehearsal also passed
+with bundled LLVM binaries from the previous release. These checks do not
+replace a clean hosted build of both final archives and production signing.
