@@ -66,3 +66,16 @@ let value: i64 = to_i64(0);
 ''')
     p = subprocess.run([CLI, "check", source], capture_output=True, text=True, timeout=25)
     assert p.returncode != 0 and diagnostic in p.stderr, p
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX native executor")
+def test_pool_native_state_machine(tmp_path):
+    """Cover deterministic overlap, queue cancellation, stale IDs and startup failure."""
+    source = ROOT / "frontend" / "tests" / "fixtures" / "task_pool_contract.c"
+    exe = tmp_path / "pool-state-machine"
+    subprocess.run(
+        ["cc", "-std=c17", "-O2", "-Wall", "-Wextra", "-Werror", "-pthread",
+         "-I", ROOT / "backend" / "src", source, "-o", exe],
+        timeout=30, check=True,
+    )
+    subprocess.run([exe], timeout=15, check=True)
