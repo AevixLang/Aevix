@@ -24,7 +24,7 @@ jobs:
     timeout-minutes: 35
     env:
       TARGET: ${{ matrix.target }}
-      VERSION: 0.10.0-ci
+      VERSION: 0.15.0-ci
     steps:
       - uses: actions/checkout@v6
         with:
@@ -67,6 +67,7 @@ jobs:
           test "$("$LLVM_PREFIX/bin/llvm-config" --version | cut -d. -f1)" = 23
           if [ "$RUNNER_OS" = macOS ]; then
             export PATH="$PATH:$LLVM_PREFIX/bin"
+            json_header="$(brew --prefix nlohmann-json)/include/nlohmann/json.hpp"
             license=(
               "LLVM.txt=$LLVM_PREFIX/LICENSE.TXT"
               "Z3.txt=$(brew --prefix z3)/LICENSE.txt"
@@ -75,6 +76,7 @@ jobs:
             )
           else
             export PATH="$LLVM_PREFIX/bin:$PATH"
+            json_header=/usr/include/nlohmann/json.hpp
             license=(
               "LLVM.txt=/usr/share/doc/llvm-23/copyright"
               "Clang.txt=/usr/share/doc/clang-23/copyright"
@@ -86,6 +88,9 @@ jobs:
           export CMAKE_BUILD_PARALLEL_LEVEL=3
           BUILD_DIR="$RUNNER_TEMP/aevix-native-dist"
           mkdir -p "$BUILD_DIR"
+          lock_args=(--llvm-bin "$LLVM_PREFIX/bin" --nlohmann-header "$json_header")
+          toolchain_lock="$BUILD_DIR/aevix-toolchain-$TARGET.lock.json"
+          python3 tools/distribution/toolchain_lock.py "${lock_args[@]}" --capture "$toolchain_lock"
           python3 -m unittest discover -s tools/distribution -p "test_*.py"
           tools/check-compiler.sh "$RUNNER_TEMP/compiler"
           args=()
@@ -93,6 +98,7 @@ jobs:
           python3 tools/distribution/build_bundle.py --llvm-prefix "$LLVM_PREFIX" --version "$VERSION" \
             --output "$BUILD_DIR/aevix-$VERSION-$TARGET.tar.gz" "${args[@]}"
           (cd tools && go build -trimpath -o "$BUILD_DIR/aevix-install-$TARGET" ./cmd/aevix-install)
+          python3 tools/distribution/toolchain_lock.py "${lock_args[@]}" --verify "$toolchain_lock"
       - name: Upload candidate package
         uses: actions/upload-artifact@v6
         with:
@@ -115,7 +121,7 @@ jobs:
     timeout-minutes: 15
     env:
       TARGET: ${{ matrix.target }}
-      VERSION: 0.10.0-ci
+      VERSION: 0.15.0-ci
     steps:
       - uses: actions/checkout@v6
         with:
@@ -125,6 +131,7 @@ jobs:
             examples/acceptance/test_report.py
             examples/aevix-report/
             examples/report-format/
+            examples/aevix-backup/
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v7
         with:

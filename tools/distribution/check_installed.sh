@@ -58,6 +58,7 @@ test -x "$prefix/bin/aevix-pm"
 test -x "$prefix/bin/aevix-family"
 if [ -n "$report_root" ]; then
     "$report_python" "$report_root/examples/acceptance/test_report.py"         --aevix "$prefix/bin/aevix" --aevix-pm "$prefix/bin/aevix-pm"
+    "$report_python" "$report_root/examples/aevix-backup/test_backup.py" --aevix "$prefix/bin/aevix"
 fi
 "$installer" install --prefix "$prefix" --archive "$archive" --sha256 "$hash" --version "$version"
 "$installer" uninstall --prefix "$prefix"

@@ -24,6 +24,25 @@ tools/distribution/check_installed.sh "./aevix-install-$TARGET" \
 
 Do the smoke run in a fresh job using these exact artifacts and follow it with the full report example. It creates an isolated prefix and project (paths with spaces and non-ASCII text), clears external PATH and LLVM loader settings, compiles an imported standard-library module, checks invalid input, and uninstalls without touching the project. Also run source compiler checks, both toolchain profiles and a real two-account system installation in a throwaway VM at release time. The runner host's SDK and system libraries still exist even when PATH is scrubbed; this smoke test does not prove they are unnecessary.
 
+## Locked release candidates
+
+The distribution job emits `aevix-toolchain-$TARGET.lock.json` alongside the
+archive. It records exact native tool executables and versions, the nlohmann
+header tree, and the host libc or Xcode and SDK identifiers. Verify the same
+lock before a deliberate rebuild with the same actual compiler tools:
+
+```sh
+python3 tools/distribution/toolchain_lock.py --llvm-bin "$LLVM_PREFIX/bin" \
+  --nlohmann-header "$JSON_HEADER" --verify "./aevix-toolchain-$TARGET.lock.json"
+```
+
+Archive the original lock with the source commit and artifact checksums.
+A lock establishes these inputs, not bit-identical archives across operating
+systems or different SDKs, and is not a signature. The installed consumer job
+also builds the single-file backup example twice from its unchanged offline
+lock. On Linux the two example binaries must match byte for byte; on both
+targets its fault and recovery tests must pass using the installed Aevix.
+
 ## Signed launcher and Homebrew
 
 Build assets with names `aevix-$VERSION-$TARGET.tar.gz` and `aevix-install-$TARGET` for both target names `darwin-arm64` and `linux-amd64`. A maintainer holding the release key signs the following exact UTF-8 text with Ed25519, using LF and the last LF included:
