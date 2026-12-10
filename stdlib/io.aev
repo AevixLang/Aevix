@@ -100,3 +100,33 @@ func open_directory(path: string, max_entries: int) : FsOpenResult {
     if (handle > 0) { return FsOpenResult { handle, 0 }; }
     return FsOpenResult { 0, 0 - handle };
 }
+
+// A successful empty read has code 0; a failed read always has empty bytes.
+// Byte storage belongs to the caller's current arena lifetime.
+struct FsReadResult {
+    data: string,
+    code: int
+}
+
+func _io_read_bounded_and_close(handle: int, max_bytes: int): FsReadResult {
+    let data = file_contents(handle, max_bytes);
+    let status = file_status(handle);
+    let closed = file_close(handle);
+    if (status != 0) { return FsReadResult { "", status }; }
+    if (!closed) { return FsReadResult { "", 2 }; }
+    return FsReadResult { data, 0 };
+}
+
+func read_file_bounded(path: string, max_bytes: int): FsReadResult {
+    if (max_bytes < 0) { return FsReadResult { "", 2 }; }
+    let handle = file_open_checked(path);
+    if (handle <= 0) { return FsReadResult { "", 0 - handle }; }
+    return _io_read_bounded_and_close(handle, max_bytes);
+}
+
+func read_stdin_bounded(max_bytes: int): FsReadResult {
+    if (max_bytes < 0) { return FsReadResult { "", 2 }; }
+    let handle = file_stdin();
+    if (handle == 0) { return FsReadResult { "", 2 }; }
+    return _io_read_bounded_and_close(handle, max_bytes);
+}

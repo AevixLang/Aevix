@@ -142,13 +142,15 @@ func list_str_sort(xs: ref ListStr) : bool
 
 [Module source](../../../stdlib/io.aev)
 
-Declared types: `FsOpenResult`.
+Declared types: `FsOpenResult`, `FsReadResult`.
 
 ```aev
 func read_file(path: string) : string
 func write_file(path: string, data: string) : bool
 func read_line() : string
 func read_all() : string
+func read_file_bounded(path: string, max_bytes: int) : FsReadResult
+func read_stdin_bounded(max_bytes: int) : FsReadResult
 func print_line(args: string[])
 func print_lines(lines: string[])
 func open_input(path: string) : FsOpenResult

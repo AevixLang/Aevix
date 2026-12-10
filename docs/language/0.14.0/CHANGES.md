@@ -8,6 +8,10 @@ that the draft has shipped. Baseline: release tag `v0.13.0`.
 
 ## New capabilities
 
+- **Bounded reads:** `std:io.read_file_bounded` and `read_stdin_bounded`
+  distinguish successful empty input from failure or an exceeded byte limit.
+  See [file utilities](../../file-utilities.md). Existing helpers are unchanged.
+
 - **Terminal output:** `std:terminal` distinguishes a POSIX output TTY
   from redirected stdout, reports the current viewport without consuming
   stdin, and supports checked ANSI cursor and true-color commands.

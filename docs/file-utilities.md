@@ -43,3 +43,16 @@ All tests target macOS and Linux. Directory enumeration reports status 2
 as unsupported on native Windows. Opening a named stream uses ordinary OS
 file semantics and can block, for example on a FIFO. Caps limit bytes and
 entries, not wall-clock time.
+
+## Whole-input reads with an explicit result (0.14 draft)
+
+`read_file_bounded(path, max_bytes)` and
+`read_stdin_bounded(max_bytes)` return `FsReadResult {data: string, code: int}`.
+Unlike the convenience `read_file` and `read_all`, they distinguish success
+with empty bytes (status 0) from failure (a nonzero status and empty data).
+They preserve checked-open or read status, reject negative caps before
+opening/borrowing a stream, and close every successfully opened handle.
+The zero cap permits an empty stream only. Standard input itself is not
+closed. On success the byte storage lives in the caller's current arena.
+These are bounded whole reads, not nonblocking operations; a producer may
+need to close a named pipe before a result is available.
