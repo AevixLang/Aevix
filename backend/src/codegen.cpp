@@ -3131,6 +3131,16 @@ llvm::Value* CodeGenerator::apply_compound(llvm::Value* old, llvm::Value* rhs,
 int CodeGenerator::slice_value_origin(const std::shared_ptr<Expr>& e) {
     if (!e) return epoch_depth();
     if (dynamic_cast<String*>(e.get())) return -1;
+    if (const auto* match = dynamic_cast<const MatchExpr*>(e.get())) {
+        // Only a result arm can contribute storage to the joined value.
+        // Match selectors and patterns are evaluated, not returned.
+        int origin = -1;
+        for (const auto& arm : match->cases)
+            origin = std::max(origin, slice_value_origin(arm.body));
+        if (match->default_body)
+            origin = std::max(origin, slice_value_origin(match->default_body));
+        return origin;
+    }
     const Expr* root = e.get();
     while (true) {
         if (auto* v = dynamic_cast<const Variable*>(root)) {

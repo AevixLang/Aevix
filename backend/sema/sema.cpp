@@ -246,6 +246,11 @@ private:
 
     // True when the expression may reference arena memory.
     bool is_arena_linked_expr(Expr* e) {
+        if (auto* match = dynamic_cast<MatchExpr*>(e)) {
+            for (const auto& arm : match->cases)
+                if (is_arena_linked_expr(arm.body.get())) return true;
+            return match->default_body && is_arena_linked_expr(match->default_body.get());
+        }
         if (auto* n = dynamic_cast<New*>(e)) return true;
         if (auto* al = dynamic_cast<ArrayLit*>(e)) return true;
         // A string concat allocates its result in the arena; a literal does not.
@@ -726,6 +731,16 @@ std::string Checker::bin_arith(Expr* l, Expr* r, int line, int col) {
 // ---------------------------------------------------------------------------
 
 int Checker::arena_origin(Expr* e) {
+    // A match yields one arm's value. Track the shortest possible lifetime
+    // of the yielded values, not the lifetime of the selector or patterns.
+    if (auto* match = dynamic_cast<MatchExpr*>(e)) {
+        int depth = -1;
+        for (const auto& arm : match->cases)
+            depth = std::max(depth, arena_origin(arm.body.get()));
+        if (match->default_body)
+            depth = std::max(depth, arena_origin(match->default_body.get()));
+        return depth;
+    }
     if (auto* n = dynamic_cast<New*>(e))
         return epoch_depth_ > 0 ? epoch_depth_ : -1;
     if (auto* ad = dynamic_cast<Add*>(e)) {
