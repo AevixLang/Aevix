@@ -43,6 +43,14 @@ also builds the single-file backup example twice from its unchanged offline
 lock. On Linux the two example binaries must match byte for byte; on both
 targets its fault and recovery tests must pass using the installed Aevix.
 
+## Signed install rehearsal
+
+The distribution matrix signs each **CI fixture** with a disposable Ed25519
+key generated in memory. The independent job checks a clean install,
+rejection of a bad signature and a shortened archive, the active install
+link, the report and backup examples, and removal. The real release key is
+never present in CI. The rehearsal key and output do not authorize a release.
+
 ## Signed launcher and Homebrew
 
 Build assets with names `aevix-$VERSION-$TARGET.tar.gz` and `aevix-install-$TARGET` for both target names `darwin-arm64` and `linux-amd64`. A maintainer holding the release key signs the following exact UTF-8 text with Ed25519, using LF and the last LF included:

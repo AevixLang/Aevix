@@ -10,6 +10,17 @@ archive=$(cd "$(dirname "$2")" && printf '%s/%s\n' "$(pwd -P)" "$(basename "$2")
 hash=$3
 version=$4
 report_root=${5:-}
+smoke_public=${AEVIX_SMOKE_PUBLIC_KEY:-}
+smoke_signature=${AEVIX_SMOKE_SIGNATURE:-}
+if { [ -n "$smoke_public" ] && [ -z "$smoke_signature" ]; } ||
+   { [ -z "$smoke_public" ] && [ -n "$smoke_signature" ]; }; then
+    printf '%s\n' 'Both disposable signature fields are required for signed smoke testing' >&2
+    exit 2
+fi
+set --
+if [ -n "$smoke_public" ]; then
+    set -- --public-key "$smoke_public" --signature "$smoke_signature"
+fi
 if [ -n "$report_root" ]; then
     report_root=$(cd "$report_root" && pwd -P)
     report_python=$(command -v python3)
@@ -27,8 +38,27 @@ HOME="$t/home"
 XDG_CACHE_HOME="$HOME/.cache"
 PATH="$prefix/bin:/usr/bin:/bin"
 export HOME XDG_CACHE_HOME PATH
-"$installer" install --prefix "$prefix" --archive "$archive" --sha256 "$hash" --version "$version"
+"$installer" install --prefix "$prefix" --archive "$archive" --sha256 "$hash" --version "$version" "$@"
 test "$(aevix --version)" = "Aevix $version"
+if [ -n "$smoke_public" ]; then
+    installed=$(readlink "$prefix/lib/aevix/current")
+    invalid=$(printf '%0128d' 0)
+    if "$installer" install --prefix "$prefix" --archive "$archive" --sha256 "$hash" \
+        --version "$version" --public-key "$smoke_public" --signature "$invalid" >invalid.log 2>&1; then
+        printf '%s\n' 'The installer accepted an invalid signature' >&2
+        exit 1
+    fi
+    grep -F 'release signature does not match' invalid.log
+    head -c 8192 "$archive" >"$t/truncated.tar.gz"
+    if "$installer" install --prefix "$prefix" --archive "$t/truncated.tar.gz" \
+        --sha256 "$hash" --version "$version" "$@" >invalid.log 2>&1; then
+        printf '%s\n' 'The installer accepted a truncated package' >&2
+        exit 1
+    fi
+    grep -F 'archive does not match the expected SHA-256' invalid.log
+    test "$(readlink "$prefix/lib/aevix/current")" = "$installed"
+    printf '%s\n' 'Disposable signature accepted and bad signature rejected without changing the install'
+fi
 aevix doctor
 cat > main.aev <<'AEV'
 import "std:math";
@@ -60,7 +90,7 @@ if [ -n "$report_root" ]; then
     "$report_python" "$report_root/examples/acceptance/test_report.py"         --aevix "$prefix/bin/aevix" --aevix-pm "$prefix/bin/aevix-pm"
     "$report_python" "$report_root/examples/aevix-backup/test_backup.py" --aevix "$prefix/bin/aevix"
 fi
-"$installer" install --prefix "$prefix" --archive "$archive" --sha256 "$hash" --version "$version"
+"$installer" install --prefix "$prefix" --archive "$archive" --sha256 "$hash" --version "$version" "$@"
 "$installer" uninstall --prefix "$prefix"
 test ! -e "$prefix/bin/aevix"
 test -f main.aev

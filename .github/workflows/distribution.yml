@@ -98,6 +98,9 @@ jobs:
           python3 tools/distribution/build_bundle.py --llvm-prefix "$LLVM_PREFIX" --version "$VERSION" \
             --output "$BUILD_DIR/aevix-$VERSION-$TARGET.tar.gz" "${args[@]}"
           (cd tools && go build -trimpath -o "$BUILD_DIR/aevix-install-$TARGET" ./cmd/aevix-install)
+          sha=$(cut -d ' ' -f1 "$BUILD_DIR/aevix-$VERSION-$TARGET.tar.gz.sha256")
+          go run tools/distribution/test_release_signature.go "$TARGET" "$VERSION" "$sha" \
+            > "$BUILD_DIR/ci-disposable-signature.txt"
           python3 tools/distribution/toolchain_lock.py "${lock_args[@]}" --verify "$toolchain_lock"
       - name: Upload candidate package
         uses: actions/upload-artifact@v6
@@ -145,5 +148,7 @@ jobs:
           bundle="$BUILD_DIR/aevix-$VERSION-$TARGET.tar.gz"
           installer="$BUILD_DIR/aevix-install-$TARGET"
           sha=$(cut -d ' ' -f1 "$bundle.sha256")
+          read -r AEVIX_SMOKE_PUBLIC_KEY AEVIX_SMOKE_SIGNATURE < "$BUILD_DIR/ci-disposable-signature.txt"
+          export AEVIX_SMOKE_PUBLIC_KEY AEVIX_SMOKE_SIGNATURE
           chmod +x "$installer"
           sh tools/distribution/check_installed.sh "$installer" "$bundle" "$sha" "$VERSION" "$GITHUB_WORKSPACE"
