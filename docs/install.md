@@ -1,6 +1,16 @@
 # Install Aevix
 
-macOS ARM64 and Ubuntu 24.04 x86-64 packages are available. macOS still needs an Apple SDK and linker; this is not a notarized package. On Ubuntu some system linker tools and libc development files are required (tested with binutils, GCC and libc6-dev). The package supplies LLVM/Clang, not the OS SDK. The versioned command verifies the launcher before it runs; the launcher checks both download hashes and the signed archive. System installation uses sudo only after download and verification.
+macOS ARM64 and Ubuntu 24.04 x86-64 packages are available. macOS still needs an Apple SDK and linker; this is not a notarized package. On Ubuntu some system linker tools and libc development files are required (tested with binutils, GCC and libc6-dev). The package supplies LLVM/Clang, not the OS SDK.
+
+## Aevix 0.14.0
+
+The [0.14.0 release](https://github.com/AevixLang/Aevix/releases/tag/v0.14.0) publishes the two binary archives, their SHA-256 files, and the native installers. It does not publish a signed shell launcher. The signed one-command installation below does **not** install 0.14.0.
+
+If you need to install 0.14.0 without the launcher, use the [source build instructions for the v0.14.0 tag](https://github.com/AevixLang/Aevix/tree/v0.14.0#global-install) after installing the [build prerequisites](https://github.com/AevixLang/Aevix/tree/v0.14.0#prerequisites). From that checked-out tag, `python3 bootstrap.py --install-cli` builds the compiler and links it in `~/.local/bin`. These links depend on the checkout. Run `aevix --version` and check for `0.14.0`.
+
+## Signed one-command install: Aevix 0.13.0 only
+
+This versioned command verifies the launcher before it runs. The launcher checks both download hashes and the signed archive. System installation uses sudo only after download and verification.
 
 ```sh
 (set -e; f=$(mktemp); trap 'rm -f "$f"' EXIT; curl -fsSL --proto '=https' --proto-redir '=https' https://github.com/AevixLang/Aevix/releases/download/v0.13.0/install-aevix.sh -o "$f"; if command -v sha256sum >/dev/null 2>&1; then sum=$(sha256sum "$f"); else sum=$(shasum -a 256 "$f"); fi; test "${sum%% *}" = 8d999071a0e7e51d1f5a442c3cf89362ebc15a998c568c0a865cc1739db8468b || { echo 'Aevix installer checksum mismatch' >&2; exit 1; }; sh "$f" --system)

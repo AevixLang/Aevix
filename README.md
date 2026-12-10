@@ -89,7 +89,7 @@ main.aev ──► [frontend: C++] ──► ast.json (schema v7)
 
 ## Install and build with Aevix
 
-- [Install Aevix in one command](docs/install.md) on macOS ARM64 or Ubuntu x86-64. [Distribution details](docs/distribution.md) cover builder requirements.
+- [Install Aevix on macOS ARM64 or Ubuntu x86-64](docs/install.md) (the signed one-command installer is for 0.13.0). [Distribution details](docs/distribution.md) cover builder requirements.
 - [Project commands](docs/project-cli.md) cover creating a project, choosing a build profile, and checking code.
 - [Locked and offline packages](docs/packages-locked.md) describe how to reproduce an installation without changing its lock.
 - [Aevix Join](examples/aevix-join/README.md) streams large TSV tables into an atomic output file.
