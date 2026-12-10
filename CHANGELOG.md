@@ -8,15 +8,28 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Terminal viewport, RGB color, cursor controls and bounded local key input
+  in `std:terminal`. Nonterminal stdout never receives ANSI controls.
+- Monotonic time, checked elapsed measurements and bounded blocking waits in
+  `std:time`.
+- Bounded scalar CPU tasks in `std:task`: asynchronous submission, wait,
+  pending cancellation and draining shutdown. The compiler checks the
+  supported worker subset; arbitrary functions and async I/O are not included.
+- Explicit byte limits and status reporting in `std:io`, and lexical POSIX
+  parent/basename/absolute helpers in `std:path`.
 - Strict Unicode scalar encoding with `utf8_encode` in `std:utf8`.
 - Opt-in project context for an explicit source file with `aevix check FILE --project`.
-- A [versioned language reference](docs/language/README.md) with a [detailed migration delta](docs/language/0.14.0/CHANGES.md).
+- A [versioned EN/RU language reference](docs/language/README.md) with a
+  [detailed migration delta](docs/language/0.14.0/CHANGES.md).
 
 ### Fixed
 
 - Preserve exact bytes in `read_all()` and in `read_file()` on sequential streams.
 - Handle signed 32-bit parsing overflow and correct signs, zero and overflow for `gcd`/`lcm`.
 - Do not hang on empty text padding; suggest the half-open `..<` operator in range diagnostics.
+- Preserve unsigned element types in collection loops and materialize
+  in-range literals at the width of ordinary narrow integer parameters.
+- Lower unary minus for computed `f32` without widening it.
 
 
 ## [0.13.0] — 2026-12-06
