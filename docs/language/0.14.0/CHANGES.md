@@ -8,6 +8,10 @@ claim that it has shipped. Baseline: release tag `v0.13.0`.
 
 ## New capabilities
 
+- **Nonblocking FIFO input:** `std:async_io` reads named POSIX pipes, with
+  readiness polling, an explicit deadline and different outcomes for EOF
+  and temporarily unavailable data. See [the FIFO contract](FIFO-READINESS.md).
+
 - **Bounded scalar CPU tasks:** use a checked pair of workers or an explicit
   `std:task` executor, with copied inputs, bounded outstanding jobs, and
   pending-only cancellation. These APIs do not promise arbitrary worker

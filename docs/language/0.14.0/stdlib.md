@@ -15,6 +15,7 @@ This is the **0.14.0 draft** library. Builtins belong to the compiler/runtime an
 | `std:json` | Syntax validation, typed spans, scalar readers/writers | [json.aev](../../../stdlib/json.aev), [JSON contract](../../../docs/stdlib-json.md) |
 | `std:math` | Higher-level integer math, checked i64 arithmetic and constants | [math.aev](../../../stdlib/math.aev), [checked math contract](../../../docs/checked-math.md) |
 | `std:path` | Lexical POSIX path joining | [path.aev](../../../stdlib/path.aev), [contract](PATH.md), [filesystem contract](../../../docs/file-utilities.md) |
+| `std:async_io` | Owned nonblocking reads from named POSIX pipes | [FIFO input](FIFO-READINESS.md) |
 | `std:task` | Explicit bounded CPU tasks with copied i64 inputs and results | [task.aev](../../../stdlib/task.aev), [contract](TASK.md) |
 | `std:time` | Monotonic time, checked durations and bounded blocking waits | [time.aev](../../../stdlib/time.aev), [contract](TIME.md) |
 | `std:terminal` | Viewport, colors, cursor and scoped local input | [terminal.aev](../../../stdlib/terminal.aev), [contract](TERMINAL.md) |

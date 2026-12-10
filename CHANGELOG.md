@@ -8,6 +8,9 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Nonblocking named POSIX FIFO reads, bounded readiness waits and explicit EOF
+  reporting in `std:async_io`.
+
 - Terminal viewport, RGB color, cursor controls and bounded local key input
   in `std:terminal`. Nonterminal stdout never receives ANSI controls.
 - Monotonic time, checked elapsed measurements and bounded blocking waits in

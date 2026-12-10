@@ -2,12 +2,26 @@
 
 [Back to the reference](README.md) · [Library contracts and builtins](stdlib.md)
 
-Source tree: `891b63b06bb3ce3cfa2c273692ff86560f2782ef`.
+Source: module declarations in this edition’s checkout.
 
 This index records the module's non-underscore source declarations.
 It does not grant foreign ABI or layout guarantees. Leading-underscore
 helpers are implementation details and are omitted. Builtins do not
 belong to any of these modules; see the library contract chapter for them.
+
+## `std:async_io`
+
+[Module source](../../../stdlib/async_io.aev) · [FIFO input](FIFO-READINESS.md) · [Русский](FIFO-READINESS.ru.md)
+
+Declared type: `FifoChunk`.
+
+```aev
+func open_fifo(path: string) : int
+func wait_fifo(handle: int, timeout_ms: int) : int
+func read_fifo(handle: int, limit: int) : FifoChunk
+func close_fifo(handle: int) : bool
+func close_fifo_on_exit(handle: int)
+```
 
 ## `std:args`
 
