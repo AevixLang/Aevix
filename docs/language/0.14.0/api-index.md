@@ -232,10 +232,13 @@ func checked_mul_i64(lhs: i64, rhs: i64) : CheckedI64
 
 ## `std:path`
 
-[Module source](../../../stdlib/path.aev)
+[Module source](../../../stdlib/path.aev) · [Path contract](PATH.md) · [Русский](PATH.ru.md)
 
 ```aev
 func path_join(base: string, right: string) : string
+func path_is_absolute(path: string) : bool
+func path_basename(path: string) : string
+func path_parent(path: string) : string
 ```
 
 ## `std:terminal` (draft addition)

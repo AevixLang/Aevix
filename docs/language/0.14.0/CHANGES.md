@@ -8,6 +8,10 @@ that the draft has shipped. Baseline: release tag `v0.13.0`.
 
 ## New capabilities
 
+- **Lexical POSIX paths:** `std:path` adds absolute-path testing, basename
+  and parent extraction without opening files or resolving symlinks. See
+  [the path contract](PATH.md) ([Русский](PATH.ru.md)).
+
 - **Monotonic time:** `std:time` measures elapsed time and offers checked,
   bounded blocking waits with explicit interruption. It is not a UTC clock
   or an async timer. See [the time contract](TIME.md) ([Русский](TIME.ru.md)).
