@@ -1,6 +1,6 @@
 # Aevix 0.14.0 draft: changes from 0.13.0
 
-[Reference](README.md) · [Release scope](RELEASE-SCOPE.md) ·
+**English** · [Русский](CHANGES.ru.md) · [Reference](README.md) · [Release scope](RELEASE-SCOPE.md) ·
 [0.13.0 reference](../0.13.0/README.md)
 
 Status: unreleased. This page describes the tested draft snapshot, not a
