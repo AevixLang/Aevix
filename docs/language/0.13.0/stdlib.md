@@ -1,5 +1,7 @@
 # Standard library and builtin reference map
 
+**English** · [Русский](stdlib.ru.md)
+
 This is the **0.13.0** library. Builtins belong to the compiler/runtime and need no import. Library modules ship with the toolchain; they are not dependencies in `aevix.lock`. Import a specific module, preferably with an alias: `import "std:json" as json;`. Then call `json.json_parse(text)`. Unaliased declarations merge into the importing namespace and can collide with your identifiers. An `AEVIX_STDLIB` override can point to different code, so remove it when verifying the release.
 
 ## Module index

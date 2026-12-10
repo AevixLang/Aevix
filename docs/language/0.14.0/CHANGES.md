@@ -3,8 +3,8 @@
 [Reference](README.md) · [Release scope](RELEASE-SCOPE.md) ·
 [0.13.0 reference](../0.13.0/README.md)
 
-Status: unreleased. This page lists changes verified on `dev`, not a promise
-that the draft has shipped. Baseline: release tag `v0.13.0`.
+Status: unreleased. This page describes the tested draft snapshot, not a
+claim that it has shipped. Baseline: release tag `v0.13.0`.
 
 ## New capabilities
 
@@ -23,7 +23,7 @@ that the draft has shipped. Baseline: release tag `v0.13.0`.
 
 - **Bounded reads:** `std:io.read_file_bounded` and `read_stdin_bounded`
   distinguish successful empty input from failure or an exceeded byte limit.
-  See [file utilities](../../file-utilities.md). Existing helpers are unchanged.
+  See [file utilities](../../file-utilities.md). Existing convenience calls remain available.
 
 - **Terminal output:** `std:terminal` distinguishes a POSIX output TTY
   from redirected stdout, reports the current viewport without consuming
@@ -74,5 +74,5 @@ that the draft has shipped. Baseline: release tag `v0.13.0`.
   LLVM remains Aevix's default native backend. Forge and the VS Code
   extension have their own repository, version, tests and release decisions.
 
-[Concurrency](CONCURRENCY-DESIGN.md) is in design. No async or thread syntax
-is included in the observed changes listed above.
+[Concurrency](CONCURRENCY-DESIGN.md) has a working scalar executor in the draft;
+there are no async keywords, general async I/O or public low-level thread APIs.
