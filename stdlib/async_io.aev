@@ -1,0 +1,10 @@
+// Owned POSIX FIFO reader. Attempting an input read never waits for a producer.
+struct FifoChunk { data: string, code: int }
+func open_fifo(path: string): int { return fifo_input_open(path); }
+func wait_fifo(handle: int, timeout_ms: int): int { return fifo_input_wait(handle, timeout_ms); }
+func read_fifo(handle: int, limit: int): FifoChunk {
+    let data = fifo_input_read(handle, limit);
+    return FifoChunk { data, fifo_input_status(handle) };
+}
+func close_fifo(handle: int): bool { return fifo_input_close(handle); }
+func close_fifo_on_exit(handle: int) { fifo_input_close(handle); }

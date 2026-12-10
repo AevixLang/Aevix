@@ -1206,6 +1206,7 @@ std::string CodeGenerator::expr_type_name(const std::shared_ptr<Expr>& e) {
             {"file_atomic_open", "int"}, {"file_atomic_commit", "bool"},
             {"file_contents", "string"},
             {"file_open_checked", "int"}, {"file_chunk", "string"},
+            {"fifo_input_open", "int"}, {"fifo_input_wait", "int"}, {"fifo_input_status", "int"}, {"fifo_input_close", "bool"}, {"fifo_input_read", "string"},
             {"dir_open", "int"}, {"dir_next", "string"},
             {"dir_status", "int"}, {"dir_close", "bool"},
             {"stderr_line", "bool"},
@@ -2376,7 +2377,8 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
             call->callee == "file_contents" || call->callee == "file_atomic_open" ||
             call->callee == "file_atomic_commit" || call->callee == "file_open_checked" ||
             call->callee == "file_chunk" || call->callee == "dir_open" || call->callee == "dir_next" ||
-            call->callee == "dir_status" || call->callee == "dir_close") {
+            call->callee == "dir_status" || call->callee == "dir_close" ||
+            call->callee == "fifo_input_open" || call->callee == "fifo_input_wait" || call->callee == "fifo_input_status" || call->callee == "fifo_input_close" || call->callee == "fifo_input_read") {
             auto* pty = llvm::PointerType::getUnqual(*context);
             auto* i32 = builder->getInt32Ty();
             auto runtime_call = [&](llvm::Type* result_type, std::vector<llvm::Value*> args) {
@@ -2394,12 +2396,12 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
             auto* first = generate_expr(call->args[0]);
             if (!first) return nullptr;
             if (call->callee == "file_open" || call->callee == "file_create" ||
-                call->callee == "file_atomic_open" || call->callee == "file_open_checked")
+                call->callee == "file_atomic_open" || call->callee == "file_open_checked" || call->callee == "fifo_input_open")
                 return runtime_call(i32, {str_ptr(first), str_len(first)});
             if (call->callee == "stderr_line" || call->callee == "stdout_put")
                 return as_bool(runtime_call(i32, {str_ptr(first), str_len(first)}));
-            if (call->callee == "file_status" || call->callee == "dir_status") return runtime_call(i32, {first});
-            if (call->callee == "file_close" || call->callee == "file_atomic_commit" || call->callee == "dir_close") {
+            if (call->callee == "file_status" || call->callee == "dir_status" || call->callee == "fifo_input_status") return runtime_call(i32, {first});
+            if (call->callee == "file_close" || call->callee == "file_atomic_commit" || call->callee == "dir_close" || call->callee == "fifo_input_close") {
                 return as_bool(runtime_call(i32, {first}));
             }
 
@@ -2412,6 +2414,7 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
 
             auto* second = generate_expr(call->args[1]);
             if (!second) return nullptr;
+            if (call->callee == "fifo_input_wait") return runtime_call(i32, {first, second});
             if (call->callee == "dir_open")
                 return runtime_call(i32, {str_ptr(first), str_len(first), second});
             if (call->callee == "file_put")

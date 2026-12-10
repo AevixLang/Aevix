@@ -317,6 +317,7 @@ private:
             {"file_atomic_open", "int"}, {"file_atomic_commit", "bool"},
             {"file_contents", "string"},
             {"file_open_checked", "int"}, {"file_chunk", "string"},
+            {"fifo_input_open", "int"}, {"fifo_input_wait", "int"}, {"fifo_input_status", "int"}, {"fifo_input_close", "bool"}, {"fifo_input_read", "string"},
             {"dir_open", "int"}, {"dir_next", "string"},
             {"dir_status", "int"}, {"dir_close", "bool"},
             {"stderr_line", "bool"},
@@ -1059,14 +1060,15 @@ std::string Checker::check_call(Call* c) {
             name == "file_contents" || name == "file_atomic_open" ||
             name == "file_atomic_commit" || name == "file_open_checked" ||
             name == "file_chunk" || name == "dir_open" || name == "dir_next" ||
-            name == "dir_status" || name == "dir_close") {
+            name == "dir_status" || name == "dir_close" ||
+            name == "fifo_input_open" || name == "fifo_input_wait" || name == "fifo_input_status" || name == "fifo_input_close" || name == "fifo_input_read") {
             bool first_string = name == "file_open" || name == "file_create" ||
                                 name == "stderr_line" || name == "stdout_put" ||
                                 name == "file_replace" || name == "file_atomic_open" ||
-                                name == "file_open_checked" || name == "dir_open";
+                                name == "file_open_checked" || name == "dir_open" || name == "fifo_input_open";
             bool two_args = name == "file_next" || name == "file_put" ||
                             name == "file_replace" || name == "file_contents" ||
-                            name == "file_chunk" || name == "dir_open";
+                            name == "file_chunk" || name == "dir_open" || name == "fifo_input_wait" || name == "fifo_input_read";
             if (c->args.size() != (two_args ? 2 : 1)) {
                 error(name + "() expects " + (two_args ? "two arguments" : "one argument"), c->line, c->col);
                 return bi->second;
