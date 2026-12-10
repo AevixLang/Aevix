@@ -692,14 +692,14 @@ private:
 
         // match expression: match (x) { case 1 => 10, default => 0 }
         if (check(TokType::KW_MATCH)) {
-            return parse_match_expr(sl, sc);
+            return parse_suffixes(parse_match_expr(sl, sc));
         }
 
         // Parenthesized expression
         if (match(TokType::LPAREN)) {
             ExprPtr e = parse_expr();
             expect(TokType::RPAREN, "expected ')'");
-            return e;
+            return parse_suffixes(e);
         }
 
         // new T[n]
@@ -827,7 +827,9 @@ private:
     ExprPtr parse_suffixes(ExprPtr base) {
         while (true) {
             int sl = peek().line, sc = peek().col;
-            if (check(TokType::LPAREN)) {
+            if (match(TokType::QUESTION)) {
+                base = std::make_shared<Expr>(Expr{Propagate{base}, sl, sc});
+            } else if (check(TokType::LPAREN)) {
                 // Call. A qualified callee (`ns.fn`) keeps the full name so the
                 // import resolver can map it onto the aliased declaration.
                 advance();

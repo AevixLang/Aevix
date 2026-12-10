@@ -1262,6 +1262,13 @@ std::string CodeGenerator::expr_type_name(const std::shared_ptr<Expr>& e) {
     if (std::dynamic_pointer_cast<And>(e)) return "bool";
     if (std::dynamic_pointer_cast<Or>(e)) return "bool";
     if (std::dynamic_pointer_cast<Not>(e)) return "bool";
+    if (auto prop = std::dynamic_pointer_cast<Propagate>(e)) {
+        const auto nominal = expr_type_name(prop->operand);
+        const auto layout = payload_layouts_.find(nominal);
+        if (layout != payload_layouts_.end() && aevix_builtin_sum::is_kind(nominal, "Result"))
+            return layout->second.types.at(0);
+        return "";
+    }
     if (auto mx = std::dynamic_pointer_cast<MatchExpr>(e)) {
         if (!mx->cases.empty()) {
             const auto nominal = expr_type_name(mx->scrutinee);
@@ -2966,6 +2973,41 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
     }
     if (auto and_ = std::dynamic_pointer_cast<And>(expr)) return generate_logical_and(*and_);
     if (auto or_ = std::dynamic_pointer_cast<Or>(expr)) return generate_logical_or(*or_);
+    if (auto prop = std::dynamic_pointer_cast<Propagate>(expr)) {
+        const auto nominal = expr_type_name(prop->operand);
+        const auto returned = return_name_stack.empty() ? "" : return_name_stack.back();
+        const auto src = payload_layouts_.find(nominal), dst = payload_layouts_.find(returned);
+        if (src == payload_layouts_.end() || dst == payload_layouts_.end() ||
+            !aevix_builtin_sum::is_kind(nominal, "Result") ||
+            !aevix_builtin_sum::is_kind(returned, "Result") ||
+            src->second.types.size() != 2 || dst->second.types.size() != 2 ||
+            src->second.types[1] != dst->second.types[1])
+            error("Invalid Result propagation");
+        // Evaluate the source where it appeared, never before a short-circuit
+        // or out of a selected match arm. Copy only the relevant payload.
+        auto* result = generate_expr(prop->operand);
+        if (!result || result->getType() != src->second.ir) error("Wrong Result operand type");
+        auto* fn = builder->GetInsertBlock()->getParent();
+        auto* success = llvm::BasicBlock::Create(*context, "result.ok", fn);
+        auto* failure = llvm::BasicBlock::Create(*context, "result.err", fn);
+        auto* invalid = llvm::BasicBlock::Create(*context, "result.invalid", fn);
+        auto* tag = builder->CreateExtractValue(result, 0, "result.tag");
+        auto* select = builder->CreateSwitch(tag, invalid, 2);
+        select->addCase(builder->getInt32(0), success);
+        select->addCase(builder->getInt32(1), failure);
+        builder->SetInsertPoint(invalid);
+        builder->CreateCall(exit_func, {builder->getInt32(1)});
+        builder->CreateUnreachable();
+        builder->SetInsertPoint(failure);
+        auto* err = builder->CreateExtractValue(result, src->second.slots[1], "result.error");
+        llvm::Value* early = llvm::Constant::getNullValue(dst->second.ir);
+        early = builder->CreateInsertValue(early, builder->getInt32(1), 0);
+        early = builder->CreateInsertValue(early, err, dst->second.slots[1]);
+        emit_scope_exit(0);
+        builder->CreateRet(early);
+        builder->SetInsertPoint(success);
+        return builder->CreateExtractValue(result, src->second.slots[0], "result.value");
+    }
     if (auto mx = std::dynamic_pointer_cast<MatchExpr>(expr)) return generate_match_expr(*mx);
 
     return nullptr;

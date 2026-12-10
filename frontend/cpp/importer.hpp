@@ -102,6 +102,8 @@ inline void rename_expr_node(ExprVariant& node, const RenameFn& fn) {
         std::string mapped = fn(s->name);
         if (!mapped.empty()) s->name = mapped;
         for (auto& arg : s->args) rename_expr(arg, fn);
+    } else if (auto* p = std::get_if<Propagate>(&node)) {
+        rename_expr(p->operand, fn);
     } else if (auto* u = std::get_if<UnaryMinus>(&node)) {
         rename_expr(u->operand, fn);
     } else if (auto* l = std::get_if<LogicalNot>(&node)) {

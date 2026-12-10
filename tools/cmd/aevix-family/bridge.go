@@ -13,7 +13,7 @@ import (
 )
 
 const moduleAlias = "family_native"
-const nativeASTSchema = 8
+const nativeASTSchema = 9
 
 type nativeField struct {
 	Name  string `json:"name"`

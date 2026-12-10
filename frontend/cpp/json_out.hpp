@@ -32,7 +32,7 @@ public:
     }
 
 private:
-    static constexpr int SCHEMA_VERSION = 8;
+    static constexpr int SCHEMA_VERSION = 9;
 
     static void indent(std::ostringstream& os, int depth) {
         os << std::string(depth, ' ');
@@ -344,6 +344,12 @@ private:
     static void write_expr_node(std::ostringstream& os, const Mod& n, int d) { write_binary(os, "Mod", n.left, n.right, d); }
     static void write_expr_node(std::ostringstream& os, const And& n, int d) { write_binary(os, "And", n.left, n.right, d); }
     static void write_expr_node(std::ostringstream& os, const Or& n, int d)  { write_binary(os, "Or", n.left, n.right, d); }
+
+    static void write_expr_node(std::ostringstream& os, const Propagate& n, int d) {
+        os << "{\"type\": \"Propagate\", \"operand\": ";
+        write_expr(os, *n.operand, d);
+        os << "}";
+    }
 
     static void write_expr_node(std::ostringstream& os, const MatchExpr& n, int d) {
         os << "{\"type\": \"MatchExpr\", \"scrutinee\": "; write_expr(os, *n.scrutinee, d);

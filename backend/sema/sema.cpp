@@ -345,6 +345,8 @@ private:
 
     // True when the expression may reference arena memory.
     bool is_arena_linked_expr(Expr* e) {
+        if (auto* prop = dynamic_cast<Propagate*>(e))
+            return is_arena_linked_type(infer(prop));
         if (auto* c = dynamic_cast<Call*>(e)) {
             const auto period = c->callee.rfind('.');
             if (period != std::string::npos && payload_enums_.count(c->callee.substr(0, period)))
@@ -708,6 +710,24 @@ std::string Checker::infer(Expr* e) {
             error("|| requires bools", e->line, e->col);
         return "bool";
     }
+    if (auto* prop = dynamic_cast<Propagate*>(e)) {
+        const auto operand = infer(prop->operand.get());
+        const auto* ok = payload_for(operand, "Ok");
+        const auto* err = payload_for(operand, "Err");
+        if (!aevix_builtin_sum::is_kind(operand, "Result") || !ok || !err) {
+            error("'?' requires a Result value", e->line, e->col);
+            return "";
+        }
+        const auto returned = current_fn_ ? funcs_.at(*current_fn_).return_type : "";
+        const auto* out_err = payload_for(returned, "Err");
+        if (!aevix_builtin_sum::is_kind(returned, "Result") || !out_err)
+            error("'?' requires an enclosing function returning Result", e->line, e->col);
+        else if (*out_err != *err)
+            error("'?' must propagate exactly the enclosing function's error type", e->line, e->col);
+        else if (is_arena_linked_type(*err) && arena_origin(prop->operand.get()) > 0)
+            error("'?' cannot return an error that may reference epoch storage", e->line, e->col);
+        return *ok;
+    }
     if (auto* mx = dynamic_cast<MatchExpr*>(e)) {
         std::string scrut = infer(mx->scrutinee.get());
         if (payload_enums_.count(scrut)) {
@@ -873,6 +893,10 @@ std::string Checker::bin_arith(Expr* l, Expr* r, int line, int col) {
 // ---------------------------------------------------------------------------
 
 int Checker::arena_origin(Expr* e) {
+    if (auto* prop = dynamic_cast<Propagate*>(e)) {
+        if (!is_arena_linked_type(infer(prop))) return -1;
+        return arena_origin(prop->operand.get());
+    }
     if (auto* c = dynamic_cast<Call*>(e)) {
         const auto period = c->callee.rfind('.');
         if (period != std::string::npos && payload_enums_.count(c->callee.substr(0, period)))

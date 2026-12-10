@@ -12,7 +12,7 @@
 
 // Version of the frontend -> backend AST JSON schema. The frontend stamps
 // every ast.json with this value; anything else is rejected up front.
-constexpr int SCHEMA_VERSION = 8;
+constexpr int SCHEMA_VERSION = 9;
 
 static std::shared_ptr<Expr> parse_expr(const json& j);
 
@@ -176,6 +176,13 @@ static std::shared_ptr<Expr> parse_expr_inner(const json& j) {
         n->base = j["base"];
         n->size = parse_expr(j["size"]);
         return n;
+    }
+    else if (type == "Propagate") {
+        auto propagation = std::make_shared<Propagate>();
+        propagation->operand = parse_expr(j.at("operand"));
+        if (!propagation->operand)
+            throw std::runtime_error("missing or invalid operand for '?'");
+        return propagation;
     }
     else if (type == "MatchExpr") {
         auto m = std::make_shared<MatchExpr>();
