@@ -1,0 +1,9 @@
+import "std:utf8";
+import "std:math";
+
+let encoded = utf8_encode(127757);
+print encoded.ok, len(encoded.text), encoded.text;
+let invalid = utf8_encode(55296);
+print invalid.ok, len(invalid.text);
+print to_int(" -2147483648suffix"), to_int("2147483648");
+print gcd(-2147483648, 6), lcm(-6, 8), lcm(0, 0);

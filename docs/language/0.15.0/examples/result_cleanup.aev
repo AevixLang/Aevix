@@ -1,0 +1,21 @@
+enum Problem { Missing }
+
+func cleanup(mark:int) {print mark;}
+
+func quantity(found:bool):Result<int,Problem> {
+    if (found) { return Result<int,Problem>.Ok(42); }
+    return Result<int,Problem>.Err(Problem.Missing);
+}
+
+func label(found:bool):Result<string,Problem> {
+    defer cleanup(9);
+    let count=quantity(found)?;
+    return Result<string,Problem>.Ok("count=" + to_str(count));
+}
+
+func show(value:Result<string,Problem>) {
+    match(value){case Result.Ok(text):{print text;} case Result.Err(problem):{print problem;}}
+}
+
+show(label(false));
+show(label(true));

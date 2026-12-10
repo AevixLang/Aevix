@@ -1,0 +1,7 @@
+let high32: u32 = 4294967295;
+let high64: u64 = 18446744073709551615;
+let words: u32[1] = [high32];
+let wide: u64[1] = [high64];
+print words[0], wide[0];
+for item in words { print item; }
+for item in wide { print item; }

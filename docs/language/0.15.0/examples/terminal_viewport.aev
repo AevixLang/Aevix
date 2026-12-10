@@ -1,0 +1,8 @@
+import "std:terminal" as terminal;
+
+let viewport = terminal.size();
+if (viewport.known) {
+    print viewport.columns, viewport.rows;
+} else {
+    print "Viewport unavailable";
+}
