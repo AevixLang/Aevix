@@ -137,7 +137,10 @@ def normalize(ti):
 
 def digest(path):
     with path.open("rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
+        digest = hashlib.sha256()
+        for block in iter(lambda: f.read(1024 * 1024), b""):
+            digest.update(block)
+        return digest.hexdigest()
 
 
 def source_commit(root, given):
@@ -269,10 +272,11 @@ def main():
         ) as compressed, tarfile.open(fileobj=compressed, mode="w") as tar:
             for path in sorted(stage.iterdir()):
                 tar.add(path, arcname=path.name, filter=normalize)
+        archive_digest = digest(tmp_archive)
         # Link rather than overwrite in case a sibling finished while we built.
         os.link(tmp_archive, out)
         with (out.parent / (out.name + ".sha256")).open("x") as sidecar:
-            sidecar.write(f"{digest(out)}  {out.name}\n")
+            sidecar.write(f"{archive_digest}  {out.name}\n")
         print(out)
 
 
