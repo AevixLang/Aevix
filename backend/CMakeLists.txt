@@ -94,7 +94,7 @@ set(RUNTIME_OBJ ${CMAKE_BINARY_DIR}/runtime.o)
 add_custom_command(
     OUTPUT ${RUNTIME_OBJ}
     COMMAND ${CMAKE_C_COMPILER} -c ${CMAKE_CURRENT_SOURCE_DIR}/src/aevix_runtime.c -o ${RUNTIME_OBJ}
-    DEPENDS src/aevix_runtime.c src/aevix_terminal_input.inc
+    DEPENDS src/aevix_runtime.c src/aevix_terminal_input.inc src/aevix_task_pair.inc
 )
 add_custom_target(aevix-runtime ALL DEPENDS ${RUNTIME_OBJ})
 

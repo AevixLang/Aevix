@@ -9,6 +9,7 @@
 #include "diagnostic.hpp"
 #include "conversions.hpp"
 #include "native_signatures.hpp"
+#include "task_policy.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -306,6 +307,7 @@ private:
             {"read",   "string"},
             {"write",  "bool"},
             {"input",  "string"},
+            {"task_pair_i64", "int"},
             {"file_open", "int"}, {"file_create", "int"}, {"file_next", "string"},
             {"file_status", "int"}, {"file_close", "bool"}, {"file_put", "bool"},
             {"file_stdin", "int"}, {"stdout_put", "bool"}, {"file_replace", "bool"},
@@ -902,6 +904,27 @@ void Checker::check_struct_lit(StructLiteral* sl) {
 }
 
 std::string Checker::check_call(Call* c) {
+    if (c->callee == "task_pair_i64") {
+        if (c->args.size() != 5 || c->explicit_ref_args != std::vector<std::size_t>{3, 4}) {
+            error("task_pair_i64 expects worker, two i64 inputs and two explicit ref outputs", c->line, c->col);
+            return "int";
+        }
+        const auto* name = dynamic_cast<const Variable*>(c->args[0].get());
+        const FuncDecl* worker = nullptr;
+        if (name) for (const auto& stmt : program_.body) {
+            if (stmt->kind == Stmt::Kind::FuncDecl && stmt->func_decl->name == name->name)
+                worker = stmt->func_decl.get();
+        }
+        if (!worker || !aevix_task_policy::admits(*worker))
+            error("task_pair_i64 worker must be an eligible local scalar i64(i64) function",
+                  c->args[0]->line, c->args[0]->col);
+        for (size_t i = 1; i < 5; ++i) {
+            const auto* arg = c->args[i].get();
+            if ((i >= 3 && !dynamic_cast<const Variable*>(arg)) || infer(c->args[i].get()) != "i64")
+                error("task_pair_i64 inputs and ref output storage must be i64", arg->line, arg->col);
+        }
+        return "int";
+    }
     if (!c->explicit_ref_args.empty()) {
         auto declared = funcs_.find(c->callee);
         const bool aevix_function = declared != funcs_.end() &&

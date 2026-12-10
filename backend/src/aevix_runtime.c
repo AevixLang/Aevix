@@ -1125,6 +1125,8 @@ void __aevix_join(const uint8_t* sep, int32_t seplen,
     *out_len = total;
 }
 
+#include "aevix_task_pair.inc"
+
 /* assert(cond): if cond is 0, print error and exit(1) */
 void aevix_assert(int32_t cond) {
     if (!cond) {

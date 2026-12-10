@@ -6,6 +6,7 @@
 // the final machine-executable code.
 // ============================================================================
 #include "codegen.hpp"
+#include "task_policy.hpp"
 #include "conversions.hpp"
 #include "sos_context.hpp"
 #include "llvm/IR/LLVMContext.h"
@@ -1193,6 +1194,7 @@ std::string CodeGenerator::expr_type_name(const std::shared_ptr<Expr>& e) {
             return std::string(fixed);
         static const std::map<std::string, std::string> builtin_returns = {
             {"time_monotonic_ns", "i64"}, {"time_sleep_ns", "int"},
+            {"task_pair_i64", "int"},
             {"len", "int"}, {"argc", "int"}, {"arg", "string"}, {"read", "string"},
             {"arena_epoch_id", "i64"},
             {"file_open", "int"}, {"file_create", "int"}, {"file_next", "string"},
@@ -2611,6 +2613,36 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
                 return builder->CreateCall(fabs, {av}, "abs.f");
             }
             error("abs() requires an int or float");
+        }
+
+        if (call->callee == "task_pair_i64") {
+            if (call->args.size() != 5 || call->explicit_ref_args != std::vector<std::size_t>{3, 4})
+                error("task_pair_i64 expects worker, two i64 inputs and two explicit ref outputs");
+            const auto* name = dynamic_cast<const Variable*>(call->args[0].get());
+            if (!name || !scalar_task_functions_.count(name->name))
+                error("ineligible task_pair_i64 worker");
+            auto* worker = functions.at(name->name);
+            auto* i64 = builder->getInt64Ty();
+            auto* i32 = builder->getInt32Ty();
+            auto* ptr = llvm::PointerType::getUnqual(*context);
+            std::vector<llvm::Value*> args{worker};
+            for (size_t i = 1; i <= 2; ++i) {
+                auto* value = generate_expr(call->args[i]);
+                if (!value || value->getType() != i64 || expr_type_name(call->args[i]) != "i64")
+                    error("task_pair_i64 inputs must be i64");
+                args.push_back(value);
+            }
+            for (size_t i = 3; i <= 4; ++i) {
+                if (!dynamic_cast<const Variable*>(call->args[i].get()) || expr_type_name(call->args[i]) != "i64")
+                    error("task_pair_i64 outputs must be i64 variable storage");
+                llvm::Type* storage = nullptr;
+                auto* address = gen_ref_arg_ptr(call->args[i], storage);
+                if (!address || storage != i64) error("task_pair_i64 output storage must be i64");
+                args.push_back(address);
+            }
+            auto call_pair = module->getOrInsertFunction("__aevix_task_pair_i64",
+                llvm::FunctionType::get(i32, {ptr, i64, i64, ptr, ptr}, false));
+            return builder->CreateCall(call_pair, args);
         }
 
         auto it = functions.find(call->callee);
@@ -4252,7 +4284,10 @@ void CodeGenerator::generate_program(const Program& program,
         if (stmt->kind == Stmt::Kind::EnumDecl && stmt->enum_decl) register_enum(*stmt->enum_decl);
     }
     for (const auto& stmt : program.body) {
-        if (stmt->kind == Stmt::Kind::FuncDecl && stmt->func_decl) declare_func(*stmt->func_decl);
+        if (stmt->kind == Stmt::Kind::FuncDecl && stmt->func_decl) {
+            declare_func(*stmt->func_decl);
+            if (aevix_task_policy::admits(*stmt->func_decl)) scalar_task_functions_.insert(stmt->func_decl->name);
+        }
     }
     for (const auto& declaration : native) {
         const auto& name = declaration.first;
