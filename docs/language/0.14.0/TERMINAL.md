@@ -13,7 +13,7 @@ terminal on POSIX. Only explicitly opening a key session changes standard input.
   clamp to the current viewport. `clear_screen()` erases the visible screen
   without moving the cursor. `hide_cursor()` and `show_cursor()` set
   cursor visibility. If hiding a cursor, the caller should restore it
-  with `defer terminal.show_cursor();`.
+  from a no-result wrapper registered with `defer`.
 - `foreground_rgb(r,g,b)` and `background_rgb(r,g,b)` set SGR true color.
   Every component must be in 0–255. `reset_style()` clears SGR state.
   Assume an ANSI-capable terminal: TTY detection is not color negotiation.
@@ -46,7 +46,9 @@ A lone Escape becomes 27 after a short distinction window. Partial escape
 sequences can survive a timeout. UTF-8 arrives as bytes, not Unicode scalar
 events. The API does not capture keys outside the active terminal.
 
-Use `defer terminal.close_keys(handle);` for one owner. Handles are not reused;
+For lexical cleanup, call `terminal.close_keys(handle)` from a void
+wrapper and defer that wrapper. The bool-returning method is not itself a
+valid defer target. See the [complete keyboard example](examples/terminal_keys.aev). Handles are not reused;
 stale closes and double closes return false. A successful close restores the
 previous input mode. Normal process exit and default SIGINT/SIGTERM/SIGHUP
 also attempt restoration; forced kills and terminal failure cannot guarantee it.
