@@ -1,0 +1,15 @@
+// std:time — monotonic timestamps and blocking, bounded sleep.
+func monotonic_ns(): i64 { return time_monotonic_ns(); }
+
+func elapsed_ns(start: i64, finish: i64): i64 {
+    if (start < to_i64(0) || finish < start) { return to_i64(-1); }
+    return finish - start;
+}
+
+func sleep_ns(duration: i64): int { return time_sleep_ns(duration); }
+
+func sleep_ms(duration: int): int {
+    if (duration < 0 || duration > 86400000) { return -1; }
+    let nanos: i64 = to_i64(duration) * to_i64(1000000);
+    return time_sleep_ns(nanos);
+}

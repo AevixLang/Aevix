@@ -21,6 +21,7 @@ private:
     llvm::Function* oob_func;
     std::map<std::string, llvm::Function*> functions;
     std::set<std::string> native_functions_;
+    std::set<std::string> scalar_task_functions_;
     std::vector<std::map<std::string, llvm::Value*>> named_values;
     std::vector<std::map<std::string, llvm::Type*>> named_types;
     // Semantic type names for variables (e.g. "int", "i64", "u8", "Color").

@@ -28,6 +28,8 @@ jobs:
           cache: false
       - name: Check release history
         run: python3 tools/check-changelog.py
+      - name: Check language reference
+        run: python3 tools/check-language-reference.py
       - name: Install compiler dependencies
         run: |
           brew install llvm nlohmann-json
@@ -66,6 +68,8 @@ jobs:
           cache: false
       - name: Check release history
         run: python3 tools/check-changelog.py
+      - name: Check language reference
+        run: python3 tools/check-language-reference.py
       - name: Install compiler dependencies
         shell: bash
         run: |

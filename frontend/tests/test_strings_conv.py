@@ -2,6 +2,9 @@
 String conversion & escape integration tests: \n \t \\ \" escapes, to_int/
 to_float/to_str, substr, and the min/max/abs math helpers. Full pipeline.
 """
+import random
+import re
+
 from test_arrays import run_and_capture
 
 
@@ -313,3 +316,37 @@ def test_assert_ok():
 def test_assert_fail():
     ec, out, err = run_and_capture('assert(0); print "bad";\n')
     assert ec != 0
+
+def test_to_int_matches_bounded_ascii_prefix_oracle():
+    values = [
+        "", "-", "+", "+1", "  -", "\t\r\n-0xyz", "  7abc", "3.14", "1e2",
+        "١", "１２", "1١", "\u00a012", "-١", "2147483647x", "-2147483648x",
+        "2147483648", "-2147483649", "4294967297", "-4294967297",
+        "999999999999999999999999999999", "-999999999999999999999999999999",
+        "0" * 100 + "2147483647", "-0002147483648", "-0002147483649",
+    ]
+    rng = random.Random(901)
+    for _ in range(150):
+        number = rng.randint(-(1 << 33), 1 << 33)
+        values.append(rng.choice(["", " \t"]) + str(number) + rng.choice(["", "x", ".5", "é"]))
+
+    def oracle(value):
+        prefix = re.match(rb"[ \t\r\n]*(-?[0-9]+)", value.encode("utf-8"))
+        number = int(prefix.group(1)) if prefix else 0
+        return str(number if -(1 << 31) <= number < (1 << 31) else 0)
+
+    ec, out, err = run_and_capture('''
+        let i = 0;
+        while (i < argc()) {
+            print to_int(arg(i));
+            i += 1;
+        }
+        let bytes = new u8[4];
+        bytes[0] = to_u8(49);
+        bytes[1] = to_u8(50);
+        bytes[2] = to_u8(0);
+        bytes[3] = to_u8(57);
+        print to_int(string_from_bytes(bytes, 4));
+    ''', args=tuple(values))
+    assert ec == 0, err
+    assert out == [oracle(value) for value in values] + ["12"]

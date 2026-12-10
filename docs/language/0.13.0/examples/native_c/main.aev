@@ -1,0 +1,1 @@
+print(sample_score(20, 2.5));

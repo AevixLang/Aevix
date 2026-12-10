@@ -5,3 +5,32 @@ func path_join(base: string, right: string) : string {
     if (endswith(base, "/")) { return base + right; }
     return base + "/" + right;
 }
+
+// These helpers are lexical POSIX operations. They do not access the filesystem.
+func path_is_absolute(path: string): bool { return byte_at(path, 0) == 47; }
+
+func _path_without_trailing_separators(path: string): int {
+    let end = len(path);
+    while (end > 1 && byte_at(path, end - 1) == 47) { end -= 1; }
+    return end;
+}
+func _path_last_component_start(path: string, end: int): int {
+    let start = end;
+    while (start > 0 && byte_at(path, start - 1) != 47) { start -= 1; }
+    return start;
+}
+func path_basename(path: string): string {
+    let end = _path_without_trailing_separators(path);
+    if (end == 0) { return ""; }
+    if (end == 1 && path_is_absolute(path)) { return "/"; }
+    let start = _path_last_component_start(path, end);
+    return substr(path, start, end - start);
+}
+func path_parent(path: string): string {
+    let end = _path_without_trailing_separators(path);
+    if (end == 1 && path_is_absolute(path)) { return "/"; }
+    let start = _path_last_component_start(path, end);
+    if (start == 0) { return "."; }
+    while (start > 1 && byte_at(path, start - 1) == 47) { start -= 1; }
+    return substr(path, 0, start);
+}

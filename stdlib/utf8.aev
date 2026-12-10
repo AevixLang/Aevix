@@ -70,3 +70,37 @@ func utf8_validate(text: string): Utf8Validation {
     }
     return Utf8Validation { true, offset, count };
 }
+
+struct Utf8Encoding {
+    ok: bool,
+    text: string
+}
+
+func utf8_encode(scalar: int): Utf8Encoding {
+    if (scalar < 0 || scalar > 1114111 || (scalar >= 55296 && scalar <= 57343)) {
+        return Utf8Encoding { false, "" };
+    }
+
+    // Only Unicode scalar values reach these divisions and byte conversions.
+    let bytes = new u8[4];
+    if (scalar < 128) {
+        bytes[0] = to_u8(scalar);
+        return Utf8Encoding { true, string_from_bytes(bytes, 1) };
+    }
+    if (scalar < 2048) {
+        bytes[0] = to_u8(192 + scalar / 64);
+        bytes[1] = to_u8(128 + scalar % 64);
+        return Utf8Encoding { true, string_from_bytes(bytes, 2) };
+    }
+    if (scalar < 65536) {
+        bytes[0] = to_u8(224 + scalar / 4096);
+        bytes[1] = to_u8(128 + (scalar / 64) % 64);
+        bytes[2] = to_u8(128 + scalar % 64);
+        return Utf8Encoding { true, string_from_bytes(bytes, 3) };
+    }
+    bytes[0] = to_u8(240 + scalar / 262144);
+    bytes[1] = to_u8(128 + (scalar / 4096) % 64);
+    bytes[2] = to_u8(128 + (scalar / 64) % 64);
+    bytes[3] = to_u8(128 + scalar % 64);
+    return Utf8Encoding { true, string_from_bytes(bytes, 4) };
+}

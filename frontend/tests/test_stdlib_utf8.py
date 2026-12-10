@@ -115,3 +115,53 @@ print cut.ok, cut.offset, cut.count;
     assert result.stdout.splitlines() == [
         "true 6 2", "0 127757 4", "6 1 195", "false 0 0"
     ]
+
+
+@pytest.mark.parametrize("sos", [False, True])
+def test_utf8_encode_scalar_against_python(tmp_path, sos):
+    rng = random.Random(389)
+    scalars = [
+        -2147483648, -1, 0, 1, 0x7f, 0x80, 0x7ff, 0x800,
+        0xd7ff, 0xd800, 0xdbff, 0xdc00, 0xdfff, 0xe000, 0xfffe, 0xffff,
+        0x10000, 0x10ffff, 0x110000, 2147483647, ord("я"), ord("🌍"),
+    ]
+    scalars.extend(rng.randrange(0x110000) for _ in range(120))
+    scalars.extend(rng.randrange(0xd800, 0xe000) for _ in range(12))
+    lines = ['''
+import "std:utf8";
+
+func verify(scalar: int) {
+    let encoded = utf8_encode(scalar);
+    let width = len(encoded.text);
+    print encoded.ok, width;
+    let i = 0;
+    while (i < width) {
+        print byte_at(encoded.text, i);
+        i += 1;
+    }
+    let decoded = utf8_decode_at(encoded.text, 0);
+    print decoded.status, decoded.scalar, decoded.width;
+}
+''']
+    expected = []
+    for scalar in scalars:
+        lines.append(f"verify({scalar});")
+        try:
+            canonical = chr(scalar).encode("utf-8", errors="strict")
+        except ValueError:
+            expected.extend(("false 0", "1 0 0"))
+            continue
+        expected.append(f"true {len(canonical)}")
+        expected.extend(str(byte) for byte in canonical)
+        expected.append(f"0 {scalar} {len(canonical)}")
+    source = tmp_path / "utf8_encoding_oracle.aev"
+    source.write_text("\n".join(lines), encoding="utf-8")
+    env = dict(os.environ, TMPDIR=str(tmp_path))
+    env.pop("AEVIX_SOS", None)
+    cli = ROOT / ("aevix.exe" if os.name == "nt" else "aevix")
+    result = subprocess.run(
+        [cli, "run", source, *(["--sos"] if sos else [])],
+        env=env, cwd=ROOT, capture_output=True, text=True, timeout=120,
+    )
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout.splitlines() == expected

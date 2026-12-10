@@ -1,0 +1,16 @@
+import "std:terminal" as terminal;
+func restore_keys(handle: int) { terminal.close_keys(handle); }
+func restore_screen() {
+    terminal.show_cursor();
+    terminal.reset_style();
+}
+func listen_once() {
+    let keys = terminal.open_keys();
+    if (keys <= 0) { print "no keyboard terminal"; return; }
+    defer restore_keys(keys);
+    defer restore_screen();
+    terminal.hide_cursor();
+    print "press any key";
+    print terminal.read_key(keys, 1000);
+}
+listen_once();

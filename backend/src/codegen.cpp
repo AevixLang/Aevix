@@ -6,6 +6,7 @@
 // the final machine-executable code.
 // ============================================================================
 #include "codegen.hpp"
+#include "task_policy.hpp"
 #include "conversions.hpp"
 #include "sos_context.hpp"
 #include "llvm/IR/LLVMContext.h"
@@ -1192,14 +1193,20 @@ std::string CodeGenerator::expr_type_name(const std::shared_ptr<Expr>& e) {
         if (const auto fixed = aevix::fixed_conversion_target(call->callee); !fixed.empty())
             return std::string(fixed);
         static const std::map<std::string, std::string> builtin_returns = {
+            {"time_monotonic_ns", "i64"}, {"time_sleep_ns", "int"},
+            {"task_pair_i64", "int"},
+            {"task_pool_open", "int"}, {"task_submit_i64", "int"}, {"task_cancel", "int"}, {"task_take_i64", "int"}, {"task_pool_close", "int"},
             {"len", "int"}, {"argc", "int"}, {"arg", "string"}, {"read", "string"},
             {"arena_epoch_id", "i64"},
             {"file_open", "int"}, {"file_create", "int"}, {"file_next", "string"},
             {"file_status", "int"}, {"file_close", "bool"}, {"file_put", "bool"},
             {"file_stdin", "int"}, {"stdout_put", "bool"}, {"file_replace", "bool"},
+            {"terminal_stdout_is_tty", "bool"}, {"terminal_stdout_size", "i64"},
+            {"terminal_keys_open", "int"}, {"terminal_keys_close", "bool"}, {"terminal_keys_read", "int"},
             {"file_atomic_open", "int"}, {"file_atomic_commit", "bool"},
             {"file_contents", "string"},
             {"file_open_checked", "int"}, {"file_chunk", "string"},
+            {"fifo_input_open", "int"}, {"fifo_input_wait", "int"}, {"fifo_input_status", "int"}, {"fifo_input_close", "bool"}, {"fifo_input_read", "string"},
             {"dir_open", "int"}, {"dir_next", "string"},
             {"dir_status", "int"}, {"dir_close", "bool"},
             {"stderr_line", "bool"},
@@ -1379,8 +1386,10 @@ llvm::Value* CodeGenerator::coerce_expr_to(const std::shared_ptr<Expr>& e, const
 
     if (auto n = std::dynamic_pointer_cast<Number>(e)) {
         if (is_int_type_name(dest)) {
-            return llvm::ConstantInt::get(llvm_type_from_name(dest),
-                llvm::APInt(type_width_bits(dest), n->value));
+            // The context has already selected the target width. Make its
+            // modulo behavior explicit even when LLVM assertions are enabled.
+            auto bits = llvm::APInt(64, n->value).zextOrTrunc(type_width_bits(dest));
+            return llvm::ConstantInt::get(llvm_type_from_name(dest), bits);
         }
         if (is_float_type_name(dest)) {
             return llvm::ConstantFP::get(llvm_type_from_name(dest), (double)n->value);
@@ -1394,7 +1403,7 @@ llvm::Value* CodeGenerator::coerce_expr_to(const std::shared_ptr<Expr>& e, const
     if (auto neg = std::dynamic_pointer_cast<Neg>(e)) {
         if (auto inner = std::dynamic_pointer_cast<Number>(neg->value)) {
             if (is_int_type_name(dest)) {
-                llvm::APInt w(type_width_bits(dest), inner->value);
+                auto w = llvm::APInt(64, inner->value).zextOrTrunc(type_width_bits(dest));
                 w = -w;
                 return llvm::ConstantInt::get(llvm_type_from_name(dest), w);
             }
@@ -2294,6 +2303,23 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
             return builder->CreateCall(f, {av}, call->callee);
         }
 
+        if (call->callee == "time_monotonic_ns" || call->callee == "time_sleep_ns") {
+            auto* i64 = builder->getInt64Ty();
+            auto* i32 = builder->getInt32Ty();
+            if (call->callee == "time_monotonic_ns") {
+                if (!call->args.empty()) error("time_monotonic_ns() expects no arguments");
+                auto fn = module->getOrInsertFunction("__aevix_time_monotonic_ns",
+                    llvm::FunctionType::get(i64, {}, false));
+                return builder->CreateCall(fn, {});
+            }
+            if (call->args.size() != 1) error("time_sleep_ns() expects one argument");
+            auto* duration = generate_expr(call->args[0]);
+            if (!duration || !duration->getType()->isIntegerTy(64)) error("time_sleep_ns() duration must be i64");
+            auto fn = module->getOrInsertFunction("__aevix_time_sleep_ns",
+                llvm::FunctionType::get(i32, {i64}, false));
+            return builder->CreateCall(fn, {duration});
+        }
+
         // pow(base, exp) -> float
         if (call->callee == "pow" && call->args.size() == 2) {
             auto bv = generate_expr(call->args[0]);
@@ -2311,6 +2337,39 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
             return builder->CreateCall(f, {bv, ev}, "pow");
         }
 
+        if (call->callee == "terminal_stdout_is_tty" || call->callee == "terminal_stdout_size") {
+            if (!call->args.empty()) error(call->callee + "() expects no arguments");
+            const bool dimensions = call->callee == "terminal_stdout_size";
+            auto* result = dimensions ? builder->getInt64Ty() : builder->getInt32Ty();
+            auto callee = module->getOrInsertFunction("__aevix_" + call->callee,
+                llvm::FunctionType::get(result, {}, false));
+            auto* value = builder->CreateCall(callee, {});
+            if (dimensions) return value;
+            return builder->CreateICmpNE(value, builder->getInt32(0));
+        }
+
+        if (call->callee == "terminal_keys_open" || call->callee == "terminal_keys_close" ||
+            call->callee == "terminal_keys_read") {
+            const size_t count = call->callee == "terminal_keys_open" ? 0 :
+                (call->callee == "terminal_keys_close" ? 1 : 2);
+            if (call->args.size() != count) error(call->callee + "() has invalid arity");
+            auto* i32 = builder->getInt32Ty();
+            std::vector<llvm::Value*> args;
+            for (const auto& expression : call->args) {
+                auto* value = generate_expr(expression);
+                if (!value || !value->getType()->isIntegerTy(32))
+                    error(call->callee + "() requires int arguments");
+                args.push_back(value);
+            }
+            auto callee = module->getOrInsertFunction("__aevix_" + call->callee,
+                llvm::FunctionType::get(i32, std::vector<llvm::Type*>(count, i32), false));
+            auto* value = builder->CreateCall(callee, args);
+            if (call->callee == "terminal_keys_close") {
+                return builder->CreateICmpNE(value, builder->getInt32(0));
+            }
+            return value;
+        }
+
         // Stream I/O. Sema validates arity and the exact operand types.
         if (call->callee == "file_open" || call->callee == "file_create" ||
             call->callee == "file_next" || call->callee == "file_status" ||
@@ -2320,7 +2379,8 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
             call->callee == "file_contents" || call->callee == "file_atomic_open" ||
             call->callee == "file_atomic_commit" || call->callee == "file_open_checked" ||
             call->callee == "file_chunk" || call->callee == "dir_open" || call->callee == "dir_next" ||
-            call->callee == "dir_status" || call->callee == "dir_close") {
+            call->callee == "dir_status" || call->callee == "dir_close" ||
+            call->callee == "fifo_input_open" || call->callee == "fifo_input_wait" || call->callee == "fifo_input_status" || call->callee == "fifo_input_close" || call->callee == "fifo_input_read") {
             auto* pty = llvm::PointerType::getUnqual(*context);
             auto* i32 = builder->getInt32Ty();
             auto runtime_call = [&](llvm::Type* result_type, std::vector<llvm::Value*> args) {
@@ -2338,12 +2398,12 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
             auto* first = generate_expr(call->args[0]);
             if (!first) return nullptr;
             if (call->callee == "file_open" || call->callee == "file_create" ||
-                call->callee == "file_atomic_open" || call->callee == "file_open_checked")
+                call->callee == "file_atomic_open" || call->callee == "file_open_checked" || call->callee == "fifo_input_open")
                 return runtime_call(i32, {str_ptr(first), str_len(first)});
             if (call->callee == "stderr_line" || call->callee == "stdout_put")
                 return as_bool(runtime_call(i32, {str_ptr(first), str_len(first)}));
-            if (call->callee == "file_status" || call->callee == "dir_status") return runtime_call(i32, {first});
-            if (call->callee == "file_close" || call->callee == "file_atomic_commit" || call->callee == "dir_close") {
+            if (call->callee == "file_status" || call->callee == "dir_status" || call->callee == "fifo_input_status") return runtime_call(i32, {first});
+            if (call->callee == "file_close" || call->callee == "file_atomic_commit" || call->callee == "dir_close" || call->callee == "fifo_input_close") {
                 return as_bool(runtime_call(i32, {first}));
             }
 
@@ -2356,6 +2416,7 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
 
             auto* second = generate_expr(call->args[1]);
             if (!second) return nullptr;
+            if (call->callee == "fifo_input_wait") return runtime_call(i32, {first, second});
             if (call->callee == "dir_open")
                 return runtime_call(i32, {str_ptr(first), str_len(first), second});
             if (call->callee == "file_put")
@@ -2560,6 +2621,80 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
             error("abs() requires an int or float");
         }
 
+        if (auto signature=aevix_task_policy::pool_args(call->callee); !signature.empty()) {
+            using A = aevix_task_policy::PoolArg;
+            std::vector<size_t> refs;
+            for (size_t i=0;i<signature.size();++i)
+                if (signature[i]==A::word_ref) refs.push_back(i);
+            if(call->args.size()!=signature.size() || call->explicit_ref_args!=refs)
+                error(call->callee + " has invalid argument or explicit ref positions");
+            auto* ptr=llvm::PointerType::getUnqual(*context);
+            auto* i64=builder->getInt64Ty();
+            auto* i32=builder->getInt32Ty();
+            std::vector<llvm::Value*> args;
+            std::vector<llvm::Type*> types;
+            for(size_t i=0;i<signature.size();++i) {
+                llvm::Value* value=nullptr;
+                llvm::Type* type=nullptr;
+                const auto* var=dynamic_cast<const Variable*>(call->args[i].get());
+                if(signature[i]==A::worker) {
+                    if(!var || !scalar_task_functions_.count(var->name))
+                        error("ineligible "+call->callee+" worker");
+                    type=ptr;
+                    value=functions.at(var->name);
+                } else if(signature[i]==A::word_ref) {
+                    if(!var || expr_type_name(call->args[i])!="i64")
+                        error("task result requires i64 variable storage");
+                    llvm::Type* storage=nullptr;
+                    value=gen_ref_arg_ptr(call->args[i],storage);
+                    if(storage!=i64) error("task result requires i64 variable storage");
+                    type=ptr;
+                } else {
+                    type=signature[i]==A::int_value ? i32 : i64;
+                    const auto source=expr_type_name(call->args[i]);
+                    if(signature[i]==A::int_value ? (source!="int" && source!="i32") : source!="i64")
+                        error(call->callee+" argument storage does not match the scalar task signature");
+                    value=generate_expr(call->args[i]);
+                }
+                if(!value || value->getType()!=type) error("invalid scalar task storage");
+                args.push_back(value);
+                types.push_back(type);
+            }
+            auto intrinsic=module->getOrInsertFunction("__aevix_"+call->callee,
+                llvm::FunctionType::get(i32,types,false));
+            return builder->CreateCall(intrinsic,args);
+        }
+
+        if (call->callee == "task_pair_i64") {
+            if (call->args.size() != 5 || call->explicit_ref_args != std::vector<std::size_t>{3, 4})
+                error("task_pair_i64 expects worker, two i64 inputs and two explicit ref outputs");
+            const auto* name = dynamic_cast<const Variable*>(call->args[0].get());
+            if (!name || !scalar_task_functions_.count(name->name))
+                error("ineligible task_pair_i64 worker");
+            auto* worker = functions.at(name->name);
+            auto* i64 = builder->getInt64Ty();
+            auto* i32 = builder->getInt32Ty();
+            auto* ptr = llvm::PointerType::getUnqual(*context);
+            std::vector<llvm::Value*> args{worker};
+            for (size_t i = 1; i <= 2; ++i) {
+                auto* value = generate_expr(call->args[i]);
+                if (!value || value->getType() != i64 || expr_type_name(call->args[i]) != "i64")
+                    error("task_pair_i64 inputs must be i64");
+                args.push_back(value);
+            }
+            for (size_t i = 3; i <= 4; ++i) {
+                if (!dynamic_cast<const Variable*>(call->args[i].get()) || expr_type_name(call->args[i]) != "i64")
+                    error("task_pair_i64 outputs must be i64 variable storage");
+                llvm::Type* storage = nullptr;
+                auto* address = gen_ref_arg_ptr(call->args[i], storage);
+                if (!address || storage != i64) error("task_pair_i64 output storage must be i64");
+                args.push_back(address);
+            }
+            auto call_pair = module->getOrInsertFunction("__aevix_task_pair_i64",
+                llvm::FunctionType::get(i32, {ptr, i64, i64, ptr, ptr}, false));
+            return builder->CreateCall(call_pair, args);
+        }
+
         auto it = functions.find(call->callee);
         if (it == functions.end()) error("Unknown function: " + call->callee);
         llvm::Function* func = it->second;
@@ -2608,8 +2743,24 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
                 // error names the offending argument (array/slice coercions are
                 // left to coerce_expr_to, which handles fixed↔slice moves).
                 const std::string an = expr_type_name(call->args[i]);
+                // Sema allows an in-range literal to acquire the narrow
+                // parameter type. Keep the same bounds when codegen runs
+                // directly, and don't permit narrowing a nonliteral.
+                bool narrow_literal_fits = false;
+                if (ptn == "i8" || ptn == "u8" || ptn == "i16" || ptn == "u16") {
+                    const Expr* operand = call->args[i].get();
+                    const auto* neg = dynamic_cast<const Neg*>(operand);
+                    if (neg) operand = neg->value.get();
+                    if (const auto* n = dynamic_cast<const Number*>(operand)) {
+                        const int bits = type_width_bits(ptn);
+                        const bool is_unsigned = ptn[0] == 'u';
+                        const auto bound = (1ULL << (is_unsigned ? bits : bits - 1));
+                        narrow_literal_fits = (!neg || !is_unsigned) &&
+                            n->value <= bound - (neg ? 0 : 1);
+                    }
+                }
                 if (!an.empty() && an != ptn && an.find('[') == std::string::npos
-                    && !can_implicit_coerce(an, ptn)) {
+                    && !narrow_literal_fits && !can_implicit_coerce(an, ptn)) {
                     llvm::Type* param_ty = func->getArg(i)->getType();
                     std::string got = llvm_type_name(llvm_type_from_name(an));
                     error("Argument " + std::to_string(i + 1) + " of '" + call->callee
@@ -2713,7 +2864,7 @@ llvm::Value* CodeGenerator::generate_expr(const std::shared_ptr<Expr>& expr) {
         auto val = generate_expr(neg->value);
         if (!val) return nullptr;
         require_numeric(val, "unary -");
-        if (val->getType()->isDoubleTy()) return builder->CreateFNeg(val, "negtmp");
+        if (val->getType()->isFloatingPointTy()) return builder->CreateFNeg(val, "negtmp");
         return builder->CreateNeg(val, "negtmp");
     }
     if (auto cmp = std::dynamic_pointer_cast<CmpOp>(expr)) {
@@ -3846,7 +3997,15 @@ void CodeGenerator::generate_for_in(const ForIn& fi) {
 
     push_scope();
     auto xalloc = hot_alloca(elem, nullptr, fi.var);
-    define_var(fi.var, xalloc, elem);
+    // LLVM integer types do not record signedness. Preserve the source
+    // element type only when it is a known unsigned width matching the IR.
+    const auto element_name = index_elem_type_name(expr_type_name(fi.iterable));
+    const bool unsigned_element =
+        (elem->isIntegerTy(8) && element_name == "u8") ||
+        (elem->isIntegerTy(16) && element_name == "u16") ||
+        (elem->isIntegerTy(32) && element_name == "u32") ||
+        (elem->isIntegerTy(64) && element_name == "u64");
+    define_var(fi.var, xalloc, elem, unsigned_element ? element_name : "");
 
     auto i = hot_alloca(builder->getInt32Ty(), nullptr, "forin.i");
     builder->CreateStore(builder->getInt32(0), i);
@@ -4175,7 +4334,10 @@ void CodeGenerator::generate_program(const Program& program,
         if (stmt->kind == Stmt::Kind::EnumDecl && stmt->enum_decl) register_enum(*stmt->enum_decl);
     }
     for (const auto& stmt : program.body) {
-        if (stmt->kind == Stmt::Kind::FuncDecl && stmt->func_decl) declare_func(*stmt->func_decl);
+        if (stmt->kind == Stmt::Kind::FuncDecl && stmt->func_decl) {
+            declare_func(*stmt->func_decl);
+            if (aevix_task_policy::admits(*stmt->func_decl)) scalar_task_functions_.insert(stmt->func_decl->name);
+        }
     }
     for (const auto& declaration : native) {
         const auto& name = declaration.first;

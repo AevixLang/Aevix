@@ -9,6 +9,7 @@
 #include "diagnostic.hpp"
 #include "conversions.hpp"
 #include "native_signatures.hpp"
+#include "task_policy.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -302,15 +303,21 @@ private:
             {"argc",   "int"},
             {"arena_epoch_id", "i64"},
             {"arg",    "string"},
+            {"time_monotonic_ns", "i64"}, {"time_sleep_ns", "int"},
             {"read",   "string"},
             {"write",  "bool"},
             {"input",  "string"},
+            {"task_pair_i64", "int"},
+            {"task_pool_open", "int"}, {"task_submit_i64", "int"}, {"task_cancel", "int"}, {"task_take_i64", "int"}, {"task_pool_close", "int"},
             {"file_open", "int"}, {"file_create", "int"}, {"file_next", "string"},
             {"file_status", "int"}, {"file_close", "bool"}, {"file_put", "bool"},
             {"file_stdin", "int"}, {"stdout_put", "bool"}, {"file_replace", "bool"},
+            {"terminal_stdout_is_tty", "bool"}, {"terminal_stdout_size", "i64"},
+            {"terminal_keys_open", "int"}, {"terminal_keys_close", "bool"}, {"terminal_keys_read", "int"},
             {"file_atomic_open", "int"}, {"file_atomic_commit", "bool"},
             {"file_contents", "string"},
             {"file_open_checked", "int"}, {"file_chunk", "string"},
+            {"fifo_input_open", "int"}, {"fifo_input_wait", "int"}, {"fifo_input_status", "int"}, {"fifo_input_close", "bool"}, {"fifo_input_read", "string"},
             {"dir_open", "int"}, {"dir_next", "string"},
             {"dir_status", "int"}, {"dir_close", "bool"},
             {"stderr_line", "bool"},
@@ -899,6 +906,55 @@ void Checker::check_struct_lit(StructLiteral* sl) {
 }
 
 std::string Checker::check_call(Call* c) {
+    if (auto signature=aevix_task_policy::pool_args(c->callee); !signature.empty()) {
+        using A = aevix_task_policy::PoolArg;
+        std::vector<size_t> refs;
+        for (size_t i=0;i<signature.size();++i)
+            if (signature[i]==A::word_ref) refs.push_back(i);
+        if(c->args.size()!=signature.size() || c->explicit_ref_args!=refs) {
+            error(c->callee + " has invalid argument or explicit ref positions", c->line, c->col);
+            return "int";
+        }
+        for (size_t i=0;i<signature.size();++i) {
+            const auto* arg=c->args[i].get();
+            const auto* name=dynamic_cast<const Variable*>(arg);
+            if (signature[i]==A::worker) {
+                const FuncDecl* worker=nullptr;
+                if(name) for(const auto& stmt:program_.body)
+                    if(stmt->kind==Stmt::Kind::FuncDecl && stmt->func_decl->name==name->name)
+                        worker=stmt->func_decl.get();
+                if(!worker || !aevix_task_policy::admits(*worker))
+                    error(c->callee+" worker must be an eligible local scalar i64(i64) function",arg->line,arg->col);
+            } else {
+                const auto type=infer(c->args[i].get());
+                if(signature[i]==A::int_value ? (type!="int" && type!="i32") :
+                    (type!="i64" || (signature[i]==A::word_ref && !name)))
+                    error(c->callee+" argument storage does not match the scalar task signature",arg->line,arg->col);
+            }
+        }
+        return "int";
+    }
+    if (c->callee == "task_pair_i64") {
+        if (c->args.size() != 5 || c->explicit_ref_args != std::vector<std::size_t>{3, 4}) {
+            error("task_pair_i64 expects worker, two i64 inputs and two explicit ref outputs", c->line, c->col);
+            return "int";
+        }
+        const auto* name = dynamic_cast<const Variable*>(c->args[0].get());
+        const FuncDecl* worker = nullptr;
+        if (name) for (const auto& stmt : program_.body) {
+            if (stmt->kind == Stmt::Kind::FuncDecl && stmt->func_decl->name == name->name)
+                worker = stmt->func_decl.get();
+        }
+        if (!worker || !aevix_task_policy::admits(*worker))
+            error("task_pair_i64 worker must be an eligible local scalar i64(i64) function",
+                  c->args[0]->line, c->args[0]->col);
+        for (size_t i = 1; i < 5; ++i) {
+            const auto* arg = c->args[i].get();
+            if ((i >= 3 && !dynamic_cast<const Variable*>(arg)) || infer(c->args[i].get()) != "i64")
+                error("task_pair_i64 inputs and ref output storage must be i64", arg->line, arg->col);
+        }
+        return "int";
+    }
     if (!c->explicit_ref_args.empty()) {
         auto declared = funcs_.find(c->callee);
         const bool aevix_function = declared != funcs_.end() &&
@@ -962,6 +1018,29 @@ std::string Checker::check_call(Call* c) {
     if (bi != builtins().end()) {
         // Validate argument counts and types for builtins.
         const std::string& name = c->callee;
+        if (name == "time_monotonic_ns" || name == "time_sleep_ns") {
+            if (name == "time_monotonic_ns") {
+                if (!c->args.empty()) error(name + "() expects no arguments", c->line, c->col);
+            } else if (c->args.size() != 1) {
+                error(name + "() expects one argument", c->line, c->col);
+            } else if (infer(c->args[0].get()) != "i64") {
+                error(name + "() duration must be i64", c->line, c->col);
+            }
+            return bi->second;
+        }
+        if (name == "terminal_keys_open" || name == "terminal_keys_close" || name == "terminal_keys_read") {
+            const size_t count = name == "terminal_keys_open" ? 0 : (name == "terminal_keys_close" ? 1 : 2);
+            if (c->args.size() != count) {
+                error(name + "() expects " + std::to_string(count) + " argument(s)", c->line, c->col);
+                return bi->second;
+            }
+            for (size_t i = 0; i < count; ++i) {
+                auto ty = infer(c->args[i].get());
+                if (ty != "int" && ty != "i32")
+                    error(name + "() requires int arguments", c->line, c->col);
+            }
+            return bi->second;
+        }
         if (name == "string_from_bytes") {
             if (c->args.size() != 2) {
                 error("string_from_bytes() expects two arguments", c->line, c->col);
@@ -981,14 +1060,15 @@ std::string Checker::check_call(Call* c) {
             name == "file_contents" || name == "file_atomic_open" ||
             name == "file_atomic_commit" || name == "file_open_checked" ||
             name == "file_chunk" || name == "dir_open" || name == "dir_next" ||
-            name == "dir_status" || name == "dir_close") {
+            name == "dir_status" || name == "dir_close" ||
+            name == "fifo_input_open" || name == "fifo_input_wait" || name == "fifo_input_status" || name == "fifo_input_close" || name == "fifo_input_read") {
             bool first_string = name == "file_open" || name == "file_create" ||
                                 name == "stderr_line" || name == "stdout_put" ||
                                 name == "file_replace" || name == "file_atomic_open" ||
-                                name == "file_open_checked" || name == "dir_open";
+                                name == "file_open_checked" || name == "dir_open" || name == "fifo_input_open";
             bool two_args = name == "file_next" || name == "file_put" ||
                             name == "file_replace" || name == "file_contents" ||
-                            name == "file_chunk" || name == "dir_open";
+                            name == "file_chunk" || name == "dir_open" || name == "fifo_input_wait" || name == "fifo_input_read";
             if (c->args.size() != (two_args ? 2 : 1)) {
                 error(name + "() expects " + (two_args ? "two arguments" : "one argument"), c->line, c->col);
                 return bi->second;
@@ -1006,7 +1086,8 @@ std::string Checker::check_call(Call* c) {
         if (name == "len" && c->args.size() != 1)
             error("len() expects one argument", c->line, c->col);
         else if ((name == "argc" || name == "input" || name == "file_stdin" ||
-                  name == "arena_epoch_id") && c->args.size() != 0)
+                  name == "arena_epoch_id" || name == "terminal_stdout_is_tty" ||
+                  name == "terminal_stdout_size") && c->args.size() != 0)
             error(name + "() expects no arguments", c->line, c->col);
         else if (name == "arg" && c->args.size() != 1)
             error("arg() expects one argument", c->line, c->col);

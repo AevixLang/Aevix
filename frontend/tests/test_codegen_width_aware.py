@@ -94,6 +94,74 @@ def test_u8_unsigned_compare_lit():
     assert out == ["true"]
 
 
+def test_u8_for_in_item_preserves_unsigned_conversions():
+    ec, out, err = run_and_capture(
+        "func check(items: u8[]) {\n"
+        "    for item in items { print to_i32(item), to_i64(item), to_u32(item); }\n"
+        "}\n"
+        "let fixed: u8[2] = [to_u8(128), to_u8(255)];\n"
+        "for item in fixed { print to_i32(item), to_i64(item), to_u32(item); }\n"
+        "let items: u8[] = [to_u8(127), to_u8(255)];\n"
+        "check(items);\n"
+    )
+    assert (ec, out, err) == (0, [
+        "128 128 128", "255 255 255", "127 127 127", "255 255 255",
+    ], "")
+
+
+def test_i8_for_in_item_still_sign_extends():
+    ec, out, err = run_and_capture(
+        "let items: i8[] = [to_i8(-128), to_i8(-1)];\n"
+        "for item in items { print to_i32(item), to_i64(item); }\n"
+    )
+    assert (ec, out, err) == (0, ["-128 -128", "-1 -1"], "")
+
+
+def test_unsigned_wide_for_in_fixed_and_sliced():
+    ec, out, err = run_and_capture(
+        """
+        let hi16: u16 = 65535;
+        let hi32: u32 = 4294967295;
+        let hi64: u64 = 18446744073709551615;
+        let a: u16[2] = [hi16, to_u16(17)];
+        let b: u32[2] = [hi32, to_u32(19)];
+        let c: u64[2] = [hi64, to_u64(23)];
+        for v in a { print v, to_i32(v); }
+        for v in b { print v, to_i64(v); }
+        for v in c { print v, v > to_u64(99); }
+        let sa: u16[] = [hi16, to_u16(3)];
+        let sb: u32[] = [hi32, to_u32(5)];
+        let sc: u64[] = [hi64, to_u64(7)];
+        for v in sa { print v, to_i32(v); }
+        for v in sb { print v, to_i64(v); }
+        for v in sc { print v, v > to_u64(99); }
+        """
+    )
+    assert (ec, out, err) == (0, [
+        "65535 65535", "17 17", "4294967295 4294967295", "19 19",
+        "18446744073709551615 true", "23 false",
+        "65535 65535", "3 3", "4294967295 4294967295", "5 5",
+        "18446744073709551615 true", "7 false",
+    ], "")
+
+
+def test_signed_wide_for_in_still_prints_signed_values():
+    ec, out, err = run_and_capture(
+        """
+        let a: i16[2] = [to_i16(-32768), to_i16(-1)];
+        let b: i32[2] = [-2147483648, -1];
+        let c: i64[] = [to_i64(-5), to_i64(-1)];
+        for v in a { print v, to_i32(v); }
+        for v in b { print v, to_i64(v); }
+        for v in c { print v, v < to_i64(0); }
+        """
+    )
+    assert (ec, out, err) == (0, [
+        "-32768 -32768", "-1 -1", "-2147483648 -2147483648",
+        "-1 -1", "-5 true", "-1 true",
+    ], "")
+
+
 # --- signed i8 arithmetic (sign-extends at link time) ---
 
 def test_i8_arith_narrowing_vars():
@@ -122,6 +190,26 @@ def test_f32_arith():
     )
     assert ec == 0, err
     assert out == ["3.750000", "3.375000"]
+
+
+def test_f32_negation_inferred_type():
+    ec, out, err = run_and_capture(
+        "let x: f32 = 3.25;\n"
+        "let y = -x;\n"
+        "func accept(x: ref f32) { print x; }\n"
+        "accept(ref y);\n"
+    )
+    assert (ec, out, err) == (0, ["-3.250000"], "")
+
+
+def test_f32_negation_return_type_and_signed_zero():
+    ec, out, err = run_and_capture(
+        "func negate(x: f32): f32 { return -x; }\n"
+        "let positive = to_f32(0.0);\n"
+        "let negative = to_f32(-0.0);\n"
+        "print negate(positive), negate(negative), negate(to_f32(3.25));\n"
+    )
+    assert (ec, out, err) == (0, ["-0.000000 0.000000 -3.250000"], "")
 
 
 # --- enums: variant inference, equality, printing ---
@@ -192,6 +280,16 @@ def test_implicit_int_const_wraps_into_i8_with_no_width_error():
     assert out == [","]
 
 
+def test_backend_narrow_literals_truncate_with_llvm_assertions():
+    ec, out, err = run_and_capture(
+        "let positive: i8 = 300;\n"
+        "let negative: i8 = -300;\n"
+        "let wide: u16 = 65537;\n"
+        "print to_i32(positive), to_i32(negative), to_i32(wide);\n"
+    )
+    assert (ec, out, err) == (0, ["44 -44 1"], "")
+
+
 def test_implicit_int_var_narrowing_rejected():
     # Narrowing an i32 VARIABLE to i8 is not implicit — it requires to_ .
     ec, err = compile_only("let x: int = 300;\nlet b: i8 = x;\n")
@@ -234,3 +332,25 @@ def test_compound_assignment_accepts_int_alias_in_both_directions():
     result, output, error = run_and_capture(code)
     assert result == 0, error
     assert output == ["11", "13"]
+
+
+def test_narrow_value_arguments_materialize_in_range_integer_literals():
+    for kind, low, high in [
+        ("i8", -128, 127), ("u8", 0, 255), ("i16", -32768, 32767), ("u16", 0, 65535)
+    ]:
+        ec, out, err = run_and_capture(
+            f"func read_value(value: {kind}): i32 {{ return to_i32(value); }}\n"
+            f"print read_value({low}), read_value({high});\n"
+        )
+        assert (ec, out, err) == (0, [f"{low} {high}"], "")
+
+
+def test_narrow_value_arguments_do_not_truncate_invalid_literals_or_variables():
+    for kind, invalid in [("i8", -129), ("u8", 256), ("i16", 32768), ("u16", -1)]:
+        signature = f"func read_value(value: {kind}): i32 {{ return to_i32(value); }}\n"
+        for args in [
+            f"print read_value({invalid});\n",
+            "let wide: i32 = 1;\nprint read_value(wide);\n",
+        ]:
+            ec, err = compile_only(signature + args)
+            assert ec != 0, (kind, args, err)

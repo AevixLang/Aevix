@@ -16,6 +16,7 @@
 #include <string.h>
 #include <math.h>
 #include <errno.h>
+#include <time.h>
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -23,6 +24,11 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/mman.h>
+#include <sys/ioctl.h>
+#include <poll.h>
+#include <signal.h>
+#include <termios.h>
+#include <time.h>
 #include <unistd.h>
 #endif
 
@@ -43,12 +49,21 @@ typedef struct arena_frame {
     int64_t identity;
 } arena_frame;
 
-static arena_chunk* cur_chunk = NULL;
-static size_t cur_off = 0;
+typedef struct arena_state {
+    arena_chunk* cur_chunk;
+    size_t cur_off;
+    arena_frame frames[ARENA_MAX_EPOCHS];
+    size_t frame_depth;
+    int64_t last_epoch_identity;
+} arena_state;
 
-static arena_frame frames[ARENA_MAX_EPOCHS];
-static size_t frame_depth = 0;
-static int64_t last_epoch_identity = 0;
+typedef struct arena_checkpoint {
+    arena_state* owner;
+    int32_t depth;
+} arena_checkpoint;
+
+/* The synchronous generated-code ABI remains bound to one root arena. */
+static arena_state root_arena;
 
 #if defined(_WIN32)
 /* VirtualAlloc commits eagerly; Windows does not overcommit, so the arena is
@@ -86,16 +101,16 @@ static void arena_oom(void) {
 
 /* Makes sure the current chunk fits `need` more bytes, opening a new mapping
  * otherwise. Allocations never span chunk boundaries. */
-static void ensure_capacity(size_t need) {
-    if (cur_chunk != NULL && cur_off + need <= cur_chunk->capacity) return;
+static void ensure_capacity(arena_state* state, size_t need) {
+    if (state->cur_chunk != NULL && state->cur_off + need <= state->cur_chunk->capacity) return;
     const size_t capacity = need > ARENA_CHUNK ? need : ARENA_CHUNK;
     uint8_t* memory = NULL;
     if (!reserve_chunk(ARENA_ALIGN + capacity, &memory)) arena_oom();
     arena_chunk* fresh = (arena_chunk*)memory;
-    fresh->previous = cur_chunk;
+    fresh->previous = state->cur_chunk;
     fresh->capacity = capacity;
-    cur_chunk = fresh;
-    cur_off = 0;
+    state->cur_chunk = fresh;
+    state->cur_off = 0;
 }
 
 /* Internal compiler guard for integer /, %, and /= after coercion. */
@@ -119,42 +134,62 @@ void __aevix_invalid_array_length(void) {
     exit(1);
 }
 
-void* __aevix_alloc(int32_t bytes) {
+static void* arena_alloc(arena_state* state, int32_t bytes) {
     if (bytes < 0) arena_oom();
     size_t need = (size_t)bytes;
-    size_t aligned = (cur_off + (ARENA_ALIGN - 1)) & ~(ARENA_ALIGN - 1);
-    cur_off = aligned;
-    ensure_capacity(need);
-    uint8_t* p = (uint8_t*)cur_chunk + ARENA_ALIGN + cur_off;
-    cur_off += need;
+    size_t aligned = (state->cur_off + (ARENA_ALIGN - 1)) & ~(ARENA_ALIGN - 1);
+    state->cur_off = aligned;
+    ensure_capacity(state, need);
+    uint8_t* p = (uint8_t*)state->cur_chunk + ARENA_ALIGN + state->cur_off;
+    state->cur_off += need;
     return p;
 }
 
-int32_t __aevix_epoch_begin(void) {
-    if (cur_chunk == NULL) ensure_capacity(ARENA_CHUNK);
-    if (frame_depth >= ARENA_MAX_EPOCHS || last_epoch_identity == INT64_MAX) arena_oom();
-    frames[frame_depth].chunk = cur_chunk;
-    frames[frame_depth].off = cur_off;
-    frames[frame_depth].identity = ++last_epoch_identity;
-    return (int32_t)++frame_depth;
+static arena_checkpoint arena_epoch_begin(arena_state* state) {
+    if (state->cur_chunk == NULL) ensure_capacity(state, ARENA_CHUNK);
+    if (state->frame_depth >= ARENA_MAX_EPOCHS || state->last_epoch_identity == INT64_MAX) arena_oom();
+    state->frames[state->frame_depth].chunk = state->cur_chunk;
+    state->frames[state->frame_depth].off = state->cur_off;
+    state->frames[state->frame_depth].identity = ++state->last_epoch_identity;
+    return (arena_checkpoint){state, (int32_t)++state->frame_depth};
 }
 
-void __aevix_epoch_end(int32_t saved) {
-    if (saved <= 0 || (size_t)saved > frame_depth) arena_oom();
-    frame_depth = (size_t)saved - 1;
-    const arena_frame frame = frames[frame_depth];
-    while (cur_chunk != frame.chunk) {
-        arena_chunk* discarded = cur_chunk;
-        cur_chunk = discarded->previous;
+/* Checkpoint depths and epoch identities are meaningful only in their
+ * owning arena. Do not pass an epoch identity as a cross-arena capability. */
+static int arena_epoch_end(arena_state* state, arena_checkpoint checkpoint) {
+    const int32_t saved = checkpoint.depth;
+    if (checkpoint.owner != state || saved <= 0 || (size_t)saved > state->frame_depth) return 0;
+    state->frame_depth = (size_t)saved - 1;
+    const arena_frame frame = state->frames[state->frame_depth];
+    while (state->cur_chunk != frame.chunk) {
+        arena_chunk* discarded = state->cur_chunk;
+        state->cur_chunk = discarded->previous;
         release_chunk(discarded);
     }
-    cur_off = frame.off;
+    state->cur_off = frame.off;
+    return 1;
 }
 
 /* A backing allocation belongs to a particular frame, not its reused depth.
  * Zero is reserved for allocations outside explicit epochs. */
+static int64_t arena_epoch_id(const arena_state* state) {
+    return state->frame_depth == 0 ? 0 : state->frames[state->frame_depth - 1].identity;
+}
+
+void* __aevix_alloc(int32_t bytes) {
+    return arena_alloc(&root_arena, bytes);
+}
+
+int32_t __aevix_epoch_begin(void) {
+    return arena_epoch_begin(&root_arena).depth;
+}
+
+void __aevix_epoch_end(int32_t saved) {
+    if (!arena_epoch_end(&root_arena, (arena_checkpoint){&root_arena, saved})) arena_oom();
+}
+
 int64_t __aevix_arena_epoch_id(void) {
-    return frame_depth == 0 ? 0 : frames[frame_depth - 1].identity;
+    return arena_epoch_id(&root_arena);
 }
 
 /* Content equality for string slices: returns 1 if both slices hold the same
@@ -208,9 +243,28 @@ int32_t __aevix_write_file(const uint8_t* path, const uint8_t* data, int32_t len
     return w == (size_t)len ? 1 : 0;
 }
 
+/* Stdio may buffer unread bytes even after a handle closes. A process that
+ * has borrowed it does not switch back to direct fd reads. */
+static int aevix_stdin_line_used;
+#include "aevix_terminal_input.inc"
+
+static int aevix_terminal_keys_owns_input(void) {
+#if defined(_WIN32)
+    return 0;
+#else
+    return aevix_raw_active != 0;
+#endif
+}
+
 /* Reads one line from stdin (without the trailing newline) into the arena.
  * On EOF returns NULL/0, i.e. the caller sees "". */
 void __aevix_read_line(uint8_t** out_ptr, int32_t* out_len) {
+    if (aevix_terminal_keys_owns_input()) {
+        *out_ptr = NULL;
+        *out_len = 0;
+        return;
+    }
+    aevix_stdin_line_used = 1;
     char* line = NULL;
     size_t cap = 0;
     ssize_t n = getline(&line, &cap, stdin);
@@ -308,6 +362,7 @@ int32_t __aevix_file_create(const uint8_t* path, int32_t len) {
 
 /* Borrow stdio's buffered stream so bytes buffered by input() are not lost. */
 int32_t __aevix_file_stdin(void) {
+    if (aevix_terminal_keys_owns_input()) return 0;
     size_t free_slot = FILE_SLOT_COUNT;
     for (size_t i = 0; i < FILE_SLOT_COUNT; ++i) {
         if (file_slots[i].file == stdin) return 0;
@@ -316,6 +371,7 @@ int32_t __aevix_file_stdin(void) {
     if (free_slot == FILE_SLOT_COUNT || next_file_handle > INT32_MAX) return 0;
     int32_t handle = (int32_t)next_file_handle++;
     file_slots[free_slot] = (struct aevix_file_stream){.file = stdin, .handle = handle, .status = FILE_OK, .mode = FILE_READ};
+    aevix_stdin_line_used = 1;
     return handle;
 }
 
@@ -458,6 +514,28 @@ int32_t __aevix_file_put(int32_t handle, const uint8_t* data, int32_t len) {
         return 0;
     }
     return 1;
+}
+
+/* Read-only output-terminal queries. Neither function consumes stdin or
+ * changes console mode; callers re-query after a resize. */
+int32_t __aevix_terminal_stdout_is_tty(void) {
+#if defined(_WIN32)
+    return 0; /* The ANSI terminal contract is POSIX for now. */
+#else
+    return isatty(STDOUT_FILENO) == 1;
+#endif
+}
+
+int64_t __aevix_terminal_stdout_size(void) {
+#if defined(_WIN32)
+    return 0;
+#else
+    struct winsize size = {0};
+    if (!__aevix_terminal_stdout_is_tty() ||
+        ioctl(STDOUT_FILENO, TIOCGWINSZ, &size) != 0 ||
+        size.ws_col == 0 || size.ws_row == 0) return 0;
+    return (int64_t)size.ws_row * INT64_C(65536) + size.ws_col;
+#endif
 }
 
 int32_t __aevix_stdout_put(const uint8_t* data, int32_t len) {
@@ -739,18 +817,24 @@ void __aevix_dir_next(int32_t handle, uint8_t** out_ptr, int32_t* out_len) {
 }
 
 /* to_int(s): parses the leading decimal integer of a slice. Leading whitespace
- * and an optional '-' are honored; parsing stops at the first non-digit. */
+ * and an optional '-' are honored; parsing stops at the first non-digit.
+ * Return zero when no prefix is present or its value does not fit int32_t. */
 int32_t __aevix_parse_int(const uint8_t* s, int32_t len) {
     int32_t i = 0;
     while (i < len && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r')) ++i;
     int neg = 0;
     if (i < len && s[i] == '-') { neg = 1; ++i; }
-    int32_t acc = 0;
+    const uint32_t minimum_magnitude = (uint32_t)INT32_MAX + 1u;
+    const uint32_t limit = neg ? minimum_magnitude : (uint32_t)INT32_MAX;
+    uint32_t acc = 0;
     while (i < len && s[i] >= '0' && s[i] <= '9') {
-        acc = acc * 10 + (s[i] - '0');
+        uint32_t digit = (uint32_t)(s[i] - '0');
+        if (acc > (limit - digit) / 10u) return 0;
+        acc = acc * 10u + digit;
         ++i;
     }
-    return neg ? -acc : acc;
+    if (neg && acc == minimum_magnitude) return INT32_MIN;
+    return neg ? -(int32_t)acc : (int32_t)acc;
 }
 
 /* to_float(s): parses the leading floating-point number of a slice using a
@@ -1041,6 +1125,10 @@ void __aevix_join(const uint8_t* sep, int32_t seplen,
     *out_len = total;
 }
 
+#include "aevix_task_pair.inc"
+#include "aevix_scalar_pool.inc"
+#include "aevix_fifo_input.inc"
+
 /* assert(cond): if cond is 0, print error and exit(1) */
 void aevix_assert(int32_t cond) {
     if (!cond) {
@@ -1062,3 +1150,38 @@ double __aevix_exp_f64(double x) { return exp(x); }
 double __aevix_floor_f64(double x) { return floor(x); }
 double __aevix_ceil_f64(double x) { return ceil(x); }
 double __aevix_pow_f64(double base, double exp) { return pow(base, exp); }
+
+/* Time is independent of the arena and the local calendar. POSIX clock
+ * samples are converted without overflowing the signed language type. */
+int64_t __aevix_time_monotonic_ns(void) {
+#if defined(_WIN32)
+    return -1;
+#else
+    struct timespec value = {0};
+    if (clock_gettime(CLOCK_MONOTONIC, &value) != 0 ||
+        value.tv_sec < 0 || value.tv_nsec < 0 || value.tv_nsec >= 1000000000L)
+        return -1;
+    const uint64_t seconds = (uint64_t)value.tv_sec;
+    const uint64_t nanos = (uint64_t)value.tv_nsec;
+    if (seconds > ((uint64_t)INT64_MAX - nanos) / UINT64_C(1000000000))
+        return -1;
+    return (int64_t)(seconds * UINT64_C(1000000000) + nanos);
+#endif
+}
+
+/* 0: completed; -1: out of range; -2: interrupted; -3: OS unavailable.
+ * Do not silently retry after interruption: control belongs to the caller. */
+int32_t __aevix_time_sleep_ns(int64_t nanos) {
+    if (nanos < 0 || nanos > INT64_C(86400000000000)) return -1;
+    if (nanos == 0) return 0;
+#if defined(_WIN32)
+    return -3;
+#else
+    const struct timespec request = {
+        (time_t)(nanos / INT64_C(1000000000)),
+        (long)(nanos % INT64_C(1000000000))
+    };
+    if (nanosleep(&request, NULL) == 0) return 0;
+    return errno == EINTR ? -2 : -3;
+#endif
+}

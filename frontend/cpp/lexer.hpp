@@ -271,7 +271,10 @@ private:
             case ';': return {TokType::SEMI, ";", sl, sc};
             case ',': return {TokType::COMMA, ",", sl, sc};
             case '.':
-                if (peek() == '.' && peek2() == '<') {
+                if (peek() == '.') {
+                    if (peek2() != '<') {
+                        throw SourceError("unsupported range operator; use '..<' for a half-open range", sl, sc);
+                    }
                     advance();
                     advance();
                     return {TokType::RANGE_EXCLUSIVE, "..<", sl, sc};

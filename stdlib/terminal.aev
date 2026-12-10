@@ -1,0 +1,60 @@
+// std:terminal — explicit output controls for the active POSIX terminal.
+// Input mode is not changed by any function in this module.
+struct Viewport {
+    known: bool,
+    columns: int,
+    rows: int
+}
+
+func is_output_tty(): bool {
+    return terminal_stdout_is_tty();
+}
+
+func size(): Viewport {
+    let encoded = terminal_stdout_size();
+    if (encoded == to_i64(0)) { return Viewport { false, 0, 0 }; }
+    let columns: i64 = encoded % to_i64(65536);
+    let rows: i64 = encoded / to_i64(65536);
+    return Viewport { true, to_i32(columns), to_i32(rows) };
+}
+
+func _terminal_csi(tail: string): bool {
+    if (!is_output_tty()) { return false; }
+    epoch {
+        let esc = new u8[1];
+        esc[0] = to_u8(27);
+        let prefix = string_from_bytes(esc, 1);
+        return stdout_put(prefix + "[" + tail);
+    }
+    return false;
+}
+
+// Position is one-based. These functions do not clamp to the current viewport.
+func move_to(row: int, column: int): bool {
+    if (row < 1 || row > 65535 || column < 1 || column > 65535) { return false; }
+    return _terminal_csi(f"{row};{column}H");
+}
+
+func clear_screen(): bool { return _terminal_csi("2J"); }
+func hide_cursor(): bool { return _terminal_csi("?25l"); }
+func show_cursor(): bool { return _terminal_csi("?25h"); }
+func reset_style(): bool { return _terminal_csi("0m"); }
+
+func _terminal_rgb(r: int, g: int, b: int): bool {
+    return r >= 0 && r <= 255 && g >= 0 && g <= 255 && b >= 0 && b <= 255;
+}
+
+func foreground_rgb(r: int, g: int, b: int): bool {
+    if (!_terminal_rgb(r, g, b)) { return false; }
+    return _terminal_csi(f"38;2;{r};{g};{b}m");
+}
+
+func background_rgb(r: int, g: int, b: int): bool {
+    if (!_terminal_rgb(r, g, b)) { return false; }
+    return _terminal_csi(f"48;2;{r};{g};{b}m");
+}
+
+// Local key input session: single synchronous owner, before buffered stdin.
+func open_keys(): int { return terminal_keys_open(); }
+func read_key(handle: int, timeout_ms: int): int { return terminal_keys_read(handle, timeout_ms); }
+func close_keys(handle: int): bool { return terminal_keys_close(handle); }

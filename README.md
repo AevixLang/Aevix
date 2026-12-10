@@ -49,7 +49,8 @@ Aevix aims to push beyond existing languages by combining:
 ### 📘 Language Documentation
 *For those writing code in Aevix.*
 - [Aevix Manifest](Aevix-Manifest.md) — The vision, core pillars, and high-level goals.
-- [Language Syntax](Syntax.md) — Complete grammar, type system, and usage guide.
+- [Versioned Language Reference](docs/language/README.md) — Choose the detailed reference for your compiler version.
+- [Language Syntax](Syntax.md) — Quick syntax and usage guide.
 
 ### 🛠 Compiler Documentation
 *For those contributing to the Aevix toolchain.*

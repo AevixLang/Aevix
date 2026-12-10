@@ -1,0 +1,17 @@
+func copy_stdin(): int {
+    let source = file_stdin();
+    if (source == 0) { return 2; }
+    defer file_close(source);
+    while (true) {
+        epoch {
+            let block = file_chunk(source, 4096);
+            let status = file_status(source);
+            if (status == 1) { return 0; }
+            if (status != 0) { return 2; }
+            if (!stdout_put(block)) { return 3; }
+        }
+    }
+    return 0;
+}
+
+exit(copy_stdin());

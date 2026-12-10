@@ -31,9 +31,19 @@
 // owner-only file, and does not guarantee durability after power loss. Normal
 // exit cleans abandoned stages; abrupt termination can leave a sibling temp.
 
-// Read entire file as string; returns an empty string on failure.
+// Read exact bytes to EOF and release the owned handle on every outcome.
+func _io_read_and_close(handle: int) : string {
+    if (handle == 0) { return ""; }
+    let contents = file_contents(handle, 2147483647);
+    let status = file_status(handle);
+    let closed = file_close(handle);
+    if (status != 0 || !closed) { return ""; }
+    return contents;
+}
+
+// Read entire file as bytes (also works on POSIX pipes). Empty on failure.
 func read_file(path: string) : string {
-    return read(path);
+    return _io_read_and_close(file_open(path));
 }
 
 // Write entire string to file; returns true on success.
@@ -46,15 +56,9 @@ func read_line() : string {
     return input();
 }
 
-// Read all remaining stdin as a string.
+// Read stdin as bytes so a blank line cannot be mistaken for EOF.
 func read_all() : string {
-    let out = "";
-    while (true) {
-        let line = input();
-        if (len(line) == 0) { break; }
-        out = out + line + "\n";
-    }
-    return out;
+    return _io_read_and_close(file_stdin());
 }
 
 // Print any number of values, space-separated, newline at end.
@@ -95,4 +99,34 @@ func open_directory(path: string, max_entries: int) : FsOpenResult {
     let handle = dir_open(path, max_entries);
     if (handle > 0) { return FsOpenResult { handle, 0 }; }
     return FsOpenResult { 0, 0 - handle };
+}
+
+// A successful empty read has code 0; a failed read always has empty bytes.
+// Byte storage belongs to the caller's current arena lifetime.
+struct FsReadResult {
+    data: string,
+    code: int
+}
+
+func _io_read_bounded_and_close(handle: int, max_bytes: int): FsReadResult {
+    let data = file_contents(handle, max_bytes);
+    let status = file_status(handle);
+    let closed = file_close(handle);
+    if (status != 0) { return FsReadResult { "", status }; }
+    if (!closed) { return FsReadResult { "", 2 }; }
+    return FsReadResult { data, 0 };
+}
+
+func read_file_bounded(path: string, max_bytes: int): FsReadResult {
+    if (max_bytes < 0) { return FsReadResult { "", 2 }; }
+    let handle = file_open_checked(path);
+    if (handle <= 0) { return FsReadResult { "", 0 - handle }; }
+    return _io_read_bounded_and_close(handle, max_bytes);
+}
+
+func read_stdin_bounded(max_bytes: int): FsReadResult {
+    if (max_bytes < 0) { return FsReadResult { "", 2 }; }
+    let handle = file_stdin();
+    if (handle == 0) { return FsReadResult { "", 2 }; }
+    return _io_read_bounded_and_close(handle, max_bytes);
 }

@@ -1,0 +1,32 @@
+func mutate_copy(a: int[2]) {
+    a[0] = 9;
+    print a[0];
+}
+
+func mutate_fixed(a: ref int[2]) {
+    a[0] = 8;
+}
+
+func mutate_elements(a: int[]) {
+    a[0] = 7;
+}
+
+let fixed: int[2] = [1, 2];
+mutate_copy(fixed);
+print fixed[0];
+mutate_fixed(ref fixed);
+print fixed[0];
+
+let shared: int[] = [1, 2];
+let alias = shared;
+mutate_elements(alias);
+print shared[0], alias[0];
+
+let snapshot = new int[len(shared)];
+for i in 0..<len(shared) { snapshot[i] = shared[i]; }
+epoch {
+    let scratch = new int[1];
+    scratch[0] = 6;
+    shared[0] = scratch[0];
+}
+print shared[0], snapshot[0];

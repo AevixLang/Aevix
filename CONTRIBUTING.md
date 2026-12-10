@@ -21,6 +21,10 @@ the project healthy.
 
 Language tests and golden generation use the native frontend built by `python3 bootstrap.py`.
 
+Changes to accepted or rejected syntax, behavior, diagnostics or public APIs
+must update the active version's language reference and its migration delta
+in the same branch. Follow the [documentation workflow](docs/language/MAINTAINING.md).
+
 ### Reproduce compiler CI locally
 
 On macOS ARM64, use an installed Xcode toolchain, CMake, Go 1.25+, Python 3.12

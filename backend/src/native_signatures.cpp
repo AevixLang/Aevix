@@ -47,8 +47,12 @@ bool reserved_native_symbol(std::string_view name) {
     static const std::set<std::string_view> reserved = {
         "_start", "main", "printf", "strlen", "memcpy", "memmove", "memset", "memcmp",
         "aevix_assert", "aevix_rand",
-        "len", "argc", "arg", "read", "write", "input", "file_open", "file_create",
+        "time_monotonic_ns", "time_sleep_ns",
+        "task_pair_i64", "task_pool_open", "task_submit_i64", "task_cancel", "task_take_i64", "task_pool_close", "len", "argc", "arg", "read", "write", "input", "file_open", "file_create",
         "file_next", "file_status", "file_close", "file_put", "file_stdin", "stdout_put",
+        "terminal_stdout_is_tty", "terminal_stdout_size",
+        "terminal_keys_open", "terminal_keys_close", "terminal_keys_read",
+        "fifo_input_open", "fifo_input_wait", "fifo_input_status", "fifo_input_close", "fifo_input_read",
         "file_replace", "file_atomic_open", "file_atomic_commit", "file_contents",
         "stderr_line", "to_str", "to_int", "to_float", "to_i8", "to_i16", "to_i32",
         "to_i64", "to_u8", "to_u16", "to_u32", "to_u64", "to_f32", "to_f64",

@@ -175,7 +175,9 @@ for i in -2..<1 {
 ```
 
 The operator `..<` is part of the range loop header. It separates two full
-bound expressions and can be surrounded by spaces.
+bound expressions and can be surrounded by spaces. Bare `..` and `..=` are
+not supported. For an inclusive end, use a C-style loop with an explicit
+condition such as `i <= end`.
 
 ### `break` / `continue`
 `break` exits the innermost loop; `continue` jumps to the next iteration
@@ -510,7 +512,7 @@ Built-in functions:
 | `read(fn)` | `read(fn: string) -> string` | Whole file as a string; `""` if unreadable |
 | `write(fn, s)` | `write(fn: string, s: string) -> bool` | Write `s` to `fn`, truncating; `true` on success |
 | `input()` | `input() -> string` | One line from stdin, without the trailing newline; `""` at EOF |
-| `to_int(s)` | `to_int(s: string) -> int` | Leading decimal integer of `s` (whitespace and `-` honored); `0` if none |
+| `to_int(s)` | `to_int(s: string) -> int` | Leading ASCII decimal prefix, after ASCII space/tab/CR/LF and an optional `-`; `0` if absent or outside signed 32-bit range |
 | `to_float(s)` | `to_float(s: string) -> float` | Leading floating-point number of `s`; `0.0` if none |
 | `to_str(n)` | `to_str(int or float) -> string` | Number rendered as text (floats use `%f`, matching `print`) |
 | `substr(s, start, n)` | `substr(s: string, start: int, n: int) -> string` | Clamped segment of `s`, copied to the arena |
@@ -618,6 +620,20 @@ import "std:text";      // only one module
 | `std:io` | `read_file`, `write_file`, `read_line`, `read_all`, `print_line`, `print_lines` |
 | `std:math` | `clamp`, `pow_int`, `fact`, `gcd`, `lcm`, `is_even`, `is_odd`, `pi`, `e` (float `sqrt`/`sin`/`cos`/`tan`/`log`/`exp`/`floor`/`ceil`/`pow` are builtins) |
 | `std:collections` | slice helpers and monomorphic hash maps/sets |
+
+`gcd(a, b)` and `lcm(a, b)` return nonnegative signed 32-bit results
+regardless of input sign. `gcd(0, 0)` and `lcm(a, 0)` (or `lcm(0, b)`)
+return zero. A result too large for `int` raises the standard numeric
+conversion error instead of wrapping.
+
+The `std:io` helper `read_all()` reads the remaining stdin as received, preserving blank
+lines, line delimiters and embedded NUL bytes. It does not append a newline.
+It returns an empty string on empty input, I/O failure, a conflicting stdin
+borrow, or input longer than the signed 32-bit string length limit. For
+large or untrusted input, use an explicit byte cap with `file_contents` or
+read incrementally with `file_chunk` and check `file_status`.
+
+`pad_left(s, width, fill)` and `pad_right(s, width, fill)` count width in bytes. They add whole copies of `fill`, so the result may exceed `width`. An empty `fill`, or a string already at least `width` bytes long, leaves `s` unchanged.
 
 ### Collections
 
