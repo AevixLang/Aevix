@@ -122,6 +122,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "  install [--locked] [--offline]  Materialize dependencies pinned in aevix.lock")
 	fmt.Fprintln(os.Stderr, "  vendor                   Copy dependencies into lib/vendor/")
 	fmt.Fprintln(os.Stderr, "  publish [--registry <dir>]  Pack + index to a directory registry")
+	fmt.Fprintln(os.Stderr, "  cache <command>          Inspect or explicitly clean cached package downloads")
 	fmt.Fprintln(os.Stderr, "  tree                     Print the resolved dependency graph")
 	fmt.Fprintln(os.Stderr, "  why <name>               Explain why a package is in the graph")
 }
@@ -323,6 +324,10 @@ func readManifest(root string) (*Manifest, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parsePackageManifest(data), nil
+}
+
+func parsePackageManifest(data []byte) *Manifest {
 	m := &Manifest{Deps: map[string]Dep{}}
 	section := ""
 	for _, raw := range strings.Split(string(data), "\n") {
@@ -354,7 +359,7 @@ func readManifest(root string) (*Manifest, error) {
 			}
 		}
 	}
-	return m, nil
+	return m
 }
 
 // parseInlineTable reads `{ path = "...", version = "..." }` into a Dep.

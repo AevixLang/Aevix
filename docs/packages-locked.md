@@ -83,3 +83,25 @@ licensing/readme files. It excludes hidden files, downloaded dependencies,
 the lock, unrelated files and normal build output; review all included source
 before publishing. This flow uses a private directory registry. It does not
 publish to a public service.
+
+## Inspect and clean the local package cache
+
+```sh
+aevix-pm cache path
+aevix-pm cache list
+aevix-pm cache list --json
+aevix-pm cache clean --key PACKAGE_KEY --dry-run
+aevix-pm cache clean --key PACKAGE_KEY
+aevix-pm cache clean --all --dry-run
+```
+
+Copy the exact key shown by `cache list`. It distinguishes multiple builds
+or sources of a package even if their names and versions match. The layout
+column indicates how the entry is stored, not whether its present contents
+have been reverified. A locked install continues to check content integrity.
+
+Cleaning requires a key or explicit `--all` and only removes recognized
+download-cache entries, not the cache root, project dependencies in `lib/`,
+lockfiles, or compiler build files. `--dry-run` does not modify anything.
+After cleaning, an offline restoration in a fresh project can miss entries;
+run `aevix-pm install --locked` with a network connection to download them again.
