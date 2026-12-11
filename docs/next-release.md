@@ -32,6 +32,9 @@ marked for acceptance still need implementation or release validation.
 
 ## Library authoring in the language
 
+- [x] Initial explicit generic record declarations and literals, including
+  qualified imports and checks that distinct specializations do not mix.
+
 - [ ] Support bounded user-defined type parameters on records and functions,
   with explicit type arguments as the first supported form. Instantiate each
   concrete combination once per build. A defined nominal type stays distinct

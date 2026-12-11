@@ -43,14 +43,18 @@ inline bool is_decl_stmt(const StmtPtr& s) {
 
 inline void rename_type(const RenameFn& fn, std::string& name) {
     if (name.empty()) return;
-    if (auto sum = read_builtin_sum(name)) {
+    if (auto application = read_applied_type(name)) {
         const auto mapped = fn(name);
         if (!mapped.empty()) {
             name = mapped;
             return;
         }
-        for (auto& arg : sum->arguments) rename_type(fn, arg);
-        name = sum->spelling();
+        if (!is_builtin_sum(application->kind)) {
+            const auto nominal = fn(application->kind);
+            if (!nominal.empty()) application->kind = nominal;
+        }
+        for (auto& arg : application->arguments) rename_type(fn, arg);
+        name = application->spelling();
         return;
     }
     size_t bracket = name.find('[');
@@ -99,8 +103,7 @@ inline void rename_expr_node(ExprVariant& node, const RenameFn& fn) {
         rename_expr(i->object, fn);
         rename_expr(i->index, fn);
     } else if (auto* s = std::get_if<StructLiteral>(&node)) {
-        std::string mapped = fn(s->name);
-        if (!mapped.empty()) s->name = mapped;
+        rename_type(fn, s->name);
         for (auto& arg : s->args) rename_expr(arg, fn);
     } else if (auto* p = std::get_if<Propagate>(&node)) {
         rename_expr(p->operand, fn);
@@ -184,7 +187,12 @@ inline void rename_stmt(StmtPtr& s, const RenameFn& fn) {
     } else if (auto* st = std::get_if<StructDecl>(&s->node)) {
         std::string mapped = fn(st->name);
         if (!mapped.empty()) st->name = mapped;
-        for (auto& field : st->fields) rename_type(fn, field.var_type);
+        RenameFn field_scope = [&](const std::string& name) -> std::string {
+            if (std::find(st->type_parameters.begin(), st->type_parameters.end(), name)
+                != st->type_parameters.end()) return "";
+            return fn(name);
+        };
+        for (auto& field : st->fields) rename_type(field_scope, field.var_type);
     } else if (auto* e = std::get_if<EnumDecl>(&s->node)) {
         std::string mapped = fn(e->name);
         if (!mapped.empty()) e->name = mapped;
@@ -199,6 +207,72 @@ inline void rename_stmt(StmtPtr& s, const RenameFn& fn) {
 
 inline void rename_stmts(std::vector<StmtPtr>& body, const RenameFn& fn) {
     for (auto& s : body) rename_stmt(s, fn);
+}
+
+// Emit ordinary concrete StructDecl nodes so code generation and the checked
+// AST keep the same representation. This first mode has no recursive or
+// nested applications in template fields, and materializes on explicit use.
+inline void materialize_generic_records(Program& program) {
+    std::unordered_map<std::string, const StructDecl*> templates;
+    for (const auto& stmt : program.body) {
+        const auto* record = std::get_if<StructDecl>(&stmt->node);
+        if (record && !record->type_parameters.empty() && !templates.emplace(record->name, record).second)
+            throw ImportError("duplicate generic record " + record->name);
+    }
+    std::set<std::string> seen;
+    std::vector<std::pair<StmtPtr, std::string>> generated;
+    std::vector<StmtPtr> body;
+    std::vector<std::string> sources;
+    for (std::size_t i = 0; i < program.body.size(); ++i) {
+        const auto& original = program.body[i];
+        const auto* record = std::get_if<StructDecl>(&original->node);
+        if (record && !record->type_parameters.empty()) continue;
+        RenameFn intern = [&](const std::string& spelling) -> std::string {
+            const auto application = read_applied_type(spelling);
+            if (!application || is_builtin_sum(application->kind)) return "";
+            const auto fail = [&](const std::string& message) {
+                throw ImportError(message, program.sources[i], original->line, original->col);
+            };
+            const auto it = templates.find(application->kind);
+            if (it == templates.end()) fail("unknown generic record " + application->kind);
+            const auto& declaration = *it->second;
+            if (application->arguments.size() != declaration.type_parameters.size())
+                fail("wrong number of type arguments for " + application->kind);
+            BuiltinSum identity{"Record", {application->kind}};
+            for (const auto& arg : application->arguments) identity.arguments.push_back(arg);
+            const auto internal = identity.internal_name();
+            if (seen.insert(internal).second) {
+                if (seen.size() > 128) fail("generic record specialization limit exceeded");
+                auto concrete = declaration;
+                concrete.name = internal;
+                concrete.type_parameters.clear();
+                RenameFn substitute = [&](const std::string& field_type) -> std::string {
+                    for (std::size_t j = 0; j < declaration.type_parameters.size(); ++j)
+                        if (field_type == declaration.type_parameters[j]) return application->arguments[j];
+                    return "";
+                };
+                for (auto& field : concrete.fields) {
+                    if (read_applied_type(field.var_type))
+                        fail("nested generic record fields are not supported");
+                    rename_type(substitute, field.var_type);
+                    if (field.var_type.find("][") != std::string::npos)
+                        fail("substitution produced a multidimensional field");
+                }
+                generated.emplace_back(std::make_shared<Stmt>(Stmt{
+                    std::move(concrete), original->line, original->col}), program.sources[i]);
+            }
+            return internal;
+        };
+        rename_stmt(program.body[i], intern);
+        body.push_back(original);
+        sources.push_back(program.sources[i]);
+    }
+    for (auto& [stmt, source] : generated) {
+        body.push_back(std::move(stmt));
+        sources.push_back(std::move(source));
+    }
+    program.body = std::move(body);
+    program.sources = std::move(sources);
 }
 
 inline void materialize_builtin_sums(Program& program) {

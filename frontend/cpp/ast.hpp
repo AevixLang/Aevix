@@ -197,6 +197,7 @@ struct FuncDecl {
 struct StructDecl {
     std::string name;
     std::vector<StructField> fields;
+    std::vector<std::string> type_parameters = {};
 };
 
 struct StructField {

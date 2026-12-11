@@ -2,6 +2,7 @@
 #include "ast.hpp"
 #include "lexer.hpp"
 #include "builtin_sum.hpp"
+#include <algorithm>
 #include <functional>
 #include <utility>
 
@@ -87,13 +88,13 @@ private:
         return sum.spelling();
     }
 
-    bool looks_like_sum_variant() const {
-        if (tokens[pos].type != TokType::LT) return false;
+    bool looks_like_type_suffix(std::size_t at, TokType following) const {
+        if (at >= tokens.size() || tokens[at].type != TokType::LT) return false;
         // A constructor or pattern needs the dot immediately after the type
         // arguments. Without it, '<' remains the ordinary comparison token.
-        for (std::size_t i = pos + 1; i + 1 < tokens.size(); ++i) {
+        for (std::size_t i = at + 1; i + 1 < tokens.size(); ++i) {
             switch (tokens[i].type) {
-                case TokType::GT: return tokens[i + 1].type == TokType::DOT;
+                case TokType::GT: return tokens[i + 1].type == following;
                 case TokType::LBRACKET: case TokType::RBRACKET:
                 case TokType::NUMBER: case TokType::IDENT:
                 case TokType::COMMA: case TokType::DOT:
@@ -107,6 +108,18 @@ private:
             }
         }
         return false;
+    }
+
+    std::string parse_record_application(const std::string& name) {
+        expect(TokType::LT, "expected '<'");
+        BuiltinSum application{name, {}};
+        do {
+            if (application.arguments.size() == 4)
+                throw SourceError("at most four type arguments are supported", peek().line, peek().col);
+            application.arguments.push_back(parse_type_name(false));
+        } while (match(TokType::COMMA));
+        expect(TokType::GT, "expected '>' after type arguments");
+        return application.spelling();
     }
 
     std::string parse_type_name(bool allow_sum = true) {
@@ -125,6 +138,11 @@ private:
             while (check(TokType::DOT)) {
                 advance();
                 name += "." + expect(TokType::IDENT, "expected type name after '.'").value;
+            }
+            if (check(TokType::LT)) {
+                if (!allow_sum)
+                    throw SourceError("nested generic type arguments are not supported", peek().line, peek().col);
+                return parse_record_application(name);
             }
         } else {
             throw SourceError("expected type name", peek().line, peek().col);
@@ -466,6 +484,19 @@ private:
     StmtPtr parse_struct_decl() {
         advance(); // struct
         Token name = expect(TokType::IDENT, "expected struct name");
+        std::vector<std::string> parameters;
+        if (match(TokType::LT)) {
+            if (is_builtin_sum(name.value))
+                throw SourceError("built-in generic record name is reserved", name.line, name.col);
+            do {
+                const auto param = expect(TokType::IDENT, "expected type parameter name");
+                if (parameters.size() == 4 || is_builtin_sum(param.value) ||
+                    std::find(parameters.begin(), parameters.end(), param.value) != parameters.end())
+                    throw SourceError("invalid or duplicate type parameter", param.line, param.col);
+                parameters.push_back(param.value);
+            } while (match(TokType::COMMA));
+            expect(TokType::GT, "expected '>' after type parameters");
+        }
         expect(TokType::LBRACE, "expected '{'");
         std::vector<StructField> fields;
         if (!check(TokType::RBRACE)) {
@@ -476,7 +507,7 @@ private:
             }
         }
         expect(TokType::RBRACE, "expected '}'");
-        return std::make_shared<Stmt>(StructDecl{name.value, fields});
+        return std::make_shared<Stmt>(StructDecl{name.value, fields, parameters});
     }
 
     StructField parse_struct_field() {
@@ -775,8 +806,11 @@ private:
                 lit_name += "." + tokens[q + 1].value;
                 q += 2;
             }
-            if (q < tokens.size() && tokens[q].type == TokType::LBRACE) {
-                pos = q + 1; // consume the name and '{'
+            const bool applied = !is_builtin_sum(lit_name) && looks_like_type_suffix(q, TokType::LBRACE);
+            if (applied || (q < tokens.size() && tokens[q].type == TokType::LBRACE)) {
+                pos = q;
+                if (applied) lit_name = parse_record_application(lit_name);
+                expect(TokType::LBRACE, "expected '{'");
                 std::vector<ExprPtr> args;
                 std::vector<std::string> field_names;
                 if (!check(TokType::RBRACE)) {
@@ -806,7 +840,7 @@ private:
         int sl = peek().line, sc = peek().col;
 
         Token name = expect(TokType::IDENT, "expected identifier");
-        if (is_builtin_sum(name.value) && looks_like_sum_variant())
+        if (is_builtin_sum(name.value) && looks_like_type_suffix(pos, TokType::DOT))
             name.value = parse_sum_type(name.value);
         ExprPtr result = std::make_shared<Expr>(Expr{Variable{name.value}, sl, sc});
         return parse_suffixes(result);
