@@ -35,6 +35,14 @@ Use the [signed installation instructions](install.md) for the published release
   is ready. Test the split and full layouts on both native runners. Only
   then add signed release discovery and explicit default updates.
 
+## Development preview
+
+The source-only `aevix-toolchain` helper can read the legacy installed layout
+without modifying it: `aevix-toolchain --prefix /absolute/prefix list`,
+`... which [+VERSION]` or `... run [+VERSION] <command>`. This validates
+selection while the public launcher integration is still being developed.
+Do not replace an installed `aevix` with the preview.
+
 ## Sharing the LLVM component
 
 Each release specifies the exact compatible LLVM/Clang dependency for its
