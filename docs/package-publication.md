@@ -55,3 +55,26 @@ for existing explicit registry and lockfile commands.
 4. Commit the lockfile and rebuild with no network after populating the cache
    on both supported platforms. Preserve existing explicit local/Git/HTTP
    workflows in the migration.
+
+## Signed catalog v1 wire format
+
+The catalog envelope is JSON with base64 `payload` and hex `signature`.
+The signature is Ed25519 over the UTF-8 bytes of
+`aevix-package-catalog-v1\n` followed by the unmodified payload bytes. The
+consumer receives the public key independently, not in this envelope.
+
+The payload has `schema: 1`, RFC 3339 `issued_at` and `expires_at`, and a
+`releases` array. The consumer rejects expired catalogs and envelopes whose
+declared validity exceeds 30 days. Each release entry contains:
+
+- `name`: lowercase qualified GitHub identity, such as `some-owner/my-lib`.
+- `version` and `min_compiler`: stable exact versions `major.minor.patch`.
+- `commit`: the full lowercase 40-hex source commit.
+- `archive_sha256`: the 64-hex digest of the archive file bytes.
+- `publisher`: `official`, `verified`, or `unverified`; `revoked: true`
+  blocks new installs. An official release must be in the AevixLang namespace.
+
+The version's asset is `aevix-package.tar.gz` on tag `v<version>` in the
+named repository. The digest, not a mutable tag or URL, pins its bytes.
+The published trust root, network discovery, lock integration and cache
+acceptance are separate from validating this envelope.
