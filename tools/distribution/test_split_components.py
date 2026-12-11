@@ -30,9 +30,9 @@ class SplitDistributionTest(TestCase):
                 if "/bin/" in name:
                     target.chmod(0o755)
             first_path, second_path = root / "x", root / "y"
-            first = emit_split_packages(stage, first_path, "0.16.0", "darwin-arm64")
+            first = emit_split_packages(stage, first_path, "0.16.0", "darwin-arm64", "ab" * 32)
             (stage / "bin/aevix").write_bytes(b"new language")
-            second = emit_split_packages(stage, second_path, "0.17.0", "darwin-arm64")
+            second = emit_split_packages(stage, second_path, "0.17.0", "darwin-arm64", "ab" * 32)
             self.assertEqual(first["llvm"], second["llvm"])
             self.assertNotEqual(first["core"]["sha256"], second["core"]["sha256"])
             self.assertEqual(first, json.loads((first_path / "aevix-components-darwin-arm64.json").read_text()))
@@ -52,4 +52,4 @@ class SplitDistributionTest(TestCase):
             self.assertEqual((first_path / first["llvm"]["asset"]).read_bytes(),
                              (second_path / second["llvm"]["asset"]).read_bytes())
             with self.assertRaises(FileExistsError):
-                emit_split_packages(stage, first_path, "0.17.0", "darwin-arm64")
+                emit_split_packages(stage, first_path, "0.17.0", "darwin-arm64", "ab" * 32)

@@ -35,7 +35,7 @@ type manifest struct {
 
 func main() {
 	if len(os.Args) < 2 {
-		fail(errors.New("usage: aevix-install install|stage|switch|uninstall [flags]"))
+		fail(errors.New("usage: aevix-install install|stage|install-components|stage-components|component-plan|switch|uninstall [flags]"))
 	}
 	action := os.Args[1]
 	f := flag.NewFlagSet(action, flag.ExitOnError)
@@ -47,6 +47,10 @@ func main() {
 	digest := f.String("sha256", "", "archive SHA-256 from trusted release metadata")
 	publicKey := f.String("public-key", "", "independently obtained Ed25519 release key, hex")
 	signature := f.String("signature", "", "Ed25519 signature of the exact release, hex")
+	coreArchive := f.String("core", "", "a signed split package's compiler archive")
+	llvmArchive := f.String("llvm", "", "a signed split package's LLVM archive, if not already cached")
+	components := f.String("components", "", "signed split component manifest JSON")
+	componentSignature := f.String("component-signature", "", "Ed25519 signature of the split manifest, hex")
 	_ = f.Parse(os.Args[2:])
 	if f.NArg() != 0 {
 		fail(errors.New("unexpected arguments"))
@@ -67,6 +71,29 @@ func main() {
 	}
 	if !filepath.IsAbs(*prefix) || filepath.Clean(*prefix) == "/" {
 		fail(errors.New("prefix must be an absolute path other than /"))
+	}
+	if action == "component-plan" {
+		if *archive != "" || *digest != "" || *signature != "" || *expected != "" || *coreArchive != "" || *llvmArchive != "" {
+			fail(errors.New("component-plan accepts signed metadata only"))
+		}
+		if err := printComponentPlan(filepath.Clean(*prefix), *version, *components,
+			*componentSignature, *publicKey, os.Stdout); err != nil {
+			fail(err)
+		}
+		return
+	}
+	if action == "install-components" || action == "stage-components" {
+		if *archive != "" || *digest != "" || *signature != "" || *expected != "" {
+			fail(errors.New("split installation uses --components, --component-signature and --core"))
+		}
+		if err := installSignedComponents(action, filepath.Clean(*prefix), *version, *coreArchive, *llvmArchive,
+			*components, *componentSignature, *publicKey, *system); err != nil {
+			fail(err)
+		}
+		return
+	}
+	if *coreArchive != "" || *llvmArchive != "" || *components != "" || *componentSignature != "" {
+		fail(errors.New("split options require install-components or stage-components"))
 	}
 	addsArchive := action == "install" || action == "stage"
 	if !addsArchive && action != "switch" && action != "uninstall" {

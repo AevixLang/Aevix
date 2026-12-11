@@ -15,8 +15,10 @@ marked for acceptance still need implementation or release validation.
 - [x] Add an explicit signed update check with no installation writes.
 - [x] Add online staging of an exact signed release without activating it.
 - [x] Add explicit update and rollback with native smoke checks before activation.
-- [ ] Split the verified release components and reuse an exact compatible
-  LLVM build. Keep the full authenticated offline bundle.
+- [x] Build and verify signed split packages; share one byte-exact LLVM tree
+  per prefix and keep the full authenticated offline bundle.
+- [ ] Prefer signed split downloads in the managed online installer and verify
+  the first and subsequent real installs on both supported platforms.
 - [ ] Validate two installed releases and distinct project pins on both
   release platforms. See [the toolchain plan](toolchain-versioning.md).
 

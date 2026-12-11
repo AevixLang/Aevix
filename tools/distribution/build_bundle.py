@@ -156,7 +156,29 @@ def write_archive(archive, paths, choose=normalize):
             tar.add(local, arcname=name, filter=choose)
 
 
-def emit_split_packages(stage, output, version, target):
+def llvm_tree_digest(root):
+    paths = []
+    for rel in LLVM_COMPONENT_PATHS:
+        path = root / rel
+        paths += [path, *path.rglob("*")]
+    hasher = hashlib.sha256(b"aevix-llvm-tree-v1\n")
+    for path in sorted(paths, key=lambda p: p.relative_to(root).as_posix()):
+        name = path.relative_to(root).as_posix()
+        if any(c in name for c in ("\n", "\r", "\x00", "\\")):
+            raise ValueError(f"invalid LLVM component path: {name!r}")
+        info = path.lstat()
+        if stat.S_ISDIR(info.st_mode):
+            row = f"D {name}\n"
+        elif stat.S_ISREG(info.st_mode):
+            executable = int(bool(info.st_mode & stat.S_IXUSR))
+            row = f"F {name} {executable} {info.st_size} {digest(path)}\n"
+        else:
+            raise ValueError(f"invalid LLVM component file type: {name}")
+        hasher.update(row.encode("utf-8"))
+    return hasher.hexdigest()
+
+
+def emit_split_packages(stage, output, version, target, full_sha256):
     """Emit deterministic, unsigned candidate assets beside the full bundle."""
     if output.exists():
         raise FileExistsError(output)
@@ -184,7 +206,9 @@ def emit_split_packages(stage, output, version, target):
             return {"asset": file.name, "sha256": check, "bytes": file.stat().st_size}
 
         identity = {"schema": 1, "version": version, "target": target,
+                    "full_sha256": full_sha256,
                     "core": entry(core, digest(core)), "llvm": entry(named, sha)}
+        identity["llvm"]["tree_sha256"] = llvm_tree_digest(stage)
         (dest / f"aevix-components-{target}.json").write_text(
             json.dumps(identity, sort_keys=True, separators=(",", ":")) + "\n", encoding="utf-8"
         )
@@ -329,11 +353,11 @@ def main():
         if a.stage_only:
             stage.rename(out)
             return
-        if a.split_output is not None:
-            emit_split_packages(stage, a.split_output.absolute(), a.version, target)
         tmp_archive = Path(temp) / "archive"
         write_archive(tmp_archive, [(path, path.name) for path in sorted(stage.iterdir())])
         archive_digest = digest(tmp_archive)
+        if a.split_output is not None:
+            emit_split_packages(stage, a.split_output.absolute(), a.version, target, archive_digest)
         # Link rather than overwrite in case a sibling finished while we built.
         os.link(tmp_archive, out)
         with (out.parent / (out.name + ".sha256")).open("x") as sidecar:

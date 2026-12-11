@@ -99,5 +99,16 @@ offline bundle. The LLVM component contains both the LLVM binaries and their
 adjacent loader libraries. Extracting both archives into one staged root
 preserves the paths the native loader expects. Candidate metadata includes the
 target, version, byte lengths and SHA-256 values for both archives. These
-are still unsigned developer artifacts until release signing and installer
-verification are connected.
+are unsigned when they leave the builder. An authenticated release signs
+this exact manifest with the release key. The installer uses a shared
+content-addressed tree only after verifying its signed digest; a second
+installation does not need the LLVM archive if this tree is already present.
+Cached tools and active versions have read-only hard-linked files with the
+original loader paths. A damaged shared tree blocks component installation
+rather than falling back to unverified bytes.
+
+`aevix-install component-plan` checks signed metadata and tells a caller which
+components are needed without changing the prefix. `stage-components` and
+`install-components` accept the signed metadata and core archive, plus the
+LLVM archive when missing. A complete authenticated full bundle remains
+supported and has the same release identity.
