@@ -1,0 +1,65 @@
+# Aevix 0.16.0 release plan
+
+Status: in development. Aevix 0.15.0 remains the published release. Items
+marked for acceptance still need implementation or release validation.
+
+## Toolchain installation and versions
+
+- [x] Verified one-command installation entry in the README for 0.15.0;
+  a staged version can be added without activating it.
+- [x] Local selector preview: explicit version, project pin, default.
+- [ ] Integrate a stable launcher with the installer, keeping existing full
+  bundles and selections usable. Add install/list/pin, explicit update and
+  update checks, and rollback. Ordinary builds must work offline.
+- [ ] Split the verified release components and reuse an exact compatible
+  LLVM build. Keep the full authenticated offline bundle.
+- [ ] Validate two installed releases and distinct project pins on both
+  release platforms. See [the toolchain plan](toolchain-versioning.md).
+
+## Package publishing and CLI
+
+- [x] `aevix pkg` delegates to the version-matched package manager; cached
+  downloads can be listed or explicitly cleaned by key with a dry run.
+- [x] [Package format and trust proposal](package-publication.md) recorded.
+- [ ] Implement qualified package lookup in an authenticated catalog,
+  reproducible GitHub release publication and integrity checking, and
+  clearly distinguish official packages and verified/unverified publishers.
+  Install one real library by name and reproduce the locked install offline.
+  Preserve existing local, Git and explicitly selected registry dependencies.
+- [ ] Provide separate compiler-cache inspection and cleanup with preview.
+  Add zsh/bash completions and consistent help. Keep existing command names
+  and `aevix-pm` compatible where safe.
+
+## Library authoring in the language
+
+- [ ] Support bounded user-defined type parameters on records and functions,
+  with explicit type arguments as the first supported form. Instantiate each
+  concrete combination once per build. A defined nominal type stays distinct
+  from other combinations even when they have the same size.
+- [ ] Apply it to real standard collections, beginning with a growable list
+  over scalar, string and supported user-defined record elements. Add the
+  planned dictionary and set with documented key and equality support,
+  rather than silently accepting incompatible types. Retain the old APIs.
+- [ ] Explicit public interfaces: opt-in strict exports for a module or
+  package. Preserve old module behavior until it opts in; do not make a
+  downstream import expose a private helper through re-exports.
+- [ ] Bounds and diagnostics: check arity, concrete type compatibility,
+  specialization growth, references and epoch escape. Give the user both
+  the use site and declaration when both explain the error. After type
+  substitution use the ordinary lifetime and cleanup checks, not a bypass.
+- [ ] Test cross-module use, build identical programs with multiple concrete
+  types, and reject type, ownership and visibility mistakes. A new compile-time
+  feature must not require boxing or a garbage collector to make it work.
+
+The design does not add traits, general specialization or complete
+`async/await` in this release. Keep LLVM as the default; Forge compatibility
+continues independently.
+
+## Release gate
+
+- [ ] Full syntax/reference snapshot in English and Russian and a migration
+  guide from 0.15. Compile the runnable examples in the reference.
+- [ ] Native CI and clean installation on macOS ARM64 and Linux x86-64.
+  Exercise staging, failure and rollback, package trust, and real programs.
+- [ ] Build and verify signed artifacts from the exact final commit. Publish
+  only that commit and its tag. Keep the signed 0.15.0 release untouched.
