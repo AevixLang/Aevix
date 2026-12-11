@@ -105,7 +105,7 @@ if [ -x "$prefix/lib/aevix/versions/$version/bin/aevix-toolchain" ]; then
 fi
 if [ -n "$report_root" ]; then
     "$report_python" "$report_root/examples/acceptance/test_report.py"         --aevix "$prefix/bin/aevix" --aevix-pm "$prefix/bin/aevix-pm"
-    "$report_python" "$report_root/examples/aevix-backup/test_backup.py" --aevix "$prefix/bin/aevix"
+    "$report_python" "$report_root/examples/aevix-backup/test_backup.py" --aevix "$prefix/bin/aevix" --aevix-pm "$prefix/bin/aevix-pm"
     "$report_python" "$report_root/tools/distribution/test_installed_object_cache.py" --aevix "$prefix/bin/aevix"
 fi
 "$installer" install --prefix "$prefix" --archive "$archive" --sha256 "$hash" --version "$version" "$@"
