@@ -13,7 +13,7 @@ _aevix() {
     section=${words[start+2]}
     previous=${words[CURRENT-1]}
     if (( CURRENT == start )); then
-        opts=(new build run test check doctor clean bench pkg cache toolchain completions --version)
+        opts=(new build run test check doctor clean bench pkg cache toolchain update completions --version)
     elif [[ $previous == --format && $cmd == check ]]; then
         opts=(json)
     elif [[ $previous == --mode && $cmd == build ]]; then
@@ -24,7 +24,8 @@ _aevix() {
         case $cmd in
             pkg) opts=(init add remove list install cache publish serve vendor update tree why) ;;
             cache) opts=(info path list clean) ;;
-            toolchain) opts=(list which pin run) ;;
+            toolchain) opts=(list which pin install use run) ;;
+            update) opts=(--check) ;;
             completions) opts=(bash zsh) ;;
             build) opts=(-o -v --mode --stage --sos --sos-report --profile-generate --profile) ;;
             check) opts=(--project --format) ;;

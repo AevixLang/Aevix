@@ -58,6 +58,11 @@ compiler.
 - `aevix update --check` compares the installed default with an authenticated
   stable release for this platform. It checks signed metadata only; it
   does not download the archive, switch versions, or change project pins.
+- `aevix update` stages a newer signed release and makes it default only
+  after compiling and running a local test program. It keeps older compilers.
+  `aevix toolchain use 0.15.0` checks and switches back to that installed
+  version. Project pins continue to select the same versions. Concurrent
+  changes to the default cause activation to stop rather than override them.
 
 Selection and builds do not download releases. The installer can still stage
 a downloaded bundle without changing the default, and switch between installed

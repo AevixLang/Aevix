@@ -12,7 +12,7 @@ _aevix_complete() {
     action=${COMP_WORDS[start+1]}
     section=${COMP_WORDS[start+2]}
     if (( COMP_CWORD == start )); then
-        options='new build run test check doctor clean bench pkg cache toolchain completions --version'
+        options='new build run test check doctor clean bench pkg cache toolchain update completions --version'
     elif [[ $previous == --format && $cmd == check ]]; then
         options='json'
     elif [[ $previous == --mode && $cmd == build ]]; then
@@ -23,7 +23,8 @@ _aevix_complete() {
         case $cmd in
             pkg) options='init add remove list install cache publish serve vendor update tree why' ;;
             cache) options='info path list clean' ;;
-            toolchain) options='list which pin run' ;;
+            toolchain) options='list which pin install use run' ;;
+            update) options='--check' ;;
             completions) options='bash zsh' ;;
             build) options='-o -v --mode --stage --sos --sos-report --profile-generate --profile' ;;
             check) options='--project --format' ;;

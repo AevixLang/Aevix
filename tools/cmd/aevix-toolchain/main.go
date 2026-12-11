@@ -17,7 +17,7 @@ import (
 
 var versionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$`)
 
-const usage = "usage: aevix-toolchain --prefix /absolute/prefix list | which [+VERSION] | pin [--replace] VERSION | install VERSION | run [+VERSION] <command> [arguments]"
+const usage = "usage: aevix-toolchain --prefix /absolute/prefix list | which [+VERSION] | pin [--replace] VERSION | install VERSION | use VERSION | run [+VERSION] <command> [arguments]"
 
 type toolchain struct{ Version, Executable, Source string }
 
@@ -27,8 +27,9 @@ func main() {
 		err = runInvocation(wd, os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
 	}
 	if err != nil {
-		var status *exec.ExitError
-		if errors.As(err, &status) && status.ExitCode() >= 0 {
+		// Propagate an explicitly invoked subprocess exit status. Wrapped
+		// activation/smoke errors carry context and must still be printed.
+		if status, ok := err.(*exec.ExitError); ok && status.ExitCode() >= 0 {
 			os.Exit(status.ExitCode())
 		}
 		fmt.Fprintln(os.Stderr, "aevix-toolchain:", err)
@@ -63,16 +64,19 @@ func runInvocation(wd string, args []string, in io.Reader, out, stderr io.Writer
 func runLauncher(base, wd string, args []string, in io.Reader, out, stderr io.Writer) error {
 	if len(args) > 0 && args[0] == "toolchain" {
 		if len(args) == 1 || len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
-			_, err := fmt.Fprintln(out, "usage: aevix toolchain list | which [+VERSION] | pin [--replace] VERSION | install VERSION | run [+VERSION] <command> [arguments]")
+			_, err := fmt.Fprintln(out, "usage: aevix toolchain list | which [+VERSION] | pin [--replace] VERSION | install VERSION | use VERSION | run [+VERSION] <command> [arguments]")
 			return err
 		}
 		return runCLI(base, wd, args[1:], in, out, stderr)
 	}
 	if len(args) > 0 && args[0] == "update" {
+		if len(args) == 1 {
+			return installStableUpdate(base, out, stderr)
+		}
 		if len(args) == 2 && args[1] == "--check" {
 			return printUpdateCheck(base, out)
 		}
-		return errors.New("usage: aevix update --check")
+		return errors.New("usage: aevix update [--check]")
 	}
 	override, args, err := explicitOverride(args)
 	if err != nil {
@@ -137,6 +141,16 @@ func runCLI(base, wd string, args []string, in io.Reader, out, stderr io.Writer)
 			}
 		}
 		return nil
+	}
+	if action == "use" {
+		if len(args) != 1 || !versionPattern.MatchString(args[0]) {
+			return errors.New("usage: aevix toolchain use VERSION")
+		}
+		current, err := defaultVersion(base)
+		if err != nil {
+			return err
+		}
+		return activateChecked(base, args[0], current, out, stderr)
 	}
 	if action == "install" {
 		if len(args) != 1 || !stableReleaseVersion.MatchString(args[0]) {

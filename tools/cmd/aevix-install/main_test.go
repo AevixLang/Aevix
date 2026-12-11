@@ -93,6 +93,10 @@ func TestInstallRollbackAndCollision(t *testing.T) {
 		t.Fatal(err)
 	}
 	verify("two")
+	if err := runConditional("switch", prefix, "0.9.9", "", "", false, "0.9.9"); err == nil {
+		t.Fatal("parallel change to the default was overwritten")
+	}
+	verify("two")
 	if err := install("0.10.0", newArchive, newDigest); err != nil {
 		t.Fatal(err)
 	}

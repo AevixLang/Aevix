@@ -42,6 +42,7 @@ func main() {
 	system := f.Bool("system", false, "install for every user (requires root)")
 	prefix := f.String("prefix", "", "target prefix (defaults to ~/.local, or /usr/local in system mode)")
 	version := f.String("version", "", "exact version (required for install and switch)")
+	expected := f.String("expect-current", "", "switch only if the installed default is this exact version")
 	archive := f.String("archive", "", "path to a locally downloaded release archive")
 	digest := f.String("sha256", "", "archive SHA-256 from trusted release metadata")
 	publicKey := f.String("public-key", "", "independently obtained Ed25519 release key, hex")
@@ -74,6 +75,9 @@ func main() {
 	if action != "uninstall" && !validVersion.MatchString(*version) {
 		fail(errors.New("pass an exact Aevix version"))
 	}
+	if *expected != "" && (action != "switch" || !validVersion.MatchString(*expected)) {
+		fail(errors.New("--expect-current requires switch and an exact version"))
+	}
 	if !addsArchive && (*archive != "" || *digest != "" || *publicKey != "" || *signature != "") {
 		fail(errors.New("archive and SHA-256 are only accepted by install and stage"))
 	}
@@ -85,7 +89,7 @@ func main() {
 			fail(err)
 		}
 	}
-	if err := run(action, filepath.Clean(*prefix), *version, *archive, *digest, *system); err != nil {
+	if err := runConditional(action, filepath.Clean(*prefix), *version, *archive, *digest, *system, *expected); err != nil {
 		fail(err)
 	}
 }
@@ -115,6 +119,10 @@ func verifySignature(version, digest, key, sig string) error {
 func fail(err error) { fmt.Fprintln(os.Stderr, "aevix-install:", err); os.Exit(1) }
 
 func run(action, prefix, version, archive, digest string, system bool) error {
+	return runConditional(action, prefix, version, archive, digest, system, "")
+}
+
+func runConditional(action, prefix, version, archive, digest string, system bool, expected string) error {
 	bin := filepath.Join(prefix, "bin")
 	base := filepath.Join(prefix, "lib", "aevix")
 	versions := filepath.Join(base, "versions")
@@ -135,6 +143,12 @@ func run(action, prefix, version, archive, digest string, system bool) error {
 	defer os.Remove(lock)
 	if err := checkLinks(prefix, base); err != nil {
 		return err
+	}
+	if expected != "" {
+		current, err := os.Readlink(filepath.Join(base, "current"))
+		if err != nil || current != filepath.Join("versions", expected) {
+			return fmt.Errorf("default changed while preparing activation (expected %s); select again", expected)
+		}
 	}
 	if action == "uninstall" {
 		for _, name := range commands {
