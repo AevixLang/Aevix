@@ -1130,3 +1130,89 @@ func string_map_clear<T>(map: ref StringMap<T>): bool {
     map.size = 0;
     return true;
 }
+
+// A compact ordered set for types with scalar equality and ordering.
+// Binary search makes membership and duplicate checks logarithmic; insertion
+// and deletion move the contiguous suffix. There is no hashing contract.
+struct OrderedSet<T> { items: T[], size: int, owner_epoch: i64 }
+
+func new_ordered_set<T>(): OrderedSet<T> {
+    return OrderedSet<T> { new T[8], 0, arena_epoch_id() };
+}
+
+func ordered_set_len<T>(set: OrderedSet<T>): int {
+    if (set.owner_epoch != arena_epoch_id()) { return 0; }
+    return set.size;
+}
+
+func ordered_set_at<T>(set: OrderedSet<T>, index: int): Option<T> {
+    if (set.owner_epoch != arena_epoch_id() || index < 0 || index >= set.size) {
+        return Option<T>.None;
+    }
+    return Option<T>.Some(set.items[index]);
+}
+
+func _ordered_set_lower_bound<T>(set: OrderedSet<T>, value: T): int {
+    let lo = 0;
+    let hi = set.size;
+    while (lo < hi) {
+        let middle = lo + (hi - lo) / 2;
+        if (set.items[middle] < value) {
+            lo = middle + 1;
+        } else {
+            hi = middle;
+        }
+    }
+    return lo;
+}
+
+func ordered_set_has<T>(set: OrderedSet<T>, value: T): bool {
+    if (set.owner_epoch != arena_epoch_id() || !(value == value)) { return false; }
+    let at = _ordered_set_lower_bound<T>(set, value);
+    return at < set.size && set.items[at] == value;
+}
+
+func ordered_set_insert<T>(set: ref OrderedSet<T>, value: T): bool {
+    // NaN is not a valid key: it has no order and is unequal to itself.
+    if (set.owner_epoch != arena_epoch_id() || !(value == value)) { return false; }
+    let at = _ordered_set_lower_bound<T>(set, value);
+    if (at < set.size && set.items[at] == value) { return false; }
+    if (set.size >= 65536) { return false; }
+    if (set.size == len(set.items)) {
+        let capacity = len(set.items);
+        if (capacity <= 0) { return false; }
+        let replacement = new T[capacity * 2];
+        let index = 0;
+        while (index < set.size) {
+            replacement[index] = set.items[index];
+            index += 1;
+        }
+        set.items = replacement;
+    }
+    let slot = set.size;
+    while (slot > at) {
+        set.items[slot] = set.items[slot - 1];
+        slot -= 1;
+    }
+    set.items[at] = value;
+    set.size += 1;
+    return true;
+}
+
+func ordered_set_remove<T>(set: ref OrderedSet<T>, value: T): bool {
+    if (set.owner_epoch != arena_epoch_id() || !(value == value)) { return false; }
+    let at = _ordered_set_lower_bound<T>(set, value);
+    if (at >= set.size || set.items[at] != value) { return false; }
+    set.size -= 1;
+    while (at < set.size) {
+        set.items[at] = set.items[at + 1];
+        at += 1;
+    }
+    return true;
+}
+
+func ordered_set_clear<T>(set: ref OrderedSet<T>): bool {
+    if (set.owner_epoch != arena_epoch_id()) { return false; }
+    set.size = 0;
+    return true;
+}

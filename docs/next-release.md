@@ -48,7 +48,7 @@ marked for acceptance still need implementation or release validation.
   user-defined record elements. Keep the existing typed lists.
 - [x] Add a string-keyed dictionary with typed values, bounded growth and
   `Option<T>` lookup. Document the key and lifetime contract.
-- [ ] Add the planned generic set with documented equality support.
+- [x] Add an ordered generic set with documented equality, ordering and limits.
 - [x] [Explicit public module interfaces](module-exports.md), preserving
   legacy imports and keeping dependencies/private types out of public APIs.
 - [ ] Bounds and diagnostics: check arity, concrete type compatibility,
