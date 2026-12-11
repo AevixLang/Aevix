@@ -1,0 +1,57 @@
+# Aevix package publishing and trust proposal
+
+This describes the public registry planned for Aevix 0.16, not the current
+default of the package manager. See [reproducible packages](packages-locked.md)
+for existing explicit registry and lockfile commands.
+
+## Package and publication
+
+- A library can live in an ordinary GitHub repository. Its root contains
+  `aevix.toml`, its Aevix sources, a README, and a license. The manifest
+  declares the package identity, version, minimum compiler version, and
+  dependency requirements. Published source packages exclude generated
+  files, dependency caches, and the repository's development lockfile.
+- A release maps one identity and exact version to an immutable archive.
+  A maintainer can create a tagged GitHub release or publish its deterministic
+  source archive to approved storage. The registry records source provenance,
+  the hosting account that controls the name, and the archive digest.
+  Moving a Git tag cannot change an entry that has already been published.
+- Use qualified names such as `owner/package` in the registry. Discover by
+  name and show the owner before adding; do not silently choose another owner
+  on a name collision. An official namespace is reserved to the project.
+  Existing explicit local and Git dependencies remain valid.
+
+## Trust and installation
+
+- Allow both official packages and community packages. A verified publisher
+  badge means ownership of the namespace was checked, not that every release
+  was audited. Distinguish that badge from official status and from a
+  security review. Unverified packages are displayed as such and require
+  an explicit opt-in on first add; committed locks keep that decision
+  reproducible in CI.
+- Sign the index metadata using an independent registry key. Pin the root of
+  trust in the official CLI, specify key rotation and merge rules, and check
+  freshness on online updates. A self-declared badge, unsigned hash in the
+  same untrusted directory, or HTTPS alone is not publisher verification.
+- Verify SHA-256 of archive bytes before extraction. Preserve source, version,
+  digest and selected dependency graph in `aevix.lock`. Installation keeps exit
+  failures explicit, validates the graph and safely stages files before
+  switching the installed set. Do not execute package-provided install
+  scripts. Reject native binaries in the first source-only registry.
+- Retire unsafe release versions from new resolution without substituting a
+  different archive under an old lock. Show a clear diagnostic for revoked
+  packages during online validation. Offline rebuilds cannot learn newer
+  advisories and should not claim they can.
+
+## First release acceptance
+
+1. Publish one source-only library from a GitHub tag, register an identity,
+   and add it by qualified name without supplying an ad hoc registry URL.
+2. Install a verified and an unverified example, with explicit policy and
+   visible provenance. A look-alike never overrides an existing lock.
+3. Reject an altered archive, stale or invalid signed index, wrong compiler
+   range, conflicting transitive pin, or prohibited archive entry before
+   replacing existing dependencies.
+4. Commit the lockfile and rebuild with no network after populating the cache
+   on both supported platforms. Preserve existing explicit local/Git/HTTP
+   workflows in the migration.
