@@ -13,7 +13,8 @@ marked for acceptance still need implementation or release validation.
   pre-launcher full bundles selectable. Stage or roll back with the installer.
 - [x] Add an offline toolchain pin command with explicit replacement.
 - [x] Add an explicit signed update check with no installation writes.
-- [ ] Add online installation and explicit verified activation.
+- [x] Add online staging of an exact signed release without activating it.
+- [ ] Add explicit verified activation and update/rollback convenience.
 - [ ] Split the verified release components and reuse an exact compatible
   LLVM build. Keep the full authenticated offline bundle.
 - [ ] Validate two installed releases and distinct project pins on both

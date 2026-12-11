@@ -17,7 +17,7 @@ import (
 
 var versionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$`)
 
-const usage = "usage: aevix-toolchain --prefix /absolute/prefix list | which [+VERSION] | pin [--replace] VERSION | run [+VERSION] <command> [arguments]"
+const usage = "usage: aevix-toolchain --prefix /absolute/prefix list | which [+VERSION] | pin [--replace] VERSION | install VERSION | run [+VERSION] <command> [arguments]"
 
 type toolchain struct{ Version, Executable, Source string }
 
@@ -63,7 +63,7 @@ func runInvocation(wd string, args []string, in io.Reader, out, stderr io.Writer
 func runLauncher(base, wd string, args []string, in io.Reader, out, stderr io.Writer) error {
 	if len(args) > 0 && args[0] == "toolchain" {
 		if len(args) == 1 || len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
-			_, err := fmt.Fprintln(out, "usage: aevix toolchain list | which [+VERSION] | pin [--replace] VERSION | run [+VERSION] <command> [arguments]")
+			_, err := fmt.Fprintln(out, "usage: aevix toolchain list | which [+VERSION] | pin [--replace] VERSION | install VERSION | run [+VERSION] <command> [arguments]")
 			return err
 		}
 		return runCLI(base, wd, args[1:], in, out, stderr)
@@ -137,6 +137,12 @@ func runCLI(base, wd string, args []string, in io.Reader, out, stderr io.Writer)
 			}
 		}
 		return nil
+	}
+	if action == "install" {
+		if len(args) != 1 || !stableReleaseVersion.MatchString(args[0]) {
+			return errors.New("usage: aevix toolchain install VERSION")
+		}
+		return installFromRelease(base, args[0], out, stderr)
 	}
 	if action == "pin" {
 		replace := len(args) == 2 && args[0] == "--replace"

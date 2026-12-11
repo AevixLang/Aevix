@@ -17,7 +17,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 NATIVE = ("aevix-frontend", "aevix-sema", "aevix-backend", "runtime.o")
-CLI = ("aevix", "aevix-pm", "aevix-family", "aevix-toolchain")
+CLI = ("aevix", "aevix-pm", "aevix-family", "aevix-toolchain", "aevix-install")
 LLVM = ("opt", "llc", "clang", "llvm-profdata")
 DARWIN_SYSTEM = ("/usr/lib/", "/System/Library/")
 ELF_SYSTEM = frozenset(

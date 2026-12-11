@@ -204,7 +204,8 @@ func TestManagedLauncherMigratesLegacyAndSurvivesRollback(t *testing.T) {
 	target := runtime.GOOS + "-" + runtime.GOARCH
 	old, oldDigest := makeBundle(t, base, "0.15.0", target, "old")
 	next, nextDigest := makeBundle(t, base, "0.16.0", target, "next",
-		testEntry{"bin/aevix-toolchain", 0755, tar.TypeReg, "stable launcher"})
+		testEntry{"bin/aevix-toolchain", 0755, tar.TypeReg, "stable launcher"},
+		testEntry{"bin/aevix-install", 0755, tar.TypeReg, "managed installer"})
 	install := func(action, version, archive, sha string) {
 		t.Helper()
 		if err := run(action, prefix, version, archive, sha, false); err != nil {
@@ -224,12 +225,14 @@ func TestManagedLauncherMigratesLegacyAndSurvivesRollback(t *testing.T) {
 	read("bin/aevix", "old")
 	install("switch", "0.16.0", "", "")
 	read("bin/aevix", "stable launcher")
+	read("lib/aevix/installer", "managed installer")
 	read("bin/aevix-pm", "next")
 	if target, err := os.Readlink(filepath.Join(prefix, "bin", "aevix")); err != nil || target != launcherLink() {
 		t.Fatalf("stable command link = %q (%v)", target, err)
 	}
 	install("switch", "0.15.0", "", "")
 	read("bin/aevix", "stable launcher")
+	read("lib/aevix/installer", "managed installer")
 	read("bin/aevix-pm", "old")
 	install("uninstall", "", "", "")
 	if _, err := os.Lstat(filepath.Join(prefix, "bin", "aevix")); !os.IsNotExist(err) {

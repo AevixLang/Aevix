@@ -240,7 +240,11 @@ func launcherLink() string {
 }
 
 func existingLauncher(base string) (bool, error) {
-	file := filepath.Join(base, "launcher")
+	return existingManagedTool(base, "launcher")
+}
+
+func existingManagedTool(base, name string) (bool, error) {
+	file := filepath.Join(base, name)
 	st, err := os.Lstat(file)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
@@ -249,7 +253,7 @@ func existingLauncher(base string) (bool, error) {
 		return false, err
 	}
 	if !st.Mode().IsRegular() || st.Mode().Perm()&0111 == 0 || !trustedLauncherOwner(st) {
-		return false, fmt.Errorf("refusing invalid installed launcher %s", file)
+		return false, fmt.Errorf("refusing invalid managed executable %s", file)
 	}
 	return true, nil
 }
@@ -260,10 +264,14 @@ func trustedLauncherOwner(st fs.FileInfo) bool {
 }
 
 func ensureLauncher(base, version string) (bool, error) {
-	if ok, err := existingLauncher(base); ok || err != nil {
+	return ensureManagedTool(base, version, "aevix-toolchain", "launcher")
+}
+
+func ensureManagedTool(base, version, bundled, managed string) (bool, error) {
+	if ok, err := existingManagedTool(base, managed); ok || err != nil {
 		return ok, err
 	}
-	bundle := filepath.Join(base, "versions", version, "bin", "aevix-toolchain")
+	bundle := filepath.Join(base, "versions", version, "bin", bundled)
 	st, err := os.Lstat(bundle)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil // A pre-launcher full bundle.
@@ -272,7 +280,7 @@ func ensureLauncher(base, version string) (bool, error) {
 		return false, err
 	}
 	if !st.Mode().IsRegular() || st.Mode().Perm()&0111 == 0 || st.Size() <= 0 || st.Size() > 32<<20 {
-		return false, errors.New("invalid launcher in the bundle")
+		return false, fmt.Errorf("invalid %s in the bundle", bundled)
 	}
 	src, err := os.Open(bundle)
 	if err != nil {
@@ -281,9 +289,9 @@ func ensureLauncher(base, version string) (bool, error) {
 	defer src.Close()
 	snapshot, err := src.Stat()
 	if err != nil || !os.SameFile(st, snapshot) {
-		return false, errors.New("bundle launcher changed while opening")
+		return false, fmt.Errorf("bundled %s changed while opening", bundled)
 	}
-	f, err := os.CreateTemp(base, ".launcher-")
+	f, err := os.CreateTemp(base, ".managed-tool-")
 	if err != nil {
 		return false, err
 	}
@@ -295,10 +303,10 @@ func ensureLauncher(base, version string) (bool, error) {
 		return false, err
 	}
 	if n != st.Size() {
-		return false, errors.New("bundle launcher changed while copying")
+		return false, fmt.Errorf("bundled %s changed while copying", bundled)
 	}
 	// A hard-link publishes the immutable local copy without replacing anything.
-	if err := os.Link(f.Name(), filepath.Join(base, "launcher")); err != nil {
+	if err := os.Link(f.Name(), filepath.Join(base, managed)); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -308,6 +316,11 @@ func activate(prefix, base, version string) error {
 	stable, err := ensureLauncher(base, version)
 	if err != nil {
 		return err
+	}
+	if stable {
+		if _, err := ensureManagedTool(base, version, "aevix-install", "installer"); err != nil {
+			return err
+		}
 	}
 	var created []string
 	keep := false

@@ -51,6 +51,10 @@ compiler.
   from its directory or a child directory.
 - `aevix toolchain list` shows installed versions and the default; `aevix
   toolchain which` reports the concrete executable selected in this directory.
+- `aevix toolchain install 0.15.0` downloads and verifies an exact stable
+  version in a managed user prefix. It stages the version without changing
+  the default. Do not run this command with sudo; use the signed installer
+  for system-wide installation.
 - `aevix update --check` compares the installed default with an authenticated
   stable release for this platform. It checks signed metadata only; it
   does not download the archive, switch versions, or change project pins.

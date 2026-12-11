@@ -87,6 +87,7 @@ grep -F 'undefined variable' err.log
 test -x "$prefix/bin/aevix-pm"
 test -x "$prefix/bin/aevix-family"
 if [ -x "$prefix/lib/aevix/versions/$version/bin/aevix-toolchain" ]; then
+    test -x "$prefix/lib/aevix/installer"
     test "$(aevix toolchain list)" = "$version (default)"
     test "$(aevix toolchain which)" = "$prefix/lib/aevix/versions/$version/bin/aevix"
     test "$(aevix "+$version" run main.aev)" = 42
