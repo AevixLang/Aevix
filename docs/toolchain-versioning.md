@@ -44,6 +44,9 @@ follow the default version. Use `aevix pkg` for operations through the selected
 compiler.
 
 - `aevix +0.16.0 build` uses that exact installed version for one invocation.
+- `aevix toolchain pin 0.16.0` writes the exact installed version next to
+  the nearest project manifest. Use `pin --replace 0.16.0` to replace an
+  existing different pin; pinning does not change the default.
 - A file named `.aevix-version` with one exact version pins commands run
   from its directory or a child directory.
 - `aevix toolchain list` shows installed versions and the default; `aevix

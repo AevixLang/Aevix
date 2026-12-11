@@ -90,7 +90,8 @@ if [ -x "$prefix/lib/aevix/versions/$version/bin/aevix-toolchain" ]; then
     test "$(aevix toolchain list)" = "$version (default)"
     test "$(aevix toolchain which)" = "$prefix/lib/aevix/versions/$version/bin/aevix"
     test "$(aevix "+$version" run main.aev)" = 42
-    printf '%s\n' "$version" > .aevix-version
+    (mkdir src && cd src && aevix toolchain pin "$version")
+    test "$(cat .aevix-version)" = "$version"
     test "$(aevix run main.aev)" = 42
     printf '%s\n' 99.99.99 > .aevix-version
     if aevix run main.aev >out.log 2>err.log; then

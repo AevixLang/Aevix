@@ -11,7 +11,8 @@ marked for acceptance still need implementation or release validation.
 - [x] Integrate the stable launcher with the installer. List installed
   versions and resolve an explicit override or a project pin offline; keep
   pre-launcher full bundles selectable. Stage or roll back with the installer.
-- [ ] Add pin/install convenience commands and signed update checks.
+- [x] Add an offline toolchain pin command with explicit replacement.
+- [ ] Add an install convenience command and signed update checks.
 - [ ] Split the verified release components and reuse an exact compatible
   LLVM build. Keep the full authenticated offline bundle.
 - [ ] Validate two installed releases and distinct project pins on both

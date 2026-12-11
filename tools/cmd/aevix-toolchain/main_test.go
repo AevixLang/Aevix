@@ -120,3 +120,79 @@ func TestLocalToolchainSelection(t *testing.T) {
 		t.Fatal("invalid default link accepted")
 	}
 }
+
+func TestPinTargetsNearestProjectAndRequiresExplicitReplacement(t *testing.T) {
+	dir := t.TempDir()
+	base := filepath.Join(dir, "lib", "aevix")
+	top := filepath.Join(dir, "project")
+	nested := filepath.Join(top, "examples", "one")
+	child := filepath.Join(nested, "src")
+	if err := os.MkdirAll(child, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, project := range []string{top, nested} {
+		if err := os.WriteFile(filepath.Join(project, "aevix.toml"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, version := range []string{"0.15.0", "0.16.0"} {
+		bundle := filepath.Join(base, "versions", version)
+		for _, sub := range []string{"bin", "share/aevix"} {
+			if err := os.MkdirAll(filepath.Join(bundle, sub), 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		meta := fmt.Sprintf(`{"schema":1,"version":%q,"target":%q}`, version, runtime.GOOS+"-"+runtime.GOARCH)
+		if err := os.WriteFile(filepath.Join(bundle, "share/aevix/install.json"), []byte(meta), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(bundle, "bin/aevix"), []byte("fixture"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	run := func(wd string, args ...string) error {
+		return runCLI(base, wd, append([]string{"pin"}, args...), nil, &out, &out)
+	}
+	if err := run(child, "0.15.0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(child, "0.15.0"); err != nil {
+		t.Fatalf("same pin must be idempotent: %v", err)
+	}
+	if err := run(child, "0.16.0"); err == nil || !strings.Contains(err.Error(), "--replace") {
+		t.Fatalf("implicit replacement was not rejected: %v", err)
+	}
+	if err := run(child, "--replace", "0.16.0"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(top, ".aevix-version")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unexpected parent pin: %v", err)
+	}
+	pin := filepath.Join(nested, ".aevix-version")
+	if got, err := os.ReadFile(pin); err != nil || string(got) != "0.16.0\n" {
+		t.Fatalf("pin = %q (%v)", got, err)
+	}
+	if err := run(child, "--replace", "99.99.99"); err == nil {
+		t.Fatal("pin accepted unavailable version")
+	}
+	if got, err := selectToolchain(base, child, ""); err != nil || got.Version != "0.16.0" {
+		t.Fatalf("previous pin not usable: %+v (%v)", got, err)
+	}
+	if err := run(dir, "0.16.0"); err == nil || !strings.Contains(err.Error(), "no aevix.toml") {
+		t.Fatalf("outside-project pin: %v", err)
+	}
+	if err := os.Remove(pin); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(top, "aevix.toml"), pin); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(child, "--replace", "0.16.0"); err == nil {
+		t.Fatal("symlink pin overwritten")
+	}
+}
