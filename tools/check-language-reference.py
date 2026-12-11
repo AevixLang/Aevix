@@ -37,12 +37,13 @@ def permits_edition_link(source, target):
     # to another edition. Chapters and examples must stay self-contained.
     origin_page = source.relative_to(REFERENCE).parts[1:]
     destination_page = target.relative_to(REFERENCE).parts[1:]
-    return (
-        (origin_page == ("README.md",) and destination_page == ("CHANGES.md",)
-         and destination > origin)
-        or (origin_page == ("CHANGES.md",) and destination_page == ("README.md",)
-            and destination < origin)
-    )
+    for suffix in (".md", ".ru.md"):
+        index, changes = ("README" + suffix,), ("CHANGES" + suffix,)
+        if origin_page == index and destination_page == changes and destination > origin:
+            return True
+        if origin_page == changes and destination_page == index and destination < origin:
+            return True
+    return False
 
 
 def check_editions():

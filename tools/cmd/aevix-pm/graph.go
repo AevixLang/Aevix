@@ -50,7 +50,11 @@ func validateInstalledGraph(root string, m *Manifest, l *Lock, folders map[strin
 		if err != nil {
 			return fmt.Errorf("%s: %w", display, err)
 		}
-		if pkg.Name != "" && pkg.Name != name {
+		wantName := name
+		if qualified, catalog := strings.CutPrefix(l.Dependencies[name].Source, catalogLockPrefix); catalog {
+			_, wantName, _ = strings.Cut(qualified, "/")
+		}
+		if pkg.Name != "" && pkg.Name != wantName {
 			return fmt.Errorf("dependency identity conflict: %s declares package %q", display, pkg.Name)
 		}
 		active[name] = true

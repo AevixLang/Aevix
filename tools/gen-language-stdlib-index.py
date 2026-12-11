@@ -7,8 +7,10 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-FUNCTION = re.compile(r"^func\s+([A-Za-z_]\w*)\s*\([^\n]*?\)(?:\s*:\s*[^\n{]+)?\s*(?=\{)")
-TYPE = re.compile(r"^(?:struct|enum)\s+([A-Za-z_]\w*)\b")
+PARAMETERS = r"(?:<[A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*>)?"
+FUNCTION = re.compile(r"^(?:pub\s+)?func\s+([A-Za-z_]\w*)" + PARAMETERS +
+                      r"\s*\([^\n]*?\)(?:\s*:\s*[^\n{]+)?\s*(?=\{)")
+TYPE = re.compile(r"^(?:pub\s+)?(?:struct|enum)\s+([A-Za-z_]\w*)(" + PARAMETERS + r")")
 
 
 def git(*args):
@@ -37,7 +39,8 @@ def inventory(version, ref, released):
     for path in paths:
         stem = Path(path).stem
         module = "std:" if stem == "lib" else f"std:{stem}"
-        link = f"https://github.com/AevixLang/Aevix/blob/v{version}/{path}" if released else f"../../../{path}"
+        repo = "AevixLanguage" if tuple(map(int, version.split("."))) >= (0, 16, 0) else "Aevix"
+        link = f"https://github.com/AevixLang/{repo}/blob/v{version}/{path}" if released else f"../../../{path}"
         lines += [f"## `{module}`", "", f"[Module source]({link})", ""]
         types = []
         functions = []
@@ -45,7 +48,7 @@ def inventory(version, ref, released):
         for line in git("show", f"{commit}:{path}").splitlines():
             if line.startswith("import "):
                 imports.append(line.strip())
-            if line.startswith("func "):
+            if line.startswith(("func ", "pub func ")):
                 fn = FUNCTION.match(line)
                 if fn is None:
                     raise ValueError(f"{path}: unrecognized function signature: {line}")
@@ -53,7 +56,7 @@ def inventory(version, ref, released):
                     functions.append(fn[0].strip())
             typ = TYPE.match(line)
             if typ and not typ[1].startswith("_"):
-                types.append(typ[1])
+                types.append(typ[1] + typ[2])
         if types:
             lines += ["Declared types: " + ", ".join(f"`{t}`" for t in types) + ".", ""]
         if module == "std:" and imports:

@@ -23,7 +23,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version=0.15.0-ci
+          version=0.16.0-ci
           if [ "$GITHUB_REF_NAME" = release/candidate ]; then
             version="$(sed -nE 's/^## \[([0-9]+\.[0-9]+\.[0-9]+)\] — [0-9-]+$/\1/p' CHANGELOG.md | sed -n '1p')"
             [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
@@ -120,11 +120,19 @@ jobs:
           fi
           args=()
           for notice in "${license[@]}"; do args+=(--license "$notice"); done
+          catalog_key="$(openssl pkey -pubin -in docs/keys/aevix-catalog-ed25519.pub.pem -outform DER | tail -c 32 | od -An -v -tx1 | tr -d '[:space:]')"
+          [[ "$catalog_key" =~ ^[0-9a-f]{64}$ ]]
           python3 tools/distribution/build_bundle.py --llvm-prefix "$LLVM_PREFIX" --version "$VERSION" \
-            --output "$BUILD_DIR/aevix-$VERSION-$TARGET.tar.gz" "${args[@]}"
+            --output "$BUILD_DIR/aevix-$VERSION-$TARGET.tar.gz" \
+            --split-output "$BUILD_DIR/components" --catalog-public-key "$catalog_key" "${args[@]}"
+          if [ "$GITHUB_REF_NAME" = release/candidate ]; then
+            python3 tools/distribution/pack_official_library.py --version "$VERSION" --pm ./aevix-pm \
+              --output "$BUILD_DIR/aevix-package.tar.gz"
+          fi
           (cd tools && go build -trimpath -o "$BUILD_DIR/aevix-install-$TARGET" ./cmd/aevix-install)
           sha=$(cut -d ' ' -f1 "$BUILD_DIR/aevix-$VERSION-$TARGET.tar.gz.sha256")
           go run tools/distribution/test_release_signature.go "$TARGET" "$VERSION" "$sha" \
+            "$BUILD_DIR/components/aevix-components-$TARGET.json" "$BUILD_DIR/components/ci-disposable-component-signature.txt" \
             > "$BUILD_DIR/ci-disposable-signature.txt"
           python3 tools/distribution/toolchain_lock.py "${lock_args[@]}" --verify "$toolchain_lock"
       - name: Upload candidate package
@@ -156,6 +164,8 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             tools/distribution/check_installed.sh
+            tools/distribution/check_components.sh
+            tools/distribution/test_installed_object_cache.py
             examples/acceptance/test_report.py
             examples/aevix-report/
             examples/report-format/
@@ -177,3 +187,4 @@ jobs:
           export AEVIX_SMOKE_PUBLIC_KEY AEVIX_SMOKE_SIGNATURE
           chmod +x "$installer"
           sh tools/distribution/check_installed.sh "$installer" "$bundle" "$sha" "$VERSION" "$GITHUB_WORKSPACE"
+          sh tools/distribution/check_components.sh "$installer" "$BUILD_DIR/components" "$VERSION" "$TARGET" "$sha"

@@ -86,9 +86,27 @@ fi
 grep -F 'undefined variable' err.log
 test -x "$prefix/bin/aevix-pm"
 test -x "$prefix/bin/aevix-family"
+if [ -x "$prefix/lib/aevix/versions/$version/bin/aevix-toolchain" ]; then
+    test -x "$prefix/lib/aevix/installer"
+    test "$(aevix toolchain list)" = "$version (default)"
+    test "$(aevix toolchain which)" = "$prefix/lib/aevix/versions/$version/bin/aevix"
+    test "$(aevix "+$version" run main.aev)" = 42
+    (mkdir src && cd src && aevix toolchain pin "$version")
+    test "$(cat .aevix-version)" = "$version"
+    test "$(aevix run main.aev)" = 42
+    printf '%s\n' 99.99.99 > .aevix-version
+    if aevix run main.aev >out.log 2>err.log; then
+        printf '%s\n' 'Unavailable project version fell back to the default' >&2
+        exit 1
+    fi
+    grep -F '99.99.99 selected by' err.log
+    test "$(aevix "+$version" run main.aev)" = 42
+    rm .aevix-version
+fi
 if [ -n "$report_root" ]; then
     "$report_python" "$report_root/examples/acceptance/test_report.py"         --aevix "$prefix/bin/aevix" --aevix-pm "$prefix/bin/aevix-pm"
     "$report_python" "$report_root/examples/aevix-backup/test_backup.py" --aevix "$prefix/bin/aevix"
+    "$report_python" "$report_root/tools/distribution/test_installed_object_cache.py" --aevix "$prefix/bin/aevix"
 fi
 "$installer" install --prefix "$prefix" --archive "$archive" --sha256 "$hash" --version "$version" "$@"
 "$installer" uninstall --prefix "$prefix"

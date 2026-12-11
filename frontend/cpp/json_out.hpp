@@ -27,7 +27,24 @@ public:
             if (i != 0) os << ", ";
             os << "\"" << escape(prog.sources[i]) << "\"";
         }
-        os << "]}\n";
+        os << "]";
+        if (!prog.generic_origins.empty()) {
+            os << ", \"generic_origins\": [";
+            for (std::size_t i = 0; i < prog.generic_origins.size(); ++i) {
+                if (i) os << ", ";
+                const auto& origin = prog.generic_origins[i];
+                os << "{\"symbol\": \"" << escape(origin.symbol)
+                   << "\", \"spelling\": \"" << escape(origin.spelling)
+                   << "\", \"use_path\": \"" << escape(origin.use_path)
+                   << "\", \"use_line\": " << origin.use_line
+                   << ", \"use_col\": " << origin.use_col
+                   << ", \"decl_path\": \"" << escape(origin.decl_path)
+                   << "\", \"decl_line\": " << origin.decl_line
+                   << ", \"decl_col\": " << origin.decl_col << "}";
+            }
+            os << "]";
+        }
+        os << "}\n";
         return os.str();
     }
 

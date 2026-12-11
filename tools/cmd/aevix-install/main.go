@@ -35,22 +35,28 @@ type manifest struct {
 
 func main() {
 	if len(os.Args) < 2 {
-		fail(errors.New("usage: aevix-install install|switch|uninstall [flags]"))
+		fail(errors.New("usage: aevix-install install|stage|install-components|stage-components|component-plan|switch|uninstall [flags]"))
 	}
 	action := os.Args[1]
 	f := flag.NewFlagSet(action, flag.ExitOnError)
 	system := f.Bool("system", false, "install for every user (requires root)")
 	prefix := f.String("prefix", "", "target prefix (defaults to ~/.local, or /usr/local in system mode)")
 	version := f.String("version", "", "exact version (required for install and switch)")
+	expected := f.String("expect-current", "", "switch only if the installed default is this exact version")
 	archive := f.String("archive", "", "path to a locally downloaded release archive")
 	digest := f.String("sha256", "", "archive SHA-256 from trusted release metadata")
 	publicKey := f.String("public-key", "", "independently obtained Ed25519 release key, hex")
 	signature := f.String("signature", "", "Ed25519 signature of the exact release, hex")
+	coreArchive := f.String("core", "", "a signed split package's compiler archive")
+	llvmArchive := f.String("llvm", "", "a signed split package's LLVM archive, if not already cached")
+	components := f.String("components", "", "signed split component manifest JSON")
+	componentSignature := f.String("component-signature", "", "Ed25519 signature of the split manifest, hex")
+	planLines := f.Bool("plan-lines", false, "show the signed download plan in shell-friendly lines")
 	_ = f.Parse(os.Args[2:])
 	if f.NArg() != 0 {
 		fail(errors.New("unexpected arguments"))
 	}
-	if *system != (os.Geteuid() == 0) {
+	if *system != (os.Geteuid() == 0) && action != "component-plan" {
 		fail(errors.New("use --system only as root; do not use sudo for a personal installation"))
 	}
 	if *prefix == "" {
@@ -67,14 +73,44 @@ func main() {
 	if !filepath.IsAbs(*prefix) || filepath.Clean(*prefix) == "/" {
 		fail(errors.New("prefix must be an absolute path other than /"))
 	}
-	if action != "install" && action != "switch" && action != "uninstall" {
+	if action == "component-plan" {
+		if *archive != "" || *digest != "" || *signature != "" || *expected != "" || *coreArchive != "" || *llvmArchive != "" {
+			fail(errors.New("component-plan accepts signed metadata only"))
+		}
+		if err := printComponentPlan(filepath.Clean(*prefix), *version, *components,
+			*componentSignature, *publicKey, *planLines, os.Stdout); err != nil {
+			fail(err)
+		}
+		return
+	}
+	if *planLines {
+		fail(errors.New("--plan-lines requires component-plan"))
+	}
+	if action == "install-components" || action == "stage-components" {
+		if *archive != "" || *digest != "" || *signature != "" || *expected != "" {
+			fail(errors.New("split installation uses --components, --component-signature and --core"))
+		}
+		if err := installSignedComponents(action, filepath.Clean(*prefix), *version, *coreArchive, *llvmArchive,
+			*components, *componentSignature, *publicKey, *system); err != nil {
+			fail(err)
+		}
+		return
+	}
+	if *coreArchive != "" || *llvmArchive != "" || *components != "" || *componentSignature != "" {
+		fail(errors.New("split options require install-components or stage-components"))
+	}
+	addsArchive := action == "install" || action == "stage"
+	if !addsArchive && action != "switch" && action != "uninstall" {
 		fail(errors.New("unknown action"))
 	}
 	if action != "uninstall" && !validVersion.MatchString(*version) {
 		fail(errors.New("pass an exact Aevix version"))
 	}
-	if action != "install" && (*archive != "" || *digest != "" || *publicKey != "" || *signature != "") {
-		fail(errors.New("archive and SHA-256 are only accepted by install"))
+	if *expected != "" && (action != "switch" || !validVersion.MatchString(*expected)) {
+		fail(errors.New("--expect-current requires switch and an exact version"))
+	}
+	if !addsArchive && (*archive != "" || *digest != "" || *publicKey != "" || *signature != "") {
+		fail(errors.New("archive and SHA-256 are only accepted by install and stage"))
 	}
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		fail(errors.New("installer supports macOS and Linux"))
@@ -84,7 +120,7 @@ func main() {
 			fail(err)
 		}
 	}
-	if err := run(action, filepath.Clean(*prefix), *version, *archive, *digest, *system); err != nil {
+	if err := runConditional(action, filepath.Clean(*prefix), *version, *archive, *digest, *system, *expected); err != nil {
 		fail(err)
 	}
 }
@@ -114,6 +150,10 @@ func verifySignature(version, digest, key, sig string) error {
 func fail(err error) { fmt.Fprintln(os.Stderr, "aevix-install:", err); os.Exit(1) }
 
 func run(action, prefix, version, archive, digest string, system bool) error {
+	return runConditional(action, prefix, version, archive, digest, system, "")
+}
+
+func runConditional(action, prefix, version, archive, digest string, system bool, expected string) error {
 	bin := filepath.Join(prefix, "bin")
 	base := filepath.Join(prefix, "lib", "aevix")
 	versions := filepath.Join(base, "versions")
@@ -135,6 +175,12 @@ func run(action, prefix, version, archive, digest string, system bool) error {
 	if err := checkLinks(prefix, base); err != nil {
 		return err
 	}
+	if expected != "" {
+		current, err := os.Readlink(filepath.Join(base, "current"))
+		if err != nil || current != filepath.Join("versions", expected) {
+			return fmt.Errorf("default changed while preparing activation (expected %s); select again", expected)
+		}
+	}
 	if action == "uninstall" {
 		for _, name := range commands {
 			if err := os.Remove(filepath.Join(bin, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -148,7 +194,7 @@ func run(action, prefix, version, archive, digest string, system bool) error {
 		return nil
 	}
 	dest := filepath.Join(versions, version)
-	if action == "install" {
+	if action == "install" || action == "stage" {
 		if err := installArchive(base, dest, archive, digest, version); err != nil {
 			return err
 		}
@@ -156,6 +202,10 @@ func run(action, prefix, version, archive, digest string, system bool) error {
 		if err := validateInstalledVersion(dest, version); err != nil {
 			return err
 		}
+	}
+	if action == "stage" {
+		fmt.Printf("Aevix %s installed without changing the default\n", version)
+		return nil
 	}
 	if err := activate(prefix, base, version); err != nil {
 		return err
@@ -199,9 +249,17 @@ func checkLinks(prefix, base string) error {
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		expected := filepath.Join("..", "lib", "aevix", "current", "bin", name)
-		if err != nil || target != expected {
+		if err != nil || target != commandLink(name) && (name != "aevix" || target != launcherLink()) {
 			return fmt.Errorf("refusing to overwrite unrelated command %s", p)
+		}
+		if name == "aevix" && target == launcherLink() {
+			ok, err := existingLauncher(base)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return errors.New("managed Aevix command points to a missing launcher")
+			}
 		}
 	}
 	p := filepath.Join(base, "current")
@@ -218,7 +276,97 @@ func checkLinks(prefix, base string) error {
 	return nil
 }
 
+func commandLink(name string) string {
+	return filepath.Join("..", "lib", "aevix", "current", "bin", name)
+}
+
+func launcherLink() string {
+	return filepath.Join("..", "lib", "aevix", "launcher")
+}
+
+func existingLauncher(base string) (bool, error) {
+	return existingManagedTool(base, "launcher")
+}
+
+func existingManagedTool(base, name string) (bool, error) {
+	file := filepath.Join(base, name)
+	st, err := os.Lstat(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !st.Mode().IsRegular() || st.Mode().Perm()&0111 == 0 || !trustedLauncherOwner(st) {
+		return false, fmt.Errorf("refusing invalid managed executable %s", file)
+	}
+	return true, nil
+}
+
+func trustedLauncherOwner(st fs.FileInfo) bool {
+	// System mode already checks the enclosing directory chain.
+	return os.Geteuid() != 0 || trustedRootOwner(st)
+}
+
+func ensureLauncher(base, version string) (bool, error) {
+	return ensureManagedTool(base, version, "aevix-toolchain", "launcher")
+}
+
+func ensureManagedTool(base, version, bundled, managed string) (bool, error) {
+	if ok, err := existingManagedTool(base, managed); ok || err != nil {
+		return ok, err
+	}
+	bundle := filepath.Join(base, "versions", version, "bin", bundled)
+	st, err := os.Lstat(bundle)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil // A pre-launcher full bundle.
+	}
+	if err != nil {
+		return false, err
+	}
+	if !st.Mode().IsRegular() || st.Mode().Perm()&0111 == 0 || st.Size() <= 0 || st.Size() > 32<<20 {
+		return false, fmt.Errorf("invalid %s in the bundle", bundled)
+	}
+	src, err := os.Open(bundle)
+	if err != nil {
+		return false, err
+	}
+	defer src.Close()
+	snapshot, err := src.Stat()
+	if err != nil || !os.SameFile(st, snapshot) {
+		return false, fmt.Errorf("bundled %s changed while opening", bundled)
+	}
+	f, err := os.CreateTemp(base, ".managed-tool-")
+	if err != nil {
+		return false, err
+	}
+	defer os.Remove(f.Name())
+	n, copyErr := io.Copy(f, io.LimitReader(src, st.Size()+1))
+	modeErr := f.Chmod(0755)
+	closeErr := f.Close()
+	if err := errors.Join(copyErr, modeErr, closeErr); err != nil {
+		return false, err
+	}
+	if n != st.Size() {
+		return false, fmt.Errorf("bundled %s changed while copying", bundled)
+	}
+	// A hard-link publishes the immutable local copy without replacing anything.
+	if err := os.Link(f.Name(), filepath.Join(base, managed)); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func activate(prefix, base, version string) error {
+	stable, err := ensureLauncher(base, version)
+	if err != nil {
+		return err
+	}
+	if stable {
+		if _, err := ensureManagedTool(base, version, "aevix-install", "installer"); err != nil {
+			return err
+		}
+	}
 	var created []string
 	keep := false
 	defer func() {
@@ -230,12 +378,26 @@ func activate(prefix, base, version string) error {
 	}()
 	for _, name := range commands {
 		p := filepath.Join(prefix, "bin", name)
-		if _, err := os.Lstat(p); err == nil {
+		target := commandLink(name)
+		if name == "aevix" && stable {
+			target = launcherLink()
+		}
+		current, err := os.Readlink(p)
+		if err == nil {
+			if current != target {
+				if name != "aevix" || current != commandLink(name) || !stable {
+					return fmt.Errorf("command link changed during installation: %s", p)
+				}
+				if err := migrateCommandLink(p, target); err != nil {
+					return err
+				}
+			}
 			continue
-		} else if !errors.Is(err, fs.ErrNotExist) {
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
-		if err := os.Symlink(filepath.Join("..", "lib", "aevix", "current", "bin", name), p); err != nil {
+		if err := os.Symlink(target, p); err != nil {
 			return err
 		}
 		created = append(created, p)
@@ -254,6 +416,19 @@ func activate(prefix, base, version string) error {
 	}
 	keep = true
 	return nil
+}
+
+func migrateCommandLink(command, target string) error {
+	dir, err := os.MkdirTemp(filepath.Dir(command), ".aevix-launcher-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	next := filepath.Join(dir, "aevix")
+	if err := os.Symlink(target, next); err != nil {
+		return err
+	}
+	return os.Rename(next, command)
 }
 
 func installArchive(base, dest, archive, digest, version string) error {

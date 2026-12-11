@@ -192,11 +192,13 @@ struct FuncDecl {
     std::vector<Param> params;
     std::optional<std::string> return_type;
     std::vector<StmtPtr> body;
+    std::vector<std::string> type_parameters = {};
 };
 
 struct StructDecl {
     std::string name;
     std::vector<StructField> fields;
+    std::vector<std::string> type_parameters = {};
 };
 
 struct StructField {
@@ -226,11 +228,22 @@ struct Stmt {
     StmtVariant node;
     int line = 0;
     int col = 0;
+    bool public_declaration = false;
+};
+
+struct GenericOrigin {
+    std::string symbol;
+    std::string spelling;
+    std::string use_path;
+    int use_line = 0, use_col = 0;
+    std::string decl_path;
+    int decl_line = 0, decl_col = 0;
 };
 
 struct Program {
     std::vector<StmtPtr> body;
     std::vector<std::string> sources; // parallel to the resolved top-level body
+    std::vector<GenericOrigin> generic_origins = {}; // diagnostics companion only
 };
 
 } // namespace aevix
