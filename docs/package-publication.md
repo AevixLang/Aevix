@@ -91,3 +91,8 @@ development lockfile, a vendored dependency tree or hidden files.
 Attach the resulting asset to tag `v<package version>` in the matching GitHub
 repository. Packing itself only prepares a local file; it does not push a tag,
 upload the archive or create a catalog entry.
+
+Use `aevix pkg search owner/name` or `--json` to inspect releases in a signed
+catalog. Only a build stamped with the separate official catalog public key
+can use the official endpoint. A source build with no configured key fails
+closed instead of trusting an index obtained from the network.

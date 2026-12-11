@@ -84,6 +84,8 @@ func main() {
 		run(cmdInstall(os.Args[2:]))
 	case "cache":
 		run(cmdCache(os.Args[2:]))
+	case "search":
+		run(cmdCatalogSearch(os.Args[2:]))
 	case "pack":
 		run(cmdPack(os.Args[2:]))
 	case "publish":
@@ -125,6 +127,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "  list                     List declared dependencies")
 	fmt.Fprintln(os.Stderr, "  install [--locked] [--offline]  Materialize dependencies pinned in aevix.lock")
 	fmt.Fprintln(os.Stderr, "  vendor                   Copy dependencies into lib/vendor/")
+	fmt.Fprintln(os.Stderr, "  search OWNER/NAME        Read release and publisher information from the signed catalog")
 	fmt.Fprintln(os.Stderr, "  pack [--out FILE]        Create a reproducible source asset without publishing")
 	fmt.Fprintln(os.Stderr, "  publish [--registry <dir>]  Pack + index to a directory registry")
 	fmt.Fprintln(os.Stderr, "  cache <command>          Inspect or explicitly clean cached package downloads")
