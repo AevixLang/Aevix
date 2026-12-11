@@ -1013,3 +1013,120 @@ func list_clear<T>(xs: ref List<T>): bool {
     xs.size = 0;
     return true;
 }
+
+// A hash map over string keys and values of one statically specialized type.
+// The state array distinguishes empty from occupied slots independently
+// of the key and value; an empty key or a zero value is ordinary data.
+struct StringMap<T> {
+    keys: string[], items: T[], slots: int[],
+    size: int, owner_epoch: i64
+}
+
+func new_string_map<T>(): StringMap<T> {
+    return StringMap<T> { new string[16], new T[16], new int[16], 0, arena_epoch_id() };
+}
+
+func string_map_len<T>(map: StringMap<T>): int {
+    if (map.owner_epoch != arena_epoch_id()) { return 0; }
+    return map.size;
+}
+
+// Returns the matching slot or the first empty slot in the probe chain.
+// Probing is bounded even if the table has no empty slot.
+func _string_map_slot<T>(map: StringMap<T>, key: string): int {
+    let cap = len(map.slots);
+    if (cap <= 0) { return -1; }
+    let slot = _collection_hash_str(key) % cap;
+    let distance = 0;
+    while (distance < cap) {
+        let state = map.slots[slot];
+        if (state == 0 || map.keys[slot] == key) { return slot; }
+        slot = (slot + 1) % cap;
+        distance += 1;
+    }
+    return -1;
+}
+
+func string_map_get<T>(map: StringMap<T>, key: string): Option<T> {
+    if (map.owner_epoch != arena_epoch_id()) { return Option<T>.None; }
+    let slot = _string_map_slot<T>(map, key);
+    if (slot < 0 || map.slots[slot] != 1) { return Option<T>.None; }
+    return Option<T>.Some(map.items[slot]);
+}
+
+func _string_map_rehash<T>(map: ref StringMap<T>, capacity: int) {
+    let next = StringMap<T> { new string[capacity], new T[capacity], new int[capacity], 0, map.owner_epoch };
+    let slot = 0;
+    while (slot < len(map.slots)) {
+        if (map.slots[slot] == 1) {
+            let at = _string_map_slot<T>(next, map.keys[slot]);
+            next.keys[at] = map.keys[slot];
+            next.items[at] = map.items[slot];
+            next.slots[at] = 1;
+        }
+        slot += 1;
+    }
+    map.keys = next.keys;
+    map.items = next.items;
+    map.slots = next.slots;
+}
+
+// Replacing an existing key does not grow the table or change its size.
+func string_map_set<T>(map: ref StringMap<T>, key: string, value: T): bool {
+    if (map.owner_epoch != arena_epoch_id()) { return false; }
+    let slot = _string_map_slot<T>(map, key);
+    if (slot >= 0 && map.slots[slot] == 1) {
+        map.items[slot] = value;
+        return true;
+    }
+    let cap = len(map.slots);
+    if (cap <= 0) { return false; }
+    if (map.size >= cap * 3 / 4) {
+        if (cap >= 1048576) { return false; }
+        _string_map_rehash<T>(ref map, cap * 2);
+        slot = _string_map_slot<T>(map, key);
+    }
+    if (slot < 0) { return false; }
+    map.keys[slot] = key;
+    map.items[slot] = value;
+    map.slots[slot] = 1;
+    map.size += 1;
+    return true;
+}
+
+func string_map_remove<T>(map: ref StringMap<T>, key: string): Option<T> {
+    if (map.owner_epoch != arena_epoch_id()) { return Option<T>.None; }
+    let slot = _string_map_slot<T>(map, key);
+    if (slot < 0 || map.slots[slot] != 1) { return Option<T>.None; }
+    let removed = map.items[slot];
+    let cap = len(map.slots);
+    // Shift only keys whose probe chain passes through the hole. This keeps
+    // lookups valid across wraps and makes delete/reinsert allocate nothing.
+    let hole = slot;
+    let scan = (slot + 1) % cap;
+    let distance = 1;
+    while (distance < cap && map.slots[scan] == 1) {
+        let home = _collection_hash_str(map.keys[scan]) % cap;
+        if ((hole + cap - home) % cap < (scan + cap - home) % cap) {
+            map.keys[hole] = map.keys[scan];
+            map.items[hole] = map.items[scan];
+            hole = scan;
+        }
+        scan = (scan + 1) % cap;
+        distance += 1;
+    }
+    map.slots[hole] = 0;
+    map.size -= 1;
+    return Option<T>.Some(removed);
+}
+
+func string_map_clear<T>(map: ref StringMap<T>): bool {
+    if (map.owner_epoch != arena_epoch_id()) { return false; }
+    let slot = 0;
+    while (slot < len(map.slots)) {
+        map.slots[slot] = 0;
+        slot += 1;
+    }
+    map.size = 0;
+    return true;
+}

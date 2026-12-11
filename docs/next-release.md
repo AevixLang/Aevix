@@ -45,8 +45,9 @@ marked for acceptance still need implementation or release validation.
   from other combinations even when they have the same size.
 - [x] Apply it to a growable standard list over scalar, string and supported
   user-defined record elements. Keep the existing typed lists.
-- [ ] Add the planned dictionary and set with documented key and equality
-  support, rather than silently accepting incompatible types.
+- [x] Add a string-keyed dictionary with typed values, bounded growth and
+  `Option<T>` lookup. Document the key and lifetime contract.
+- [ ] Add the planned generic set with documented equality support.
 - [x] [Explicit public module interfaces](module-exports.md), preserving
   legacy imports and keeping dependencies/private types out of public APIs.
 - [ ] Bounds and diagnostics: check arity, concrete type compatibility,
