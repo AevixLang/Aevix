@@ -105,3 +105,8 @@ download-cache entries, not the cache root, project dependencies in `lib/`,
 lockfiles, or compiler build files. `--dry-run` does not modify anything.
 After cleaning, an offline restoration in a fresh project can miss entries;
 run `aevix-pm install --locked` with a network connection to download them again.
+
+In toolchains that provide the unified CLI, `aevix pkg` delegates to the
+package manager from the same installation. For example,
+`aevix pkg cache list` and `aevix-pm cache list` work the same way. Scripts
+using `aevix-pm` do not need to migrate.

@@ -506,6 +506,18 @@ func main() {
 	cmd := args[0]
 	cmdArgs := args[1:]
 
+	if cmd == "pkg" {
+		if err := runPackageManager(rootDir, cmdArgs, os.Stdin, os.Stdout, os.Stderr); err != nil {
+			var exit *exec.ExitError
+			if errors.As(err, &exit) && exit.ExitCode() >= 0 {
+				os.Exit(exit.ExitCode())
+			}
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	if cmd == "--version" || cmd == "version" || cmd == "doctor" {
 		if len(cmdArgs) != 0 {
 			fmt.Fprintln(os.Stderr, "Usage: aevix", cmd)
@@ -721,4 +733,5 @@ func printUsage() {
 	fmt.Fprintln(os.Stderr, "  selftest [pytest args]  Run the compiler internal test suite")
 	fmt.Fprintln(os.Stderr, "  bench                   Time parse/backend/llc/link and save a baseline to notes/benchmarks.md")
 	fmt.Fprintln(os.Stderr, "  clean                   Remove generated build artifacts")
+	fmt.Fprintln(os.Stderr, "  pkg <command>           Manage dependencies and package cache with the bundled aevix-pm")
 }

@@ -70,6 +70,8 @@ func main() {
 		os.Exit(2)
 	}
 	switch os.Args[1] {
+	case "--help", "-h", "help":
+		usage()
 	case "init":
 		run(cmdInit(os.Args[2:]))
 	case "add":
