@@ -28,8 +28,8 @@ marked for acceptance still need implementation or release validation.
   clearly distinguish official packages and verified/unverified publishers.
   Install one real library by name and reproduce the locked install offline.
   Preserve existing local, Git and explicitly selected registry dependencies.
-- [ ] Provide separate compiler-cache inspection and cleanup with preview.
-  Add zsh/bash completions and consistent help. Keep existing command names
+- [x] Separate compiler-cache inspection and targeted cleanup, including preview.
+- [ ] Add zsh/bash completions and consistent help. Keep existing command names
   and `aevix-pm` compatible where safe.
 
 ## Library authoring in the language
