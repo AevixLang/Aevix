@@ -21,7 +21,7 @@ func main() {
 	target, version, digest := os.Args[1], os.Args[2], os.Args[3]
 	// The exact versioned archive is rehearsed only by the release-candidate job.
 	releaseCandidateCI := os.Getenv("GITHUB_ACTIONS") == "true" &&
-		os.Getenv("GITHUB_REPOSITORY") == "AevixLang/Aevix" &&
+		os.Getenv("GITHUB_REPOSITORY") == "AevixLang/AevixLanguage" &&
 		os.Getenv("GITHUB_REF") == "refs/heads/release/candidate"
 	versionOK := regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+-(ci|rehearsal)$`).MatchString(version) ||
 		(releaseCandidateCI && regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`).MatchString(version))

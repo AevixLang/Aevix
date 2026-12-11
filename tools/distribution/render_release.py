@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 
 TARGETS = ("darwin-arm64", "linux-amd64")
-GITHUB = "https://github.com/AevixLang/Aevix/releases/download"
+GITHUB = "https://github.com/AevixLang/AevixLanguage/releases/download"
 
 
 def digest(file):
@@ -84,7 +84,7 @@ fi
 def formula(version, sha256):
     return f'''class Aevix < Formula
   desc "Ahead-of-time compiled systems programming language"
-  homepage "https://github.com/AevixLang/Aevix"
+  homepage "https://github.com/AevixLang/AevixLanguage"
   url "{GITHUB}/v{version}/aevix-{version}-darwin-arm64.tar.gz"
   version "{version}"
   sha256 "{sha256}"

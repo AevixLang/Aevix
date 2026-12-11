@@ -23,7 +23,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version=0.15.0-ci
+          version=0.16.0-ci
           if [ "$GITHUB_REF_NAME" = release/candidate ]; then
             version="$(sed -nE 's/^## \[([0-9]+\.[0-9]+\.[0-9]+)\] — [0-9-]+$/\1/p' CHANGELOG.md | sed -n '1p')"
             [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
@@ -156,6 +156,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             tools/distribution/check_installed.sh
+            tools/distribution/test_installed_object_cache.py
             examples/acceptance/test_report.py
             examples/aevix-report/
             examples/report-format/
