@@ -142,3 +142,52 @@ func TestSignatureAuthenticatesIdentity(t *testing.T) {
 		t.Fatal("accepted substituted version")
 	}
 }
+
+func TestStagePreservesDefault(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("native installer platform")
+	}
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix := filepath.Join(base, "staged prefix")
+	target := runtime.GOOS + "-" + runtime.GOARCH
+	old, shaOld := makeBundle(t, base, "0.15.0", target, "previous")
+	next, shaNext := makeBundle(t, base, "0.16.0", target, "next")
+	active := filepath.Join(prefix, "bin", "aevix")
+	assertContents := func(path, want string) {
+		t.Helper()
+		contents, err := os.ReadFile(path)
+		if err != nil || string(contents) != want {
+			t.Fatalf("%s = %q, %v; want %q", path, contents, err, want)
+		}
+	}
+	if err := run("stage", prefix, "0.15.0", old, shaOld, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(active); !os.IsNotExist(err) {
+		t.Fatalf("first stage must not create active command: %v", err)
+	}
+	if err := run("switch", prefix, "0.15.0", "", "", false); err != nil {
+		t.Fatal(err)
+	}
+	assertContents(active, "previous")
+	if err := run("stage", prefix, "0.16.0", next, shaOld, false); err == nil {
+		t.Fatal("accepted wrong digest")
+	}
+	assertContents(active, "previous")
+	if err := run("stage", prefix, "0.16.0", next, shaNext, false); err != nil {
+		t.Fatal(err)
+	}
+	assertContents(active, "previous")
+	assertContents(filepath.Join(prefix, "lib", "aevix", "versions", "0.16.0", "bin", "aevix"), "next")
+	if err := run("switch", prefix, "0.16.0", "", "", false); err != nil {
+		t.Fatal(err)
+	}
+	assertContents(active, "next")
+	if err := run("switch", prefix, "0.15.0", "", "", false); err != nil {
+		t.Fatal(err)
+	}
+	assertContents(active, "previous")
+}

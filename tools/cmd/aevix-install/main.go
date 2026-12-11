@@ -35,7 +35,7 @@ type manifest struct {
 
 func main() {
 	if len(os.Args) < 2 {
-		fail(errors.New("usage: aevix-install install|switch|uninstall [flags]"))
+		fail(errors.New("usage: aevix-install install|stage|switch|uninstall [flags]"))
 	}
 	action := os.Args[1]
 	f := flag.NewFlagSet(action, flag.ExitOnError)
@@ -67,14 +67,15 @@ func main() {
 	if !filepath.IsAbs(*prefix) || filepath.Clean(*prefix) == "/" {
 		fail(errors.New("prefix must be an absolute path other than /"))
 	}
-	if action != "install" && action != "switch" && action != "uninstall" {
+	addsArchive := action == "install" || action == "stage"
+	if !addsArchive && action != "switch" && action != "uninstall" {
 		fail(errors.New("unknown action"))
 	}
 	if action != "uninstall" && !validVersion.MatchString(*version) {
 		fail(errors.New("pass an exact Aevix version"))
 	}
-	if action != "install" && (*archive != "" || *digest != "" || *publicKey != "" || *signature != "") {
-		fail(errors.New("archive and SHA-256 are only accepted by install"))
+	if !addsArchive && (*archive != "" || *digest != "" || *publicKey != "" || *signature != "") {
+		fail(errors.New("archive and SHA-256 are only accepted by install and stage"))
 	}
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		fail(errors.New("installer supports macOS and Linux"))
@@ -148,7 +149,7 @@ func run(action, prefix, version, archive, digest string, system bool) error {
 		return nil
 	}
 	dest := filepath.Join(versions, version)
-	if action == "install" {
+	if action == "install" || action == "stage" {
 		if err := installArchive(base, dest, archive, digest, version); err != nil {
 			return err
 		}
@@ -156,6 +157,10 @@ func run(action, prefix, version, archive, digest string, system bool) error {
 		if err := validateInstalledVersion(dest, version); err != nil {
 			return err
 		}
+	}
+	if action == "stage" {
+		fmt.Printf("Aevix %s installed without changing the default\n", version)
+		return nil
 	}
 	if err := activate(prefix, base, version); err != nil {
 		return err
