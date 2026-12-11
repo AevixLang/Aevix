@@ -506,6 +506,14 @@ func main() {
 	cmd := args[0]
 	cmdArgs := args[1:]
 
+	if cmd == "completions" {
+		if err := printCompletions(cmdArgs, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	if cmd == "cache" {
 		if err := runCompilerCache(cmdArgs, os.Stdout, objectCacheLocation); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -741,6 +749,7 @@ func printUsage() {
 	fmt.Fprintln(os.Stderr, "  selftest [pytest args]  Run the compiler internal test suite")
 	fmt.Fprintln(os.Stderr, "  bench                   Time parse/backend/llc/link and save a baseline to notes/benchmarks.md")
 	fmt.Fprintln(os.Stderr, "  clean                   Remove generated build artifacts")
+	fmt.Fprintln(os.Stderr, "  completions bash|zsh    Print shell completion definitions")
 	fmt.Fprintln(os.Stderr, "  cache <command>         Inspect or clean compiled-object cache entries")
 	fmt.Fprintln(os.Stderr, "  pkg <command>           Manage dependencies and package cache with the bundled aevix-pm")
 }
