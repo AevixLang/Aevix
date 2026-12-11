@@ -41,10 +41,10 @@ marked for acceptance still need implementation or release validation.
   with explicit type arguments as the first supported form. Instantiate each
   concrete combination once per build. A defined nominal type stays distinct
   from other combinations even when they have the same size.
-- [ ] Apply it to real standard collections, beginning with a growable list
-  over scalar, string and supported user-defined record elements. Add the
-  planned dictionary and set with documented key and equality support,
-  rather than silently accepting incompatible types. Retain the old APIs.
+- [x] Apply it to a growable standard list over scalar, string and supported
+  user-defined record elements. Keep the existing typed lists.
+- [ ] Add the planned dictionary and set with documented key and equality
+  support, rather than silently accepting incompatible types.
 - [ ] Explicit public interfaces: opt-in strict exports for a module or
   package. Preserve old module behavior until it opts in; do not make a
   downstream import expose a private helper through re-exports.

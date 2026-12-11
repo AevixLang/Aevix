@@ -955,3 +955,61 @@ func list_str_sort(xs: ref ListStr) : bool {
     }
     return true;
 }
+
+// Growable generic lists. The backing buffer belongs to its creating epoch.
+// Like the typed legacy lists, all operations reject a non-owning epoch.
+struct List<T> { items: T[], size: int, owner_epoch: i64 }
+
+func new_list<T>(): List<T> {
+    return List<T> { new T[8], 0, arena_epoch_id() };
+}
+
+func list_len<T>(xs: List<T>): int {
+    if (xs.owner_epoch != arena_epoch_id()) { return 0; }
+    return xs.size;
+}
+
+func list_get<T>(xs: List<T>, index: int): Option<T> {
+    if (xs.owner_epoch != arena_epoch_id() || index < 0 || index >= xs.size) {
+        return Option<T>.None;
+    }
+    return Option<T>.Some(xs.items[index]);
+}
+
+func list_set<T>(xs: ref List<T>, index: int, value: T): bool {
+    if (xs.owner_epoch != arena_epoch_id() || index < 0 || index >= xs.size) {
+        return false;
+    }
+    xs.items[index] = value;
+    return true;
+}
+
+func list_push<T>(xs: ref List<T>, value: T): bool {
+    if (xs.owner_epoch != arena_epoch_id()) { return false; }
+    if (xs.size == len(xs.items)) {
+        let capacity = len(xs.items);
+        if (capacity <= 0 || capacity >= 1048576) { return false; }
+        let replacement = new T[capacity * 2];
+        let index = 0;
+        while (index < xs.size) {
+            replacement[index] = xs.items[index];
+            index += 1;
+        }
+        xs.items = replacement;
+    }
+    xs.items[xs.size] = value;
+    xs.size += 1;
+    return true;
+}
+
+func list_pop<T>(xs: ref List<T>): Option<T> {
+    if (xs.owner_epoch != arena_epoch_id() || xs.size == 0) { return Option<T>.None; }
+    xs.size -= 1;
+    return Option<T>.Some(xs.items[xs.size]);
+}
+
+func list_clear<T>(xs: ref List<T>): bool {
+    if (xs.owner_epoch != arena_epoch_id()) { return false; }
+    xs.size = 0;
+    return true;
+}
