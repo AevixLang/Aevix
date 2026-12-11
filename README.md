@@ -89,7 +89,15 @@ main.aev ──► [frontend: C++] ──► ast.json (schema v9)
 
 ## Install and build with Aevix
 
-- [Install Aevix on macOS ARM64 or Ubuntu x86-64](docs/install.md) (the signed one-command installer is for 0.13.0). [Distribution details](docs/distribution.md) cover builder requirements.
+Install the published Aevix 0.15.0 toolchain, including LLVM and Clang, on macOS ARM64 or Ubuntu 24.04 x86-64. The command verifies the launcher before running it and installs without sudo:
+
+```sh
+(set -e; f=$(mktemp); trap 'rm -f "$f"' EXIT; curl -fsSL --proto '=https' --proto-redir '=https' https://github.com/AevixLang/AevixLanguage/releases/download/v0.15.0/install-aevix.sh -o "$f"; if command -v sha256sum >/dev/null 2>&1; then sum=$(sha256sum "$f"); else sum=$(shasum -a 256 "$f"); fi; test "${sum%% *}" = a348520fca5cd43a293f07ef515e522b34e5e4868d3f9eb2bbfcaa671444cb6b || { echo 'Aevix installer checksum mismatch' >&2; exit 1; }; sh "$f" --user)
+```
+
+Add `~/.local/bin` to PATH if needed, then run `aevix --version` and `aevix doctor`. The bundle does not replace your OS SDK or system linker. See [installation options](docs/install.md) and [distribution details](docs/distribution.md).
+
+- [Toolchain versioning roadmap](docs/toolchain-versioning.md) distinguishes planned features from what is available today.
 - [Project commands](docs/project-cli.md) cover creating a project, choosing a build profile, and checking code.
 - [Locked and offline packages](docs/packages-locked.md) describe how to reproduce an installation without changing its lock.
 - [Aevix Join](examples/aevix-join/README.md) streams large TSV tables into an atomic output file.
