@@ -68,6 +68,12 @@ func runLauncher(base, wd string, args []string, in io.Reader, out, stderr io.Wr
 		}
 		return runCLI(base, wd, args[1:], in, out, stderr)
 	}
+	if len(args) > 0 && args[0] == "update" {
+		if len(args) == 2 && args[1] == "--check" {
+			return printUpdateCheck(base, out)
+		}
+		return errors.New("usage: aevix update --check")
+	}
 	override, args, err := explicitOverride(args)
 	if err != nil {
 		return err

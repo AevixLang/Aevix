@@ -51,6 +51,9 @@ compiler.
   from its directory or a child directory.
 - `aevix toolchain list` shows installed versions and the default; `aevix
   toolchain which` reports the concrete executable selected in this directory.
+- `aevix update --check` compares the installed default with an authenticated
+  stable release for this platform. It checks signed metadata only; it
+  does not download the archive, switch versions, or change project pins.
 
 Selection and builds do not download releases. The installer can still stage
 a downloaded bundle without changing the default, and switch between installed
