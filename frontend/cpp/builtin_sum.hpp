@@ -41,12 +41,12 @@ inline bool is_builtin_sum(const std::string& kind) {
 
 // The parser restricts arguments to non-generic types. This helper decodes
 // its canonical spelling after import aliases have rewritten ordinary types.
-inline std::optional<BuiltinSum> read_builtin_sum(const std::string& text) {
+inline std::optional<BuiltinSum> read_applied_type(const std::string& text) {
     const auto left = text.find('<');
     if (left == std::string::npos || text.back() != '>') return {};
     BuiltinSum result;
     result.kind = text.substr(0, left);
-    if (!is_builtin_sum(result.kind)) return {};
+    if (result.kind.empty()) return {};
     std::size_t next = left + 1;
     const auto end = text.size() - 1;
     while (next < end) {
@@ -57,8 +57,15 @@ inline std::optional<BuiltinSum> read_builtin_sum(const std::string& text) {
         result.arguments.push_back(arg);
         next = stop + 1;
     }
-    const std::size_t arity = result.kind == "Option" ? 1 : 2;
-    if (result.arguments.size() != arity) return {};
+    if (result.arguments.empty() || result.arguments.size() > 4) return {};
+    return result;
+}
+
+inline std::optional<BuiltinSum> read_builtin_sum(const std::string& text) {
+    auto result = read_applied_type(text);
+    if (!result || !is_builtin_sum(result->kind)) return {};
+    const std::size_t arity = result->kind == "Option" ? 1 : 2;
+    if (result->arguments.size() != arity) return {};
     return result;
 }
 

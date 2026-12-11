@@ -2,6 +2,7 @@
 """Exercise the native object cache through a real, installed bundle."""
 
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -126,6 +127,23 @@ def main():
             p = run(tool, "run", "-v", overrides={"AEVIX_OBJECT_CACHE": ""})
             assert p.stdout == f"native:8\n{8 * n + 2}\n"
             assert f"object cache {state}" in p.stderr, p.stderr
+        # Manage only object entries, not package downloads or user files.
+        keys = {p.stem for p in store.glob("*.obj")}
+        inventory = json.loads(run(tool, "cache", "list", "--json").stdout)
+        assert {obj["key"] for obj in inventory} == keys and len(keys) >= 2
+        keep = store / "unrelated"
+        keep.write_text("unchanged")
+        chosen = sorted(keys)[0]
+        preview = run(tool, "cache", "clean", "--key", chosen, "--dry-run")
+        assert "would remove " + chosen in preview.stdout
+        assert {p.stem for p in store.glob("*.obj")} == keys
+        run(tool, "cache", "clean", "--key", chosen)
+        assert {p.stem for p in store.glob("*.obj")} == keys - {chosen}
+        run(tool, "cache", "clean", "--all")
+        assert keep.read_text() == "unchanged" and not list(store.glob("*.obj"))
+        p = run(tool, "run", "-v")
+        assert p.stdout == f"native:8\n{8 * n + 2}\n"
+        assert "object cache miss" in p.stderr
     print("Installed object cache passed: verified hits, fresh diagnostics, invalidation and relinking.")
 
 

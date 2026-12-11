@@ -53,12 +53,14 @@ type Lock struct {
 // LockDep is one pinned dependency in the lock. Path is always the materialized
 // directory the compiler reads; Source/Rev are provenance for remote deps.
 type LockDep struct {
-	Version      string `json:"version,omitempty"`       // pinned version
-	Path         string `json:"path,omitempty"`          // materialized dir relative to project
-	Source       string `json:"source,omitempty"`        // git+..., registry+file+..., registry+http+...
-	Rev          string `json:"rev,omitempty"`           // pinned commit/tag
-	Checksum     string `json:"checksum,omitempty"`      // sha256:... content digest
-	RequestedRev string `json:"requested_rev,omitempty"` // explicit Git revision in the manifest
+	Version      string `json:"version,omitempty"`        // pinned version
+	Path         string `json:"path,omitempty"`           // materialized dir relative to project
+	Source       string `json:"source,omitempty"`         // git+..., registry+file+..., registry+http+...
+	Rev          string `json:"rev,omitempty"`            // pinned commit/tag
+	Checksum     string `json:"checksum,omitempty"`       // sha256:... content digest
+	ArchiveSHA   string `json:"archive_sha256,omitempty"` // signed original source archive
+	Publisher    string `json:"publisher,omitempty"`      // recorded catalog designation
+	RequestedRev string `json:"requested_rev,omitempty"`  // explicit Git revision in the manifest
 }
 
 const manifestName = "aevix.toml"
@@ -70,6 +72,8 @@ func main() {
 		os.Exit(2)
 	}
 	switch os.Args[1] {
+	case "--help", "-h", "help":
+		usage()
 	case "init":
 		run(cmdInit(os.Args[2:]))
 	case "add":
@@ -82,6 +86,10 @@ func main() {
 		run(cmdInstall(os.Args[2:]))
 	case "cache":
 		run(cmdCache(os.Args[2:]))
+	case "search":
+		run(cmdCatalogSearch(os.Args[2:]))
+	case "pack":
+		run(cmdPack(os.Args[2:]))
 	case "publish":
 		run(cmdPublish(os.Args[2:]))
 	case "serve":
@@ -121,7 +129,10 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "  list                     List declared dependencies")
 	fmt.Fprintln(os.Stderr, "  install [--locked] [--offline]  Materialize dependencies pinned in aevix.lock")
 	fmt.Fprintln(os.Stderr, "  vendor                   Copy dependencies into lib/vendor/")
+	fmt.Fprintln(os.Stderr, "  search OWNER/NAME        Read release and publisher information from the signed catalog")
+	fmt.Fprintln(os.Stderr, "  pack [--out FILE]        Create a reproducible source asset without publishing")
 	fmt.Fprintln(os.Stderr, "  publish [--registry <dir>]  Pack + index to a directory registry")
+	fmt.Fprintln(os.Stderr, "  cache <command>          Inspect or explicitly clean cached package downloads")
 	fmt.Fprintln(os.Stderr, "  tree                     Print the resolved dependency graph")
 	fmt.Fprintln(os.Stderr, "  why <name>               Explain why a package is in the graph")
 }
@@ -323,6 +334,10 @@ func readManifest(root string) (*Manifest, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parsePackageManifest(data), nil
+}
+
+func parsePackageManifest(data []byte) *Manifest {
 	m := &Manifest{Deps: map[string]Dep{}}
 	section := ""
 	for _, raw := range strings.Split(string(data), "\n") {
@@ -354,7 +369,7 @@ func readManifest(root string) (*Manifest, error) {
 			}
 		}
 	}
-	return m, nil
+	return m
 }
 
 // parseInlineTable reads `{ path = "...", version = "..." }` into a Dep.
@@ -421,6 +436,9 @@ func cmdInit(args []string) error {
 func cmdAdd(args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("usage: aevix-pm add <name> (--path <dir> | --git <url>) [--version <range>] [--rev <rev>]")
+	}
+	if strings.Contains(args[0], "/") {
+		return cmdCatalogAdd(args)
 	}
 	name := args[0]
 	if !validDepName(name) {
@@ -884,6 +902,11 @@ func cmdInstall(args []string) error {
 	l, err := readLock(root)
 	if err != nil {
 		return fmt.Errorf("cannot read %s: %w", lockName, err)
+	}
+	for _, pin := range l.Dependencies {
+		if strings.HasPrefix(pin.Source, catalogLockPrefix) {
+			return cmdInstall([]string{"--locked"})
+		}
 	}
 	installed := 0
 	for _, name := range sortedLockKeys(l.Dependencies) {

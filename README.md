@@ -89,7 +89,33 @@ main.aev ──► [frontend: C++] ──► ast.json (schema v9)
 
 ## Install and build with Aevix
 
-- [Install Aevix on macOS ARM64 or Ubuntu x86-64](docs/install.md). [Distribution details](docs/distribution.md) cover builder requirements.
+Install [Aevix 0.16.0](https://github.com/AevixLang/AevixLanguage/releases/tag/v0.16.0)
+on macOS ARM64 or Ubuntu 24.04 x86-64 without sudo. The command checks the
+pinned release's launcher checksum; the launcher then verifies signed
+components and only downloads LLVM when the compatible component is missing.
+
+```sh
+(
+  set -e
+  base=https://github.com/AevixLang/AevixLanguage/releases/download/v0.16.0
+  temp=$(mktemp -d)
+  trap 'rm -rf "$temp"' EXIT
+  curl -fsSL --proto '=https' --proto-redir '=https' "$base/install-aevix.sh" -o "$temp/install.sh"
+  curl -fsSL --proto '=https' --proto-redir '=https' "$base/install-aevix.sh.sha256" -o "$temp/sha256"
+  read -r expected _ < "$temp/sha256"
+  if command -v sha256sum >/dev/null 2>&1; then
+    actual=$(sha256sum "$temp/install.sh")
+  else
+    actual=$(shasum -a 256 "$temp/install.sh")
+  fi
+  test "${actual%% *}" = "$expected" || { echo 'Aevix installer checksum mismatch' >&2; exit 1; }
+  sh "$temp/install.sh" --user
+)
+```
+
+Add `~/.local/bin` to PATH if needed, then run `aevix --version` and `aevix doctor`. The bundle does not replace your OS SDK or system linker. See [installation options](docs/install.md) and [distribution details](docs/distribution.md).
+
+- [Toolchain versioning](docs/toolchain-versioning.md) covers exact versions, project pins, updates and rollback.
 - [Project commands](docs/project-cli.md) cover creating a project, choosing a build profile, and checking code.
 - [Locked and offline packages](docs/packages-locked.md) describe how to reproduce an installation without changing its lock.
 - [Aevix Join](examples/aevix-join/README.md) streams large TSV tables into an atomic output file.

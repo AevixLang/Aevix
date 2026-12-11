@@ -1,0 +1,13 @@
+enum Reading { Empty, Value(int), Text(string) }
+
+func show(reading: Reading): string {
+    return match (reading) {
+        case Reading.Empty => "(empty)",
+        case Reading.Value(value) => to_str(value),
+        case Reading.Text(text) => text
+    };
+}
+
+print show(Reading.Empty);
+print show(Reading.Value(42));
+print show(Reading.Text("temperature"));

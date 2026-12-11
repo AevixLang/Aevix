@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 
 TARGETS = ("darwin-arm64", "linux-amd64")
-GITHUB = "https://github.com/AevixLang/Aevix/releases/download"
+GITHUB = "https://github.com/AevixLang/AevixLanguage/releases/download"
 
 
 def digest(file):
@@ -22,12 +22,65 @@ def valid(value, length):
     return isinstance(value, str) and len(value) == length and re.fullmatch("[0-9a-f]+", value)
 
 
-def render_launcher(version, pubkey, rows):
+def split_install_steps(version, pubkey):
+    return r"""mode=$1
+download() {
+  curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --output "$2" "$base/$1"
+}
+verify_file() {
+  if [ "$(hash_file "$1")" != "$2" ]; then
+    printf '%s\n' 'Aevix download failed SHA-256 verification' >&2
+    exit 1
+  fi
+}
+download "aevix-install-$target" "$work/installer"
+verify_file "$work/installer" "$installer_hash"
+chmod 700 "$work/installer"
+download "aevix-components-$target.json" "$work/components.json"
+download "components-$target.ed25519" "$work/components.sig"
+component_signature=$(od -An -v -tx1 "$work/components.sig" | tr -d '[:space:]')
+if [ "${#component_signature}" -ne 128 ]; then
+  printf '%s\n' 'Invalid Aevix component signature length' >&2
+  exit 1
+fi
+set -- --version @VERSION@ --components "$work/components.json" \
+  --component-signature "$component_signature" --public-key @PUBKEY@
+if [ "$mode" = --system ]; then set -- --system "$@"; fi
+"$work/installer" component-plan --plan-lines "$@" > "$work/plan"
+{
+    read -r core_tag core_asset core_hash core_extra
+    read -r llvm_tag llvm_asset llvm_hash need_llvm llvm_extra
+} < "$work/plan"
+if [ "$core_tag" != core ] || [ "$llvm_tag" != llvm ] || [ -n "$core_extra$llvm_extra" ]; then
+  printf '%s\n' 'Invalid signed Aevix download plan' >&2
+  exit 1
+fi
+download "$core_asset" "$work/core.tar.gz"
+verify_file "$work/core.tar.gz" "$core_hash"
+set -- "$@" --core "$work/core.tar.gz"
+case "$need_llvm" in
+  true)
+    download "$llvm_asset" "$work/llvm.tar.gz"
+    verify_file "$work/llvm.tar.gz" "$llvm_hash"
+    set -- "$@" --llvm "$work/llvm.tar.gz"
+    ;;
+  false) ;;
+  *) exit 1 ;;
+esac
+if [ "$mode" = --system ]; then
+  sudo "$work/installer" install-components "$@"
+else
+  "$work/installer" install-components "$@"
+fi
+""".replace("@VERSION@", version).replace("@PUBKEY@", pubkey)
+
+
+def render_launcher(version, pubkey, rows, components=False):
     cases = "\n".join(
         f"  {t}) bundle_hash={a}; installer_hash={i}; signature={s} ;;"
         for t, (a, i, s) in rows.items()
     )
-    return f'''#!/bin/sh
+    preflight = f'''#!/bin/sh
 # Generated for Aevix {version}. Verify this launcher's SHA-256 before running it.
 set -eu
 if [ "$#" -ne 1 ] || {{ [ "$1" != "--system" ] && [ "$1" != "--user" ]; }}; then
@@ -61,6 +114,10 @@ work=$(mktemp -d "${{TMPDIR:-/tmp}}/aevix-install.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 base={GITHUB}/v{version}
+'''
+    if components:
+        return preflight + split_install_steps(version, pubkey)
+    return preflight + f'''
 curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \\
   --output "$work/installer" "$base/aevix-install-$target"
 curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \\
@@ -84,7 +141,7 @@ fi
 def formula(version, sha256):
     return f'''class Aevix < Formula
   desc "Ahead-of-time compiled systems programming language"
-  homepage "https://github.com/AevixLang/Aevix"
+  homepage "https://github.com/AevixLang/AevixLanguage"
   url "{GITHUB}/v{version}/aevix-{version}-darwin-arm64.tar.gz"
   version "{version}"
   sha256 "{sha256}"
@@ -115,6 +172,8 @@ def main():
     p.add_argument("--signed", type=Path, required=True,
                    help="JSON object with public_key and per-target signatures")
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--components", action="store_true",
+                   help="render the signed split bootstrap for a release with component assets")
     a = p.parse_args()
     if not re.fullmatch(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?", a.version, re.ASCII):
         p.error("invalid version")
@@ -133,7 +192,7 @@ def main():
             sig,
         )
     a.out.mkdir()
-    (a.out / "install-aevix.sh").write_text(render_launcher(a.version, key, rows))
+    (a.out / "install-aevix.sh").write_text(render_launcher(a.version, key, rows, a.components))
     (a.out / "aevix.rb").write_text(formula(a.version, rows["darwin-arm64"][0]))
 
 

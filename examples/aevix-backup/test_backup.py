@@ -122,12 +122,14 @@ def verify(binary, folder):
 def main():
     parser = ArgumentParser()
     parser.add_argument("--aevix", type=Path, required=True)
+    parser.add_argument("--aevix-pm", type=Path, help="version-matched package manager for an installed launcher")
     args = parser.parse_args()
     compiler = args.aevix.resolve(strict=True)
     example = Path(__file__).resolve().parent
     with tempfile.TemporaryDirectory(prefix="aevix-backup-acceptance-") as work:
         root = Path(work)
-        manager = compiler.with_name("aevix-pm")
+        manager = (args.aevix_pm.resolve(strict=True) if args.aevix_pm is not None
+                   else compiler.with_name("aevix-pm"))
         binaries = []
         for name in ("first clean build", "second clean build"):
             checkout = root / name
