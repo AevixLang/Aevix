@@ -31,11 +31,12 @@ func installFromRelease(base, version string, out, stderr io.Writer) error {
 		return errors.New("invalid embedded release key")
 	}
 	target := runtime.GOOS + "-" + runtime.GOARCH
-	release, err := loadReleaseAssets(releaseHTTP(25*time.Second), pinned, version, target)
+	metadata := releaseHTTP(25 * time.Second)
+	release, err := loadReleaseAssets(metadata, pinned, version, target)
 	if err != nil {
 		return fmt.Errorf("verify Aevix %s: %w", version, err)
 	}
-	return runVerifiedStage(releaseHTTP(12*time.Minute), base, installer, release, pinned, out, stderr)
+	return preferredReleaseStage(metadata, releaseHTTP(12*time.Minute), base, installer, release, pinned, out, stderr)
 }
 
 func managedInstaller(base string) (string, error) {

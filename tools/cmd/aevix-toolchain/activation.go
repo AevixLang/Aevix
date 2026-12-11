@@ -46,7 +46,7 @@ func installStableUpdate(base string, out, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if err := runVerifiedStage(releaseHTTP(12*time.Minute), base, installer, release, pinned, out, stderr); err != nil {
+		if err := preferredReleaseStage(metadata, releaseHTTP(12*time.Minute), base, installer, release, pinned, out, stderr); err != nil {
 			return err
 		}
 	} else if err != nil {

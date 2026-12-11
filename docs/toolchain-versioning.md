@@ -112,3 +112,9 @@ components are needed without changing the prefix. `stage-components` and
 `install-components` accept the signed metadata and core archive, plus the
 LLVM archive when missing. A complete authenticated full bundle remains
 supported and has the same release identity.
+
+For 0.16 and later, managed online staging uses the signed split manifest.
+It downloads the core archive and only downloads LLVM when the local plan says
+it is missing. The split manifest also binds the full archive digest;
+a mismatching or corrupt split release is rejected rather than silently
+replaced with another download. Older signed full releases remain installable.
