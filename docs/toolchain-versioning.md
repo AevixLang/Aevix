@@ -35,13 +35,24 @@ Use the [signed installation instructions](install.md) for the published release
   is ready. Test the split and full layouts on both native runners. Only
   then add signed release discovery and explicit default updates.
 
-## Development preview
+## Local selection in the 0.16 development build
 
-The source-only `aevix-toolchain` helper can read the legacy installed layout
-without modifying it: `aevix-toolchain --prefix /absolute/prefix list`,
-`... which [+VERSION]` or `... run [+VERSION] <command>`. This validates
-selection while the public launcher integration is still being developed.
-Do not replace an installed `aevix` with the preview.
+The versioned installer sets up one launcher for `aevix`. It can select an
+earlier full bundle installed under the same prefix; old bundled compilers
+do not need updates. The legacy `aevix-pm` and `aevix-family` commands still
+follow the default version. Use `aevix pkg` for operations through the selected
+compiler.
+
+- `aevix +0.16.0 build` uses that exact installed version for one invocation.
+- A file named `.aevix-version` with one exact version pins commands run
+  from its directory or a child directory.
+- `aevix toolchain list` shows installed versions and the default; `aevix
+  toolchain which` reports the concrete executable selected in this directory.
+
+Selection and builds do not download releases. The installer can still stage
+a downloaded bundle without changing the default, and switch between installed
+versions without removing either one. The additional update commands are
+release-plan work until tested.
 
 ## Sharing the LLVM component
 

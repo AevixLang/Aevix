@@ -22,17 +22,9 @@ const usage = "usage: aevix-toolchain --prefix /absolute/prefix list | which [+V
 type toolchain struct{ Version, Executable, Source string }
 
 func main() {
-	if len(os.Args) == 2 && (os.Args[1] == "-h" || os.Args[1] == "--help") {
-		fmt.Println(usage)
-		return
-	}
-	if len(os.Args) < 4 || os.Args[1] != "--prefix" || !filepath.IsAbs(os.Args[2]) {
-		fmt.Fprintln(os.Stderr, usage)
-		os.Exit(2)
-	}
 	wd, err := os.Getwd()
 	if err == nil {
-		err = runCLI(filepath.Join(os.Args[2], "lib", "aevix"), wd, os.Args[3:], os.Stdin, os.Stdout, os.Stderr)
+		err = runInvocation(wd, os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
 	}
 	if err != nil {
 		var status *exec.ExitError
@@ -42,6 +34,70 @@ func main() {
 		fmt.Fprintln(os.Stderr, "aevix-toolchain:", err)
 		os.Exit(1)
 	}
+}
+
+// The installed dispatcher is a distinct executable under lib/aevix. It
+// always calls the actual versioned CLI and never dispatches through PATH.
+func runInvocation(wd string, args []string, in io.Reader, out, stderr io.Writer) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	exe, err = filepath.EvalSymlinks(exe)
+	if err != nil {
+		return err
+	}
+	if filepath.Base(exe) == "launcher" && filepath.Base(filepath.Dir(exe)) == "aevix" {
+		return runLauncher(filepath.Dir(exe), wd, args, in, out, stderr)
+	}
+	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
+		_, err := fmt.Fprintln(out, usage)
+		return err
+	}
+	if len(args) < 3 || args[0] != "--prefix" || !filepath.IsAbs(args[1]) {
+		return errors.New(usage)
+	}
+	return runCLI(filepath.Join(args[1], "lib", "aevix"), wd, args[2:], in, out, stderr)
+}
+
+func runLauncher(base, wd string, args []string, in io.Reader, out, stderr io.Writer) error {
+	if len(args) > 0 && args[0] == "toolchain" {
+		if len(args) == 1 || len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
+			_, err := fmt.Fprintln(out, "usage: aevix toolchain list | which [+VERSION] | run [+VERSION] <command> [arguments]")
+			return err
+		}
+		return runCLI(base, wd, args[1:], in, out, stderr)
+	}
+	override, args, err := explicitOverride(args)
+	if err != nil {
+		return err
+	}
+	selected, err := selectToolchain(base, wd, override)
+	if err != nil {
+		return err
+	}
+	return invokeCompiler(selected.Executable, wd, args, in, out, stderr)
+}
+
+func explicitOverride(args []string) (string, []string, error) {
+	if len(args) == 0 || !strings.HasPrefix(args[0], "+") {
+		return "", args, nil
+	}
+	version := strings.TrimPrefix(args[0], "+")
+	if !versionPattern.MatchString(version) {
+		return "", args, fmt.Errorf("invalid exact toolchain version %q", args[0])
+	}
+	return version, args[1:], nil
+}
+
+func invokeCompiler(executable, wd string, args []string, in io.Reader, out, stderr io.Writer) error {
+	if in == os.Stdin && out == os.Stdout && stderr == os.Stderr {
+		// Taking over the process preserves signals, job control and exit status.
+		return execCompiler(executable, args)
+	}
+	cmd := exec.Command(executable, args...)
+	cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = wd, in, out, stderr
+	return cmd.Run()
 }
 
 func runCLI(base, wd string, args []string, in io.Reader, out, stderr io.Writer) error {
@@ -79,13 +135,9 @@ func runCLI(base, wd string, args []string, in io.Reader, out, stderr io.Writer)
 	if action != "which" && action != "run" {
 		return errors.New(usage)
 	}
-	override := ""
-	if len(args) > 0 && strings.HasPrefix(args[0], "+") {
-		override = strings.TrimPrefix(args[0], "+")
-		if !versionPattern.MatchString(override) {
-			return fmt.Errorf("invalid exact toolchain version %q", args[0])
-		}
-		args = args[1:]
+	override, args, err := explicitOverride(args)
+	if err != nil {
+		return err
 	}
 	if action == "which" && len(args) != 0 || action == "run" && len(args) == 0 {
 		return errors.New(usage)
@@ -98,9 +150,7 @@ func runCLI(base, wd string, args []string, in io.Reader, out, stderr io.Writer)
 		_, err = fmt.Fprintln(out, selected.Executable)
 		return err
 	}
-	cmd := exec.Command(selected.Executable, args...)
-	cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = wd, in, out, stderr
-	return cmd.Run()
+	return invokeCompiler(selected.Executable, wd, args, in, out, stderr)
 }
 
 func selectToolchain(base, wd, override string) (toolchain, error) {

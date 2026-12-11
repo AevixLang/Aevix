@@ -8,9 +8,10 @@ marked for acceptance still need implementation or release validation.
 - [x] Verified one-command installation entry in the README for 0.15.0;
   a staged version can be added without activating it.
 - [x] Local selector preview: explicit version, project pin, default.
-- [ ] Integrate a stable launcher with the installer, keeping existing full
-  bundles and selections usable. Add install/list/pin, explicit update and
-  update checks, and rollback. Ordinary builds must work offline.
+- [x] Integrate the stable launcher with the installer. List installed
+  versions and resolve an explicit override or a project pin offline; keep
+  pre-launcher full bundles selectable. Stage or roll back with the installer.
+- [ ] Add pin/install convenience commands and signed update checks.
 - [ ] Split the verified release components and reuse an exact compatible
   LLVM build. Keep the full authenticated offline bundle.
 - [ ] Validate two installed releases and distinct project pins on both

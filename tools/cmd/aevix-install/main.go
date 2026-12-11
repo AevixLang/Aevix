@@ -204,9 +204,17 @@ func checkLinks(prefix, base string) error {
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		expected := filepath.Join("..", "lib", "aevix", "current", "bin", name)
-		if err != nil || target != expected {
+		if err != nil || target != commandLink(name) && (name != "aevix" || target != launcherLink()) {
 			return fmt.Errorf("refusing to overwrite unrelated command %s", p)
+		}
+		if name == "aevix" && target == launcherLink() {
+			ok, err := existingLauncher(base)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return errors.New("managed Aevix command points to a missing launcher")
+			}
 		}
 	}
 	p := filepath.Join(base, "current")
@@ -223,7 +231,84 @@ func checkLinks(prefix, base string) error {
 	return nil
 }
 
+func commandLink(name string) string {
+	return filepath.Join("..", "lib", "aevix", "current", "bin", name)
+}
+
+func launcherLink() string {
+	return filepath.Join("..", "lib", "aevix", "launcher")
+}
+
+func existingLauncher(base string) (bool, error) {
+	file := filepath.Join(base, "launcher")
+	st, err := os.Lstat(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !st.Mode().IsRegular() || st.Mode().Perm()&0111 == 0 || !trustedLauncherOwner(st) {
+		return false, fmt.Errorf("refusing invalid installed launcher %s", file)
+	}
+	return true, nil
+}
+
+func trustedLauncherOwner(st fs.FileInfo) bool {
+	// System mode already checks the enclosing directory chain.
+	return os.Geteuid() != 0 || trustedRootOwner(st)
+}
+
+func ensureLauncher(base, version string) (bool, error) {
+	if ok, err := existingLauncher(base); ok || err != nil {
+		return ok, err
+	}
+	bundle := filepath.Join(base, "versions", version, "bin", "aevix-toolchain")
+	st, err := os.Lstat(bundle)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil // A pre-launcher full bundle.
+	}
+	if err != nil {
+		return false, err
+	}
+	if !st.Mode().IsRegular() || st.Mode().Perm()&0111 == 0 || st.Size() <= 0 || st.Size() > 32<<20 {
+		return false, errors.New("invalid launcher in the bundle")
+	}
+	src, err := os.Open(bundle)
+	if err != nil {
+		return false, err
+	}
+	defer src.Close()
+	snapshot, err := src.Stat()
+	if err != nil || !os.SameFile(st, snapshot) {
+		return false, errors.New("bundle launcher changed while opening")
+	}
+	f, err := os.CreateTemp(base, ".launcher-")
+	if err != nil {
+		return false, err
+	}
+	defer os.Remove(f.Name())
+	n, copyErr := io.Copy(f, io.LimitReader(src, st.Size()+1))
+	modeErr := f.Chmod(0755)
+	closeErr := f.Close()
+	if err := errors.Join(copyErr, modeErr, closeErr); err != nil {
+		return false, err
+	}
+	if n != st.Size() {
+		return false, errors.New("bundle launcher changed while copying")
+	}
+	// A hard-link publishes the immutable local copy without replacing anything.
+	if err := os.Link(f.Name(), filepath.Join(base, "launcher")); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func activate(prefix, base, version string) error {
+	stable, err := ensureLauncher(base, version)
+	if err != nil {
+		return err
+	}
 	var created []string
 	keep := false
 	defer func() {
@@ -235,12 +320,26 @@ func activate(prefix, base, version string) error {
 	}()
 	for _, name := range commands {
 		p := filepath.Join(prefix, "bin", name)
-		if _, err := os.Lstat(p); err == nil {
+		target := commandLink(name)
+		if name == "aevix" && stable {
+			target = launcherLink()
+		}
+		current, err := os.Readlink(p)
+		if err == nil {
+			if current != target {
+				if name != "aevix" || current != commandLink(name) || !stable {
+					return fmt.Errorf("command link changed during installation: %s", p)
+				}
+				if err := migrateCommandLink(p, target); err != nil {
+					return err
+				}
+			}
 			continue
-		} else if !errors.Is(err, fs.ErrNotExist) {
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
-		if err := os.Symlink(filepath.Join("..", "lib", "aevix", "current", "bin", name), p); err != nil {
+		if err := os.Symlink(target, p); err != nil {
 			return err
 		}
 		created = append(created, p)
@@ -259,6 +358,19 @@ func activate(prefix, base, version string) error {
 	}
 	keep = true
 	return nil
+}
+
+func migrateCommandLink(command, target string) error {
+	dir, err := os.MkdirTemp(filepath.Dir(command), ".aevix-launcher-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	next := filepath.Join(dir, "aevix")
+	if err := os.Symlink(target, next); err != nil {
+		return err
+	}
+	return os.Rename(next, command)
 }
 
 func installArchive(base, dest, archive, digest, version string) error {

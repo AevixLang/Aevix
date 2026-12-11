@@ -69,6 +69,24 @@ func TestLocalToolchainSelection(t *testing.T) {
 	if !errors.As(err, &status) || status.ExitCode() != 23 || out.String() != "0.15.0:arg with spaces:--flag\n" {
 		t.Fatalf("run %q (%v)", out.String(), err)
 	}
+	for _, scenario := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"build", "app.aev"}, "0.14.0:build:app.aev\n"},
+		{[]string{"+0.15.0", "build", "with spaces.aev"}, "0.15.0:build:with spaces.aev\n"},
+	} {
+		out.Reset()
+		err := runLauncher(base, child, scenario.args, nil, &out, &out)
+		if !errors.As(err, &status) || status.ExitCode() != 23 || out.String() != scenario.want {
+			t.Fatalf("launcher %v: %q (%v)", scenario.args, out.String(), err)
+		}
+	}
+	out.Reset()
+	if err := runLauncher(base, child, []string{"toolchain", "list"}, nil, &out, &out); err != nil ||
+		out.String() != "0.14.0\n0.15.0 (default)\n" {
+		t.Fatalf("launcher list %q (%v)", out.String(), err)
+	}
 	pin := filepath.Join(child, ".aevix-version")
 	write(pin, "0.16.0\n", 0600)
 	if _, err := selectToolchain(base, child, ""); err == nil || !strings.Contains(err.Error(), "0.16.0 selected by") {
