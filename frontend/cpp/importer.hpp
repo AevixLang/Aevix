@@ -388,22 +388,87 @@ public:
         std::unordered_map<const Stmt*, std::string> sources;
         std::unordered_map<std::string, std::pair<std::string, std::string>> origins; // name -> (kind, file)
         Program prog;
+        next_private_scope_ = 0;
         prog.body = visit(real_path, stack, loaded, origins, checked, sources, true);
         for (const auto& stmt : prog.body) prog.sources.push_back(sources.at(stmt.get()));
         return prog;
     }
 
 private:
+    std::size_t next_private_scope_ = 0;
+
+    static const std::string* decl_name(const StmtPtr& s) {
+        if (const auto* f = std::get_if<FuncDecl>(&s->node)) return &f->name;
+        if (const auto* st = std::get_if<StructDecl>(&s->node)) return &st->name;
+        if (const auto* e = std::get_if<EnumDecl>(&s->node)) return &e->name;
+        return nullptr;
+    }
+
+    // Hide top-level private declarations and the dependencies of an opted-in
+    // module after all its own imports have been resolved. Mangled names
+    // cannot be written in source and won't appear in an alias's public map.
+    void hide_unexported(std::vector<StmtPtr>& stmts, const std::set<const Stmt*>& local_exports,
+                         const std::string& path, std::size_t scope) {
+        std::set<std::string> names;
+        std::unordered_map<std::string, std::string> private_names;
+        for (const auto& stmt : stmts) {
+            const auto* name = decl_name(stmt);
+            if (!name || name->starts_with("$Private$")) continue;
+            if (!names.insert(*name).second)
+                throw ImportError("duplicate module declaration " + *name, path, stmt->line, stmt->col);
+            if (!local_exports.count(stmt.get()))
+                private_names.emplace(*name, "$Private$" + std::to_string(scope) + "$" + *name);
+        }
+        for (const auto& stmt : stmts) {
+            if (!local_exports.count(stmt.get())) continue;
+            const auto* function = std::get_if<FuncDecl>(&stmt->node);
+            const auto* record = std::get_if<StructDecl>(&stmt->node);
+            const auto* enumeration = std::get_if<EnumDecl>(&stmt->node);
+            const std::vector<std::string> empty;
+            const auto& parameters = function ? function->type_parameters : record ? record->type_parameters : empty;
+            RenameFn check_public_type = [&](const std::string& type) -> std::string {
+                if (std::find(parameters.begin(), parameters.end(), type) != parameters.end()) return "";
+                if (private_names.count(type) || type.starts_with("$Private$"))
+                    throw ImportError("public declaration uses non-exported type " + type, path, stmt->line, stmt->col);
+                return "";
+            };
+            // Walk a copy: only inspect type positions, never body names.
+            if (function) {
+                for (const auto& param : function->params) {
+                    auto type = param.var_type;
+                    rename_type(check_public_type, type);
+                }
+                auto result = function->return_type;
+                rename_type(check_public_type, result);
+            }
+            if (record) {
+                for (const auto& field : record->fields) {
+                    auto type = field.var_type;
+                    rename_type(check_public_type, type);
+                }
+            }
+            if (enumeration) {
+                for (const auto& variant : enumeration->variants) {
+                    auto type = variant.payload;
+                    rename_type(check_public_type, type);
+                }
+            }
+        }
+        RenameFn lookup = [&](const std::string& name) -> std::string {
+            const auto it = private_names.find(name);
+            return it == private_names.end() ? "" : it->second;
+        };
+        rename_stmts(stmts, lookup);
+    }
 
     // prefix_module renames a module's exported declarations to `<alias>__<name>`
     // and rewrites the module's internal references, so it keeps calling its own
     // symbols after composition.
     void prefix_module(std::vector<StmtPtr>& decls, const std::string& alias,
                        std::unordered_map<std::string, std::string>& exported) {
-        for (auto& s : decls) {
-            if (auto* f = std::get_if<FuncDecl>(&s->node)) exported[f->name] = alias + "__" + f->name;
-            else if (auto* st = std::get_if<StructDecl>(&s->node)) exported[st->name] = alias + "__" + st->name;
-            else if (auto* e = std::get_if<EnumDecl>(&s->node)) exported[e->name] = alias + "__" + e->name;
+        for (const auto& s : decls) {
+            const auto* name = decl_name(s);
+            if (name && !name->starts_with("$Private$")) exported[*name] = alias + "__" + *name;
         }
         RenameFn fn = [&](const std::string& n) -> std::string {
             auto it = exported.find(n);
@@ -453,6 +518,21 @@ private:
         Program prog = parse_file(real);
         check_nested_imports(prog, real);
 
+        std::set<const Stmt*> local_exports;
+        for (const auto& stmt : prog.body) {
+            if (stmt->public_declaration) local_exports.insert(stmt.get());
+        }
+        const bool strict_exports = !local_exports.empty();
+        const auto scope = strict_exports ? ++next_private_scope_ : 0;
+        // A strict module owns its imported copies. A flat import elsewhere
+        // must not skip a file just because a strict dependency used it.
+        std::set<std::string> private_loaded;
+        std::set<const Stmt*> private_checked;
+        std::unordered_map<std::string, std::pair<std::string, std::string>> private_origins;
+        auto& scope_loaded = strict_exports ? private_loaded : loaded;
+        auto& scope_checked = strict_exports ? private_checked : checked;
+        auto& scope_origins = strict_exports ? private_origins : origins;
+
         stack.push_back(real);
         std::vector<StmtPtr> own;
         std::unordered_map<std::string, std::unordered_map<std::string, std::string>> nsmap;
@@ -464,20 +544,20 @@ private:
                     std::string sub = resolve_import(imp->spec, dir, real);
                     std::string sub_real = std::filesystem::canonical(sub).string();
                     if (imp->alias.empty()) {
-                        if (loaded.count(sub_real)) continue;
-                        std::vector<StmtPtr> decls = visit(sub, stack, loaded, origins, checked, sources, false);
-                        loaded.insert(sub_real);
+                        if (scope_loaded.count(sub_real)) continue;
+                        std::vector<StmtPtr> decls = visit(sub, stack, scope_loaded, scope_origins, scope_checked, sources, false);
+                        scope_loaded.insert(sub_real);
                         for (auto& d : decls) {
-                            check_name_conflict(d, sub_real, origins, checked);
+                            check_name_conflict(d, sub_real, scope_origins, scope_checked);
                             own.push_back(d);
                         }
                     } else {
-                        std::vector<StmtPtr> decls = visit(sub, stack, loaded, origins, checked, sources, false);
+                        std::vector<StmtPtr> decls = visit(sub, stack, scope_loaded, scope_origins, scope_checked, sources, false);
                         std::unordered_map<std::string, std::string> exported;
                         prefix_module(decls, imp->alias, exported);
                         nsmap[imp->alias] = exported;
                         for (auto& d : decls) {
-                            check_name_conflict(d, sub_real, origins, checked);
+                            check_name_conflict(d, sub_real, scope_origins, scope_checked);
                             own.push_back(d);
                         }
                     }
@@ -489,7 +569,7 @@ private:
             } else if (is_decl_stmt(s)) {
                 // Imported declarations are checked by the caller after any
                 // alias prefixing; only the main file's own decls are final here.
-                if (is_main) check_name_conflict(s, real, origins, checked);
+                if (is_main) check_name_conflict(s, real, scope_origins, scope_checked);
                 sources.emplace(s.get(), real);
                 own.push_back(s);
             } else if (is_main) {
@@ -501,6 +581,7 @@ private:
 
         stack.pop_back();
         rewrite_qualified(own, nsmap);
+        if (strict_exports) hide_unexported(own, local_exports, real, scope);
         return own;
     }
 

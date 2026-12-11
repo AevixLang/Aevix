@@ -16,7 +16,15 @@ public:
     Program parse() {
         Program prog;
         while (!check(TokType::EOF_TOKEN)) {
-            prog.body.push_back(parse_stmt());
+            // Contextual and top-level only: a legacy local named pub is
+            // still an ordinary identifier.
+            const auto next = pos + 1 < tokens.size() ? tokens[pos + 1].type : TokType::EOF_TOKEN;
+            const bool published = peek().type == TokType::IDENT && peek().value == "pub" &&
+                                   (next == TokType::KW_FUNC || next == TokType::KW_STRUCT || next == TokType::KW_ENUM);
+            if (published) advance();
+            auto stmt = parse_stmt();
+            stmt->public_declaration = published;
+            prog.body.push_back(std::move(stmt));
         }
         return prog;
     }

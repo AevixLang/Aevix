@@ -228,6 +228,7 @@ struct Stmt {
     StmtVariant node;
     int line = 0;
     int col = 0;
+    bool public_declaration = false;
 };
 
 struct Program {

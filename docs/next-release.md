@@ -45,9 +45,8 @@ marked for acceptance still need implementation or release validation.
   user-defined record elements. Keep the existing typed lists.
 - [ ] Add the planned dictionary and set with documented key and equality
   support, rather than silently accepting incompatible types.
-- [ ] Explicit public interfaces: opt-in strict exports for a module or
-  package. Preserve old module behavior until it opts in; do not make a
-  downstream import expose a private helper through re-exports.
+- [x] [Explicit public module interfaces](module-exports.md), preserving
+  legacy imports and keeping dependencies/private types out of public APIs.
 - [ ] Bounds and diagnostics: check arity, concrete type compatibility,
   specialization growth, references and epoch escape. Give the user both
   the use site and declaration when both explain the error. After type
