@@ -25,11 +25,11 @@ marked for acceptance still need implementation or release validation.
 - [x] `aevix pkg` delegates to the version-matched package manager; cached
   downloads can be listed or explicitly cleaned by key with a dry run.
 - [x] [Package format and trust proposal](package-publication.md) recorded.
-- [ ] Implement qualified package lookup in an authenticated catalog,
-  reproducible GitHub release publication and integrity checking, and
-  clearly distinguish official packages and verified/unverified publishers.
-  Install one real library by name and reproduce the locked install offline.
-  Preserve existing local, Git and explicitly selected registry dependencies.
+- [x] Pack deterministic source assets and enforce source-only package
+  metadata, qualified identity, signature, expiry, publisher and archive SHA-256.
+- [ ] Wire qualified names to an authenticated online catalog and the package
+  manager's add, lock and offline reinstall paths. Publish a first real library
+  and preserve existing local, Git and explicitly selected registry dependencies.
 - [x] Separate compiler-cache inspection and targeted cleanup, including preview.
 - [x] Add zsh/bash completions for common commands and options.
 - [ ] Verify CLI help across packaging and updates. Keep existing command names
