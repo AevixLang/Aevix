@@ -27,9 +27,11 @@ marked for acceptance still need implementation or release validation.
 - [x] [Package format and trust proposal](package-publication.md) recorded.
 - [x] Pack deterministic source assets and enforce source-only package
   metadata, qualified identity, signature, expiry, publisher and archive SHA-256.
-- [ ] Wire qualified names to an authenticated online catalog and the package
-  manager's add, lock and offline reinstall paths. Publish a first real library
-  and preserve existing local, Git and explicitly selected registry dependencies.
+- [x] Add, lock and reinstall qualified packages with verified bytes,
+  including from the offline cache. Existing local, Git and explicit registry
+  dependencies remain supported.
+- [ ] Provision the separately signed official catalog and verify one actual
+  GitHub-published source library end to end on clean release installations.
 - [x] Separate compiler-cache inspection and targeted cleanup, including preview.
 - [x] Add zsh/bash completions for common commands and options.
 - [ ] Verify CLI help across packaging and updates. Keep existing command names

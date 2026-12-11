@@ -96,3 +96,16 @@ Use `aevix pkg search owner/name` or `--json` to inspect releases in a signed
 catalog. Only a build stamped with the separate official catalog public key
 can use the official endpoint. A source build with no configured key fails
 closed instead of trusting an index obtained from the network.
+
+Use `aevix pkg add owner/name` to install the newest available catalog
+release, or select `--version X.Y.Z`. `--as alias` assigns the local import
+name independently from the publisher and repository. For example, an alias
+`stats` is imported with `import "stats:lib" as stats;`. A package from an
+unverified publisher requires `--allow-unverified` at first add. Revoked
+releases cannot be added.
+
+Commit the updated manifest and lock. The lock pins the qualified identity,
+source commit, publisher designation, raw archive digest and extracted tree
+checksum. `aevix pkg install --offline` uses that exact verified cache entry
+and refuses to substitute another source or release. Offline execution does
+not learn about revocations issued after the package was cached.

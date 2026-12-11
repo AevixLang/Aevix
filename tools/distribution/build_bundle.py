@@ -217,8 +217,12 @@ def main():
     p.add_argument("--version", required=True)
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--stage-only", action="store_true", help="create output directory rather than archive")
+    p.add_argument("--catalog-public-key", default="", metavar="HEX",
+                   help="separate official Ed25519 catalog public key (64 lowercase hex characters)")
     p.add_argument("--split-output", type=Path, help="optionally emit unsigned core/LLVM component candidates")
     a = p.parse_args()
+    if a.catalog_public_key and not re.fullmatch(r"[a-f0-9]{64}", a.catalog_public_key):
+        p.error("invalid catalog public key")
     if a.stage_only and a.split_output:
         p.error("--split-output requires a full archive build")
     try:
@@ -248,6 +252,11 @@ def main():
             args = ["go", "build", "-trimpath"]
             if name == "aevix":
                 args.extend(("-ldflags", f"-X main.releaseVersion={a.version}"))
+            if name == "aevix-pm":
+                ldflags = f"-X main.catalogCompilerVersion={a.version}"
+                if a.catalog_public_key:
+                    ldflags += f" -X main.officialCatalogKeyHex={a.catalog_public_key}"
+                args.extend(("-ldflags", ldflags))
             subprocess.run(args + ["-o", str(stage / "bin" / name), "./cmd/" + name],
                            cwd=ROOT / "tools", env={**os.environ, "CGO_ENABLED": "0"}, check=True)
         entries = [(ROOT / "backend" / "build" / n, native / n, False) for n in NATIVE]

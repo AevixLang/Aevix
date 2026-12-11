@@ -53,12 +53,14 @@ type Lock struct {
 // LockDep is one pinned dependency in the lock. Path is always the materialized
 // directory the compiler reads; Source/Rev are provenance for remote deps.
 type LockDep struct {
-	Version      string `json:"version,omitempty"`       // pinned version
-	Path         string `json:"path,omitempty"`          // materialized dir relative to project
-	Source       string `json:"source,omitempty"`        // git+..., registry+file+..., registry+http+...
-	Rev          string `json:"rev,omitempty"`           // pinned commit/tag
-	Checksum     string `json:"checksum,omitempty"`      // sha256:... content digest
-	RequestedRev string `json:"requested_rev,omitempty"` // explicit Git revision in the manifest
+	Version      string `json:"version,omitempty"`        // pinned version
+	Path         string `json:"path,omitempty"`           // materialized dir relative to project
+	Source       string `json:"source,omitempty"`         // git+..., registry+file+..., registry+http+...
+	Rev          string `json:"rev,omitempty"`            // pinned commit/tag
+	Checksum     string `json:"checksum,omitempty"`       // sha256:... content digest
+	ArchiveSHA   string `json:"archive_sha256,omitempty"` // signed original source archive
+	Publisher    string `json:"publisher,omitempty"`      // recorded catalog designation
+	RequestedRev string `json:"requested_rev,omitempty"`  // explicit Git revision in the manifest
 }
 
 const manifestName = "aevix.toml"
@@ -434,6 +436,9 @@ func cmdInit(args []string) error {
 func cmdAdd(args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("usage: aevix-pm add <name> (--path <dir> | --git <url>) [--version <range>] [--rev <rev>]")
+	}
+	if strings.Contains(args[0], "/") {
+		return cmdCatalogAdd(args)
 	}
 	name := args[0]
 	if !validDepName(name) {
@@ -897,6 +902,11 @@ func cmdInstall(args []string) error {
 	l, err := readLock(root)
 	if err != nil {
 		return fmt.Errorf("cannot read %s: %w", lockName, err)
+	}
+	for _, pin := range l.Dependencies {
+		if strings.HasPrefix(pin.Source, catalogLockPrefix) {
+			return cmdInstall([]string{"--locked"})
+		}
 	}
 	installed := 0
 	for _, name := range sortedLockKeys(l.Dependencies) {
