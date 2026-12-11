@@ -78,3 +78,16 @@ The version's asset is `aevix-package.tar.gz` on tag `v<version>` in the
 named repository. The digest, not a mutable tag or URL, pins its bytes.
 The published trust root, network discovery, lock integration and cache
 acceptance are separate from validating this envelope.
+
+## Produce the GitHub release asset locally
+
+From the library project, run `aevix pkg pack` to create
+`aevix-package.tar.gz`, or supply `--out FILE`. It reports the exact archive
+SHA-256 and refuses to replace an existing file. A package requires a stable
+version and a top-level README and license; the packer includes Aevix source
+and supported documentation, not build outputs, native binaries, a
+development lockfile, a vendored dependency tree or hidden files.
+
+Attach the resulting asset to tag `v<package version>` in the matching GitHub
+repository. Packing itself only prepares a local file; it does not push a tag,
+upload the archive or create a catalog entry.

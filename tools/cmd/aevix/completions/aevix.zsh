@@ -22,7 +22,7 @@ _aevix() {
         opts=(parse sema backend opt llc link)
     elif (( CURRENT == start+1 )); then
         case $cmd in
-            pkg) opts=(init add remove list install cache publish serve vendor update tree why) ;;
+            pkg) opts=(init add remove list install cache pack publish serve vendor update tree why) ;;
             cache) opts=(info path list clean) ;;
             toolchain) opts=(list which pin install use run) ;;
             update) opts=(--check) ;;

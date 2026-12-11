@@ -21,7 +21,7 @@ _aevix_complete() {
         options='parse sema backend opt llc link'
     elif (( COMP_CWORD == start+1 )); then
         case $cmd in
-            pkg) options='init add remove list install cache publish serve vendor update tree why' ;;
+            pkg) options='init add remove list install cache pack publish serve vendor update tree why' ;;
             cache) options='info path list clean' ;;
             toolchain) options='list which pin install use run' ;;
             update) options='--check' ;;
