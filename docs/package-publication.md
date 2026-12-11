@@ -109,3 +109,19 @@ source commit, publisher designation, raw archive digest and extracted tree
 checksum. `aevix pkg install --offline` uses that exact verified cache entry
 and refuses to substitute another source or release. Offline execution does
 not learn about revocations issued after the package was cached.
+
+## Maintainer workflow for the first official library
+
+The first official package is the source-only report codec already used by the
+Aevix report example. It is co-hosted as `aevixlang/aevixlanguage`, so it does not
+require a separate registry service or account. The release builder prepares
+`aevix-package.tar.gz` from the exact candidate source. The same package bytes
+must be produced by both native jobs.
+
+The [catalog public key](keys/aevix-catalog-ed25519.pub.pem) is separate from the
+toolchain release key. Sign the catalog offline from the verified release asset
+and publish the resulting envelope at `catalog.json` on the repository's
+`package-catalog` branch. Existing package versions retain their recorded source
+commit and archive digest. The maximum envelope lifetime is 30 days; an expired
+catalog must be re-signed and republished before new online adds work. Existing
+locked builds can continue from their already verified sources without a network.

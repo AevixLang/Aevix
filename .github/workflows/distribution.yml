@@ -120,9 +120,15 @@ jobs:
           fi
           args=()
           for notice in "${license[@]}"; do args+=(--license "$notice"); done
+          catalog_key="$(openssl pkey -pubin -in docs/keys/aevix-catalog-ed25519.pub.pem -outform DER | tail -c 32 | od -An -v -tx1 | tr -d '[:space:]')"
+          [[ "$catalog_key" =~ ^[0-9a-f]{64}$ ]]
           python3 tools/distribution/build_bundle.py --llvm-prefix "$LLVM_PREFIX" --version "$VERSION" \
             --output "$BUILD_DIR/aevix-$VERSION-$TARGET.tar.gz" \
-            --split-output "$BUILD_DIR/components" "${args[@]}"
+            --split-output "$BUILD_DIR/components" --catalog-public-key "$catalog_key" "${args[@]}"
+          if [ "$GITHUB_REF_NAME" = release/candidate ]; then
+            python3 tools/distribution/pack_official_library.py --version "$VERSION" --pm ./aevix-pm \
+              --output "$BUILD_DIR/aevix-package.tar.gz"
+          fi
           (cd tools && go build -trimpath -o "$BUILD_DIR/aevix-install-$TARGET" ./cmd/aevix-install)
           sha=$(cut -d ' ' -f1 "$BUILD_DIR/aevix-$VERSION-$TARGET.tar.gz.sha256")
           go run tools/distribution/test_release_signature.go "$TARGET" "$VERSION" "$sha" \
