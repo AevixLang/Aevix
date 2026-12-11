@@ -90,3 +90,14 @@ proposal does not make it the default backend.
   interrupted update leaves the last working default and old pins intact.
 - Test one deliberate rollback and one complete install using only local
   files. Keep the existing system install and script entrypoint compatible.
+
+### Split package candidates
+
+The native bundle builder accepts `--split-output DIRECTORY` to emit a
+core archive and a content-addressed LLVM archive in addition to the complete
+offline bundle. The LLVM component contains both the LLVM binaries and their
+adjacent loader libraries. Extracting both archives into one staged root
+preserves the paths the native loader expects. Candidate metadata includes the
+target, version, byte lengths and SHA-256 values for both archives. These
+are still unsigned developer artifacts until release signing and installer
+verification are connected.

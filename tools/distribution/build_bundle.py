@@ -143,6 +143,57 @@ def digest(path):
         return digest.hexdigest()
 
 
+# Keep LLVM tools and their shared loader libraries together. Unpacking the
+# core and this component into one staging root reproduces the full layout.
+LLVM_COMPONENT_PATHS = ("libexec/aevix/lib", "libexec/aevix/llvm")
+
+
+def write_archive(archive, paths, choose=normalize):
+    with archive.open("xb") as f, gzip.GzipFile(
+        fileobj=f, mode="wb", filename="", mtime=0, compresslevel=6
+    ) as compressed, tarfile.open(fileobj=compressed, mode="w") as tar:
+        for local, name in paths:
+            tar.add(local, arcname=name, filter=choose)
+
+
+def emit_split_packages(stage, output, version, target):
+    """Emit deterministic, unsigned candidate assets beside the full bundle."""
+    if output.exists():
+        raise FileExistsError(output)
+    for rel in LLVM_COMPONENT_PATHS:
+        if not (stage / rel).is_dir():
+            raise ValueError(f"stage does not contain the bundled LLVM component: {rel}")
+
+    def core_only(ti):
+        if any(ti.name == rel or ti.name.startswith(rel + "/") for rel in LLVM_COMPONENT_PATHS):
+            return None
+        return normalize(ti)
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".aevix-split-", dir=output.parent) as temp:
+        dest = Path(temp) / "assets"
+        dest.mkdir()
+        llvm = dest / ".llvm.tar.gz"
+        write_archive(llvm, [(stage / rel, rel) for rel in LLVM_COMPONENT_PATHS])
+        sha = digest(llvm)
+        named = dest / f"aevix-llvm-{target}-{sha}.tar.gz"
+        llvm.rename(named)
+        core = dest / f"aevix-{version}-{target}-core.tar.gz"
+        write_archive(core, [(path, path.name) for path in sorted(stage.iterdir())], core_only)
+        def entry(file, check):
+            return {"asset": file.name, "sha256": check, "bytes": file.stat().st_size}
+
+        identity = {"schema": 1, "version": version, "target": target,
+                    "core": entry(core, digest(core)), "llvm": entry(named, sha)}
+        (dest / f"aevix-components-{target}.json").write_text(
+            json.dumps(identity, sort_keys=True, separators=(",", ":")) + "\n", encoding="utf-8"
+        )
+        if output.exists():
+            raise FileExistsError(output)
+        dest.rename(output)
+    return identity
+
+
 def source_commit(root, given):
     if given is not None and not re.fullmatch(r"[a-f0-9]{40}", given):
         raise ValueError("source commit must be a full lowercase Git SHA-1")
@@ -166,7 +217,10 @@ def main():
     p.add_argument("--version", required=True)
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--stage-only", action="store_true", help="create output directory rather than archive")
+    p.add_argument("--split-output", type=Path, help="optionally emit unsigned core/LLVM component candidates")
     a = p.parse_args()
+    if a.stage_only and a.split_output:
+        p.error("--split-output requires a full archive build")
     try:
         commit = source_commit(ROOT, a.source_commit)
     except ValueError as exc:
@@ -266,12 +320,10 @@ def main():
         if a.stage_only:
             stage.rename(out)
             return
+        if a.split_output is not None:
+            emit_split_packages(stage, a.split_output.absolute(), a.version, target)
         tmp_archive = Path(temp) / "archive"
-        with tmp_archive.open("wb") as f, gzip.GzipFile(
-            fileobj=f, mode="wb", filename="", mtime=0, compresslevel=6
-        ) as compressed, tarfile.open(fileobj=compressed, mode="w") as tar:
-            for path in sorted(stage.iterdir()):
-                tar.add(path, arcname=path.name, filter=normalize)
+        write_archive(tmp_archive, [(path, path.name) for path in sorted(stage.iterdir())])
         archive_digest = digest(tmp_archive)
         # Link rather than overwrite in case a sibling finished while we built.
         os.link(tmp_archive, out)
