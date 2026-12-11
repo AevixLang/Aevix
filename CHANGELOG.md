@@ -8,6 +8,28 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Explicit generic records and functions, plus `List<T>`, `StringMap<T>`
+  and `OrderedSet<T>` in `std:collections`.
+- Opt-in module exports through `pub`; modules without `pub` keep their
+  existing import behavior.
+- Exact per-project toolchain pins, side-by-side installation, explicit
+  updates and rollback after a native smoke test.
+- Signed reusable LLVM component packages; keep a complete offline bundle.
+- Source-only library packaging and qualified catalog lookup with explicit
+  publisher status, verified package archives, and offline pinned installs.
+- Compiler and package-cache inspection/cleanup with a preview, Bash and
+  Zsh completions, and a [complete bilingual reference](docs/language/0.16.0/README.md).
+
+### Changed
+
+- Generic diagnostics connect the use and declaration locations without changing AST schema 9.
+- Release candidates build and test independently installed full and split
+  bundles on macOS ARM64 and Linux x86-64.
+
+## [0.15.0] — 2026-12-11
+
+### Added
+
 - Enums carry typed payloads, with exhaustive matching and arm-local bindings.
 - Built-in `Result<T, E>` and `Option<T>`, plus postfix `?` for returning a
   compatible error through the normal `defer` and epoch cleanup path.
