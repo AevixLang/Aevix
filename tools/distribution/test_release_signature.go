@@ -1,7 +1,7 @@
 //go:build ignore
 
 // Signs a candidate with a disposable key for independent CI install tests.
-// Never use this command to sign artifacts that will be published.
+// Never publish a signature produced by this command.
 package main
 
 import (
@@ -19,10 +19,16 @@ func main() {
 		os.Exit(2)
 	}
 	target, version, digest := os.Args[1], os.Args[2], os.Args[3]
+	// The exact versioned archive is rehearsed only by the release-candidate job.
+	releaseCandidateCI := os.Getenv("GITHUB_ACTIONS") == "true" &&
+		os.Getenv("GITHUB_REPOSITORY") == "AevixLang/Aevix" &&
+		os.Getenv("GITHUB_REF") == "refs/heads/release/candidate"
+	versionOK := regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+-(ci|rehearsal)$`).MatchString(version) ||
+		(releaseCandidateCI && regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`).MatchString(version))
 	if (target != "linux-amd64" && target != "darwin-arm64") ||
-		!regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+-(ci|rehearsal)$`).MatchString(version) ||
+		!versionOK ||
 		!regexp.MustCompile(`^[a-f0-9]{64}$`).MatchString(digest) {
-		fmt.Fprintln(os.Stderr, "test signatures require a supported target, rehearsal version and lowercase SHA-256")
+		fmt.Fprintln(os.Stderr, "test signatures require a supported target, permitted CI or rehearsal version and lowercase SHA-256")
 		os.Exit(2)
 	}
 	public, private, err := ed25519.GenerateKey(rand.Reader)
