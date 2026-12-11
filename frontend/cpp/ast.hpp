@@ -192,6 +192,7 @@ struct FuncDecl {
     std::vector<Param> params;
     std::optional<std::string> return_type;
     std::vector<StmtPtr> body;
+    std::vector<std::string> type_parameters = {};
 };
 
 struct StructDecl {

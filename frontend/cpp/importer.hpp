@@ -1,5 +1,6 @@
 #pragma once
 #include "ast.hpp"
+#include "ast_copy.hpp"
 #include "lock.hpp"
 #include "parser.hpp"
 #include "lexer.hpp"
@@ -79,12 +80,16 @@ inline void rename_expr_node(ExprVariant& node, const RenameFn& fn) {
         rename_type(fn, n->base_type);
         rename_expr(n->size, fn);
     } else if (auto* c = std::get_if<Call>(&node)) {
-        std::string mapped = fn(c->callee);
-        if (!mapped.empty()) c->callee = mapped;
-        else if (const auto dot = c->callee.rfind('.'); dot != std::string::npos) {
-            std::string owner = c->callee.substr(0, dot);
-            rename_type(fn, owner);
-            c->callee = owner + c->callee.substr(dot);
+        if (read_applied_type(c->callee)) {
+            rename_type(fn, c->callee);
+        } else {
+            std::string mapped = fn(c->callee);
+            if (!mapped.empty()) c->callee = mapped;
+            else if (const auto dot = c->callee.rfind('.'); dot != std::string::npos) {
+                std::string owner = c->callee.substr(0, dot);
+                rename_type(fn, owner);
+                c->callee = owner + c->callee.substr(dot);
+            }
         }
         for (auto& arg : c->args) rename_expr(arg, fn);
     } else if (auto* m = std::get_if<MemberAccess>(&node)) {
@@ -181,9 +186,14 @@ inline void rename_stmt(StmtPtr& s, const RenameFn& fn) {
     } else if (auto* f = std::get_if<FuncDecl>(&s->node)) {
         std::string mapped = fn(f->name);
         if (!mapped.empty()) f->name = mapped;
-        for (auto& p : f->params) rename_type(fn, p.var_type);
-        rename_type(fn, f->return_type);
-        rename_stmts(f->body, fn);
+        RenameFn function_scope = [&](const std::string& name) -> std::string {
+            if (std::find(f->type_parameters.begin(), f->type_parameters.end(), name)
+                != f->type_parameters.end()) return "";
+            return fn(name);
+        };
+        for (auto& p : f->params) rename_type(function_scope, p.var_type);
+        rename_type(function_scope, f->return_type);
+        rename_stmts(f->body, function_scope);
     } else if (auto* st = std::get_if<StructDecl>(&s->node)) {
         std::string mapped = fn(st->name);
         if (!mapped.empty()) st->name = mapped;
@@ -209,65 +219,90 @@ inline void rename_stmts(std::vector<StmtPtr>& body, const RenameFn& fn) {
     for (auto& s : body) rename_stmt(s, fn);
 }
 
-// Emit ordinary concrete StructDecl nodes so code generation and the checked
-// AST keep the same representation. This first mode has no recursive or
-// nested applications in template fields, and materializes on explicit use.
-inline void materialize_generic_records(Program& program) {
-    std::unordered_map<std::string, const StructDecl*> templates;
-    for (const auto& stmt : program.body) {
-        const auto* record = std::get_if<StructDecl>(&stmt->node);
-        if (record && !record->type_parameters.empty() && !templates.emplace(record->name, record).second)
-            throw ImportError("duplicate generic record " + record->name);
-    }
-    std::set<std::string> seen;
-    std::vector<std::pair<StmtPtr, std::string>> generated;
+// Instantiate explicit applications in the resolved program, then visit the
+// generated bodies in insertion order. Intern before visiting a body so
+// same-type recursion does not generate another specialization.
+inline void materialize_user_generics(Program& program) {
+    struct Template {
+        StmtPtr original;
+        std::string path;
+    };
+    std::unordered_map<std::string, Template> templates;
     std::vector<StmtPtr> body;
     std::vector<std::string> sources;
+    std::vector<std::pair<StmtPtr, std::string>> generated;
+    std::set<std::string> seen;
     for (std::size_t i = 0; i < program.body.size(); ++i) {
-        const auto& original = program.body[i];
-        const auto* record = std::get_if<StructDecl>(&original->node);
-        if (record && !record->type_parameters.empty()) continue;
+        const auto& stmt = program.body[i];
+        const auto* record = std::get_if<StructDecl>(&stmt->node);
+        const auto* function = std::get_if<FuncDecl>(&stmt->node);
+        const std::string* name = nullptr;
+        if (record && !record->type_parameters.empty()) name = &record->name;
+        if (function && !function->type_parameters.empty()) name = &function->name;
+        if (name) {
+            if (!templates.emplace(*name, Template{stmt, program.sources[i]}).second)
+                throw ImportError("duplicate generic declaration " + *name, program.sources[i], stmt->line, stmt->col);
+        } else {
+            body.push_back(stmt);
+            sources.push_back(program.sources[i]);
+        }
+    }
+
+    auto visit = [&](StmtPtr stmt, const std::string& source) {
         RenameFn intern = [&](const std::string& spelling) -> std::string {
             const auto application = read_applied_type(spelling);
             if (!application || is_builtin_sum(application->kind)) return "";
             const auto fail = [&](const std::string& message) {
-                throw ImportError(message, program.sources[i], original->line, original->col);
+                throw ImportError(message, source, stmt->line, stmt->col);
             };
             const auto it = templates.find(application->kind);
-            if (it == templates.end()) fail("unknown generic record " + application->kind);
-            const auto& declaration = *it->second;
-            if (application->arguments.size() != declaration.type_parameters.size())
-                fail("wrong number of type arguments for " + application->kind);
-            BuiltinSum identity{"Record", {application->kind}};
+            if (it == templates.end()) fail("unknown generic declaration " + application->kind);
+            const auto& input = it->second;
+            const auto* record = std::get_if<StructDecl>(&input.original->node);
+            const auto* function = std::get_if<FuncDecl>(&input.original->node);
+            const auto& parameters = record ? record->type_parameters : function->type_parameters;
+            if (application->arguments.size() != parameters.size())
+                fail("wrong number of type arguments for " + application->kind + " (declared at " +
+                     input.path + ":" + std::to_string(input.original->line) + ")");
+            BuiltinSum identity{record ? "Record" : "Function", {application->kind}};
             for (const auto& arg : application->arguments) identity.arguments.push_back(arg);
             const auto internal = identity.internal_name();
-            if (seen.insert(internal).second) {
-                if (seen.size() > 128) fail("generic record specialization limit exceeded");
-                auto concrete = declaration;
+            if (!seen.insert(internal).second) return internal;
+            if (seen.size() > 128) fail("generic specialization limit exceeded");
+            RenameFn substitute = [&](const std::string& type) -> std::string {
+                for (std::size_t i = 0; i < parameters.size(); ++i)
+                    if (type == parameters[i]) return application->arguments[i];
+                return "";
+            };
+            if (record) {
+                auto concrete = *record;
                 concrete.name = internal;
                 concrete.type_parameters.clear();
-                RenameFn substitute = [&](const std::string& field_type) -> std::string {
-                    for (std::size_t j = 0; j < declaration.type_parameters.size(); ++j)
-                        if (field_type == declaration.type_parameters[j]) return application->arguments[j];
-                    return "";
-                };
                 for (auto& field : concrete.fields) {
-                    if (read_applied_type(field.var_type))
-                        fail("nested generic record fields are not supported");
+                    if (read_applied_type(field.var_type)) fail("nested generic record fields are not supported");
                     rename_type(substitute, field.var_type);
                     if (field.var_type.find("][") != std::string::npos)
                         fail("substitution produced a multidimensional field");
                 }
                 generated.emplace_back(std::make_shared<Stmt>(Stmt{
-                    std::move(concrete), original->line, original->col}), program.sources[i]);
+                    std::move(concrete), stmt->line, stmt->col}), source);
+            } else {
+                auto concrete = input.original;
+                detach_ast(concrete);
+                auto& decl = std::get<FuncDecl>(concrete->node);
+                decl.name = internal;
+                decl.type_parameters.clear();
+                rename_stmt(concrete, substitute);
+                generated.emplace_back(std::move(concrete), input.path);
             }
             return internal;
         };
-        rename_stmt(program.body[i], intern);
-        body.push_back(original);
-        sources.push_back(program.sources[i]);
-    }
-    for (auto& [stmt, source] : generated) {
+        rename_stmt(stmt, intern);
+    };
+    for (std::size_t i = 0; i < body.size(); ++i) visit(body[i], sources[i]);
+    for (std::size_t i = 0; i < generated.size(); ++i) {
+        auto [stmt, source] = generated[i];
+        visit(stmt, source);
         body.push_back(std::move(stmt));
         sources.push_back(std::move(source));
     }

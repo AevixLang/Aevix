@@ -34,6 +34,8 @@ marked for acceptance still need implementation or release validation.
 
 - [x] Initial explicit generic record declarations and literals, including
   qualified imports and checks that distinct specializations do not mix.
+- [x] Initial explicit generic function calls, parameterized slice arguments
+  and `Option<T>` results, including same-specialization recursion.
 
 - [ ] Support bounded user-defined type parameters on records and functions,
   with explicit type arguments as the first supported form. Instantiate each
