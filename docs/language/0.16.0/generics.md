@@ -29,6 +29,12 @@ or invalid use of a substituted type are errors. There is no implicit
 type-argument inference, user-declared trait system, or arbitrary nesting of
 type applications in this edition.
 
+When a generic call has the wrong type or arity, the diagnostic identifies
+the use in the calling file and names the location of the generic declaration.
+When a substituted body violates a lifetime rule, the primary diagnostic stays
+on that body and names the first instantiation that required it. Imported
+modules keep their original source paths.
+
 ## Collections
 
 | Type | Supported inputs | What it offers |

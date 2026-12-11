@@ -32,6 +32,19 @@ struct SemaFn {
     int col = 0;
 };
 
+struct GenericDiagnosticOrigin {
+    std::string spelling;
+    std::string use_path, decl_path;
+    int use_line = 0, use_col = 0, decl_line = 0, decl_col = 0;
+};
+
+using GenericOrigins = std::map<std::string, GenericDiagnosticOrigin>;
+
+static std::string origin_location(const std::string& path, int line, int col) {
+    return path + ":" + std::to_string(line) + ":" + std::to_string(col);
+}
+
+
 struct SemaStruct {
     std::vector<StructField> fields;
     int line = 0;
@@ -161,6 +174,7 @@ public:
         if (!ec) canonical_fallback_ = canonical.string();
     }
     void set_sources(std::vector<std::string> sources) { sources_ = std::move(sources); }
+    void set_generic_origins(GenericOrigins origins) { generic_origins_ = std::move(origins); }
     void set_machine_output(bool enabled) { machine_output_ = enabled; }
     const DiagnosticCollector& diagnostics() const { return diags_; }
 
@@ -172,6 +186,8 @@ private:
     std::string fallback_file_ = "input.aev";
     std::string canonical_fallback_;
     std::vector<std::string> sources_;
+    GenericOrigins generic_origins_;
+    const GenericDiagnosticOrigin* active_generic_ = nullptr;
     bool machine_output_ = false;
 
     const std::string& source_for(size_t index) const {
@@ -601,7 +617,15 @@ bool Checker::assignable_expr(const std::string& dest, Expr* e) {
 }
 
 void Checker::error(const char* msg, int line, int col) {
-    diags_.error(msg, current_file_, line, col);
+    if (active_generic_) {
+        const auto& g = *active_generic_;
+        diags_.error(std::string(msg) + " (while checking " + g.spelling +
+            "; declared at " + origin_location(g.decl_path, g.decl_line, g.decl_col) +
+            "; instantiated from " + origin_location(g.use_path, g.use_line, g.use_col) + ")",
+            current_file_, line, col);
+    } else {
+        diags_.error(msg, current_file_, line, col);
+    }
 }
 
 std::string Checker::lookup_var(const std::string& name, int line, int col) {
@@ -1386,8 +1410,16 @@ std::string Checker::check_call(Call* c) {
         return "";
     }
     const SemaFn& fn = it->second;
+    const auto origin_it = generic_origins_.find(c->callee);
+    const auto origin = origin_it == generic_origins_.end() ? nullptr : &origin_it->second;
+    auto call_error = [&](std::string message, int line, int col) {
+        if (origin && origin != active_generic_)
+            message += " (" + origin->spelling + "; generic declared at " +
+                origin_location(origin->decl_path, origin->decl_line, origin->decl_col) + ")";
+        error(message, line, col);
+    };
     if (fn.params.size() != c->args.size()) {
-        error("wrong number of arguments in function call", c->line, c->col);
+        call_error("wrong number of arguments in function call", c->line, c->col);
         return fn.return_type;
     }
     for (size_t i = 0; i < fn.params.size(); ++i) {
@@ -1395,27 +1427,30 @@ std::string Checker::check_call(Call* c) {
         Expr* arg = c->args[i].get();
         if (p.is_ref) {
             if (!is_lvalue(arg) || lvalue_root(arg).empty()) {
-                error("ref parameter requires an lvalue argument", c->line, c->col);
+                call_error("ref parameter requires an lvalue argument", c->line, c->col);
                 continue;
             }
             if (is_enum_variant_expr(arg)) {
-                error("ref parameter cannot bind an enum variant", c->line, c->col);
+                call_error("ref parameter cannot bind an enum variant", c->line, c->col);
                 continue;
             }
             if (auto* index = dynamic_cast<Index*>(arg)) {
                 const auto indexed_type = infer(index->object.get());
                 if (indexed_type == "string") {
-                    error("ref parameter cannot bind an indexed string byte", arg->line, arg->col);
+                    call_error("ref parameter cannot bind an indexed string byte", arg->line, arg->col);
                     continue;
                 }
             }
             const auto actual = infer(arg);
             if (!actual.empty() && canonical_ref_type(actual) != canonical_ref_type(p.var_type)) {
-                error("ref argument requires exact storage type '" + p.var_type +
+                call_error("ref argument requires exact storage type '" + p.var_type +
                       "'; got '" + actual + "'", arg->line, arg->col);
             }
         } else if (!assignable_expr(p.var_type, arg)) {
-            error("argument type mismatch in function call", c->line, c->col);
+            std::string message = "argument type mismatch in function call";
+            if (origin)
+                message += ": argument " + std::to_string(i + 1) + " expects '" + p.var_type + "'";
+            call_error(message, origin ? arg->line : c->line, origin ? arg->col : c->col);
         }
     }
     // Two ref parameters of one call must not alias the same variable:
@@ -1907,7 +1942,16 @@ bool Checker::run() {
     scopes_.push_back({});
     for (size_t i = 0; i < program_.body.size(); ++i) {
         current_file_ = source_for(i);
-        check_stmt(*program_.body[i]);
+        auto& stmt = *program_.body[i];
+        const std::string* name = nullptr;
+        if (stmt.func_decl) name = &stmt.func_decl->name;
+        if (stmt.struct_decl) name = &stmt.struct_decl->name;
+        if (name) {
+            const auto context = generic_origins_.find(*name);
+            if (context != generic_origins_.end()) active_generic_ = &context->second;
+        }
+        check_stmt(stmt);
+        active_generic_ = nullptr;
     }
     scopes_.pop_back();
     emit_diagnostics();
@@ -1933,6 +1977,38 @@ static std::vector<std::string> read_sources(const std::string& ast_path, size_t
     }
 }
 
+static GenericOrigins read_generic_origins(const std::string& ast_path) {
+    std::ifstream raw(ast_path + ".sources.json");
+    if (!raw) return {};
+    try {
+        const auto data = json::parse(raw);
+        if (!data.is_object() || data.value("version", 0) != 1 ||
+            !data.contains("generic_origins") || !data["generic_origins"].is_array() ||
+            data["generic_origins"].size() > 128) return {};
+        GenericOrigins result;
+        for (const auto& entry : data["generic_origins"]) {
+            const auto symbol = entry.at("symbol").get<std::string>();
+            GenericDiagnosticOrigin origin;
+            origin.spelling = entry.at("spelling").get<std::string>();
+            origin.use_path = entry.at("use_path").get<std::string>();
+            origin.decl_path = entry.at("decl_path").get<std::string>();
+            origin.use_line = entry.at("use_line").get<int>();
+            origin.use_col = entry.at("use_col").get<int>();
+            origin.decl_line = entry.at("decl_line").get<int>();
+            origin.decl_col = entry.at("decl_col").get<int>();
+            if (symbol.empty() || symbol.size() > 8192 || origin.spelling.empty() || origin.spelling.size() > 8192 ||
+                origin.use_path.size() > 4096 || origin.decl_path.size() > 4096 ||
+                !std::filesystem::path(origin.use_path).is_absolute() ||
+                !std::filesystem::path(origin.decl_path).is_absolute() ||
+                origin.use_line <= 0 || origin.use_col <= 0 || origin.decl_line <= 0 || origin.decl_col <= 0 ||
+                !result.emplace(symbol, std::move(origin)).second) return {};
+        }
+        return result;
+    } catch (const json::exception&) {
+        return {};
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         std::cerr << "usage: aevix-sema <ast.json> [source.aev] "
@@ -1947,6 +2023,7 @@ int main(int argc, char** argv) {
         Program program = parse_json(argv[1]); // exits on parse/schema failure
         Checker checker(program, signatures);
         checker.set_sources(read_sources(argv[1], program.body.size()));
+        checker.set_generic_origins(read_generic_origins(argv[1]));
         checker.set_machine_output(machine_output);
         if (!args.source.empty()) checker.set_file(args.source);
         return checker.run() ? 0 : 1;

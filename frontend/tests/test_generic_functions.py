@@ -72,3 +72,45 @@ def test_generic_function_does_not_skip_checks(tmp_path, code, reason):
     result = command(BUILD / "aevix-sema", tree, source, cwd=tmp_path)
     assert result.returncode != 0
     assert reason.encode() in result.stderr, result.stderr
+
+
+def test_generic_diagnostics_connect_the_argument_and_declaration(tmp_path):
+    declaration = tmp_path / "generic library.aev"
+    declaration.write_text("pub func identity<T>(value: T): T { return value; }\n")
+    src, tree = parse_example(tmp_path, """
+import "generic library.aev" as library;
+print library.identity<int>("wrong");
+""")
+    ast = json.loads(tree.read_text())
+    assert ast["schemaVersion"] == 9
+    assert "generic_origins" not in ast
+    sidecar = json.loads((tmp_path / "main.json.sources.json").read_text())
+    assert any(o["decl_path"] == str(declaration.resolve()) and o["use_line"] == 3
+               for o in sidecar["generic_origins"])
+    result = command(BUILD / "aevix-sema", tree, src, "--json-diagnostics", cwd=tmp_path)
+    assert result.returncode == 1, result.stderr
+    diagnostics = json.loads(result.stderr)["diagnostics"]
+    mismatch = next(d for d in diagnostics if "argument type mismatch" in d["message"])
+    assert mismatch["source"] == str(src.resolve()) and mismatch["line"] == 3
+    assert "argument 1 expects 'int'" in mismatch["message"]
+    assert f"declared at {declaration.resolve()}:1:" in mismatch["message"]
+
+
+def test_generic_body_errors_point_back_to_the_root_instantiation(tmp_path):
+    (tmp_path / "epochs.aev").write_text("""
+pub func invalid<T>(value: T): T {
+    let result: T = value;
+    epoch {
+        result = arg(0) + "-temporary";
+    }
+    return result;
+}
+""")
+    src, tree = parse_example(tmp_path, 'import "epochs.aev" as epochs;\nprint epochs.invalid<string>("permanent");\n')
+    result = command(BUILD / "aevix-sema", tree, src, "--json-diagnostics", cwd=tmp_path)
+    assert result.returncode == 1, result.stderr
+    diagnostics = json.loads(result.stderr)["diagnostics"]
+    escape = next(d for d in diagnostics if "assigned outside its epoch" in d["message"])
+    assert escape["source"] == str((tmp_path / "epochs.aev").resolve())
+    assert "while checking" in escape["message"]
+    assert f"instantiated from {src.resolve()}:2:" in escape["message"]

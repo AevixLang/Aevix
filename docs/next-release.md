@@ -46,7 +46,7 @@ marked for acceptance still need implementation or release validation.
 - [x] Initial explicit generic function calls, parameterized slice arguments
   and `Option<T>` results, including same-specialization recursion.
 
-- [ ] Support bounded user-defined type parameters on records and functions,
+- [x] Support bounded user-defined type parameters on records and functions,
   with explicit type arguments as the first supported form. Instantiate each
   concrete combination once per build. A defined nominal type stays distinct
   from other combinations even when they have the same size.
@@ -57,7 +57,7 @@ marked for acceptance still need implementation or release validation.
 - [x] Add an ordered generic set with documented equality, ordering and limits.
 - [x] [Explicit public module interfaces](module-exports.md), preserving
   legacy imports and keeping dependencies/private types out of public APIs.
-- [ ] Bounds and diagnostics: check arity, concrete type compatibility,
+- [x] Bounds and diagnostics: check arity, concrete type compatibility,
   specialization growth, references and epoch escape. Give the user both
   the use site and declaration when both explain the error. After type
   substitution use the ordinary lifetime and cleanup checks, not a bypass.

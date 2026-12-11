@@ -248,7 +248,7 @@ inline void materialize_user_generics(Program& program) {
         }
     }
 
-    auto visit = [&](StmtPtr stmt, const std::string& source) {
+    auto visit = [&](StmtPtr stmt, const std::string& source, const GenericOrigin* parent) {
         RenameFn intern = [&](const std::string& spelling) -> std::string {
             const auto application = read_applied_type(spelling);
             if (!application || is_builtin_sum(application->kind)) return "";
@@ -261,14 +261,26 @@ inline void materialize_user_generics(Program& program) {
             const auto* record = std::get_if<StructDecl>(&input.original->node);
             const auto* function = std::get_if<FuncDecl>(&input.original->node);
             const auto& parameters = record ? record->type_parameters : function->type_parameters;
+            const auto origin_note = " (declared at " + input.path + ":" +
+                std::to_string(input.original->line) + ":" + std::to_string(input.original->col) + ")";
             if (application->arguments.size() != parameters.size())
-                fail("wrong number of type arguments for " + application->kind + " (declared at " +
-                     input.path + ":" + std::to_string(input.original->line) + ")");
+                fail("wrong number of type arguments for " + application->kind +
+                     ": expected " + std::to_string(parameters.size()) + ", got " +
+                     std::to_string(application->arguments.size()) + origin_note);
             BuiltinSum identity{record ? "Record" : "Function", {application->kind}};
             for (const auto& arg : application->arguments) identity.arguments.push_back(arg);
             const auto internal = identity.internal_name();
             if (!seen.insert(internal).second) return internal;
-            if (seen.size() > 128) fail("generic specialization limit exceeded");
+            if (seen.size() > 128)
+                fail("generic specialization limit exceeded (maximum 128)" + origin_note);
+            GenericOrigin context{
+                internal, spelling,
+                parent ? parent->use_path : source,
+                parent ? parent->use_line : stmt->line,
+                parent ? parent->use_col : stmt->col,
+                input.path, input.original->line, input.original->col
+            };
+            program.generic_origins.push_back(std::move(context));
             RenameFn substitute = [&](const std::string& type) -> std::string {
                 for (std::size_t i = 0; i < parameters.size(); ++i)
                     if (type == parameters[i]) return application->arguments[i];
@@ -279,10 +291,10 @@ inline void materialize_user_generics(Program& program) {
                 concrete.name = internal;
                 concrete.type_parameters.clear();
                 for (auto& field : concrete.fields) {
-                    if (read_applied_type(field.var_type)) fail("nested generic record fields are not supported");
+                    if (read_applied_type(field.var_type)) fail("nested generic record fields are not supported" + origin_note);
                     rename_type(substitute, field.var_type);
                     if (field.var_type.find("][") != std::string::npos)
-                        fail("substitution produced a multidimensional field");
+                        fail("substitution produced a multidimensional field" + origin_note);
                 }
                 generated.emplace_back(std::make_shared<Stmt>(Stmt{
                     std::move(concrete), stmt->line, stmt->col}), source);
@@ -299,10 +311,11 @@ inline void materialize_user_generics(Program& program) {
         };
         rename_stmt(stmt, intern);
     };
-    for (std::size_t i = 0; i < body.size(); ++i) visit(body[i], sources[i]);
+    for (std::size_t i = 0; i < body.size(); ++i) visit(body[i], sources[i], nullptr);
     for (std::size_t i = 0; i < generated.size(); ++i) {
         auto [stmt, source] = generated[i];
-        visit(stmt, source);
+        const auto parent = program.generic_origins.at(i);
+        visit(stmt, source, &parent);
         body.push_back(std::move(stmt));
         sources.push_back(std::move(source));
     }
