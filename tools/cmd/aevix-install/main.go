@@ -51,11 +51,12 @@ func main() {
 	llvmArchive := f.String("llvm", "", "a signed split package's LLVM archive, if not already cached")
 	components := f.String("components", "", "signed split component manifest JSON")
 	componentSignature := f.String("component-signature", "", "Ed25519 signature of the split manifest, hex")
+	planLines := f.Bool("plan-lines", false, "show the signed download plan in shell-friendly lines")
 	_ = f.Parse(os.Args[2:])
 	if f.NArg() != 0 {
 		fail(errors.New("unexpected arguments"))
 	}
-	if *system != (os.Geteuid() == 0) {
+	if *system != (os.Geteuid() == 0) && action != "component-plan" {
 		fail(errors.New("use --system only as root; do not use sudo for a personal installation"))
 	}
 	if *prefix == "" {
@@ -77,10 +78,13 @@ func main() {
 			fail(errors.New("component-plan accepts signed metadata only"))
 		}
 		if err := printComponentPlan(filepath.Clean(*prefix), *version, *components,
-			*componentSignature, *publicKey, os.Stdout); err != nil {
+			*componentSignature, *publicKey, *planLines, os.Stdout); err != nil {
 			fail(err)
 		}
 		return
+	}
+	if *planLines {
+		fail(errors.New("--plan-lines requires component-plan"))
 	}
 	if action == "install-components" || action == "stage-components" {
 		if *archive != "" || *digest != "" || *signature != "" || *expected != "" {

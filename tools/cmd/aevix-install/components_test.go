@@ -74,7 +74,7 @@ func TestVerifiedComponentsShareLLVMAndPreserveDefaultOnFailure(t *testing.T) {
 		}
 		var plan bytes.Buffer
 		if !tamper && (version == "0.16.0" || version == "0.17.0") {
-			if err := printComponentPlan(prefix, version, id, hex.EncodeToString(sig), hex.EncodeToString(pub), &plan); err != nil {
+			if err := printComponentPlan(prefix, version, id, hex.EncodeToString(sig), hex.EncodeToString(pub), false, &plan); err != nil {
 				return err
 			}
 			var want struct {

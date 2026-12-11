@@ -338,13 +338,18 @@ func openSignedComponentFile(metadata, signatureHex, keyHex, version string) (sp
 	return verifySplitManifest(raw, signature, key, version, runtime.GOOS+"-"+runtime.GOARCH)
 }
 
-func printComponentPlan(prefix, version, metadata, signatureHex, keyHex string, out io.Writer) error {
+func printComponentPlan(prefix, version, metadata, signatureHex, keyHex string, lines bool, out io.Writer) error {
 	id, err := openSignedComponentFile(metadata, signatureHex, keyHex, version)
 	if err != nil {
 		return err
 	}
 	_, cached, err := verifiedSharedLLVM(filepath.Join(prefix, "lib", "aevix"), id.LLVM)
 	if err != nil {
+		return err
+	}
+	if lines {
+		_, err := fmt.Fprintf(out, "core %s %s\nllvm %s %s %t\n", id.Core.Asset, id.Core.SHA256,
+			id.LLVM.Asset, id.LLVM.SHA256, !cached)
 		return err
 	}
 	plan := struct {
