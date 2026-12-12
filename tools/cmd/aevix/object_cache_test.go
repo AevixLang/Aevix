@@ -260,3 +260,22 @@ func TestObjectCacheDoesNotStoreAgainstChangedInputs(t *testing.T) {
 		t.Fatalf("changed-input entry was published: %v", err)
 	}
 }
+
+func TestELFDependencyParserPreservesSpacedPaths(t *testing.T) {
+	for _, test := range []struct {
+		line, name, path string
+		skip, bad        bool
+	}{
+		{"\tlibLLVM.so.23 => /tmp/установленный Aevix (test)/lib/libLLVM.so.23 (0x7ab8)", "libLLVM.so.23", "/tmp/установленный Aevix (test)/lib/libLLVM.so.23", false, false},
+		{"\t/lib64/ld-linux-x86-64.so.2 (0xABC123)", "ld-linux-x86-64.so.2", "/lib64/ld-linux-x86-64.so.2", false, false},
+		{"\tlinux-vdso.so.1 (0x1)", "", "", true, false},
+		{"\tlibbad.so => not found", "", "", false, true},
+		{"\tlibbad.so => relative/path (0x123)", "libbad.so", "relative/path", false, true},
+		{"\tlibbad.so => /tmp/libbad.so (0xinvalid)", "", "", false, true},
+	} {
+		name, path, skip, err := parseELFDependencyLine(test.line)
+		if name != test.name || path != test.path || skip != test.skip || (err != nil) != test.bad {
+			t.Fatalf("%q = (%q, %q, %v, %v)", test.line, name, path, skip, err)
+		}
+	}
+}
