@@ -44,6 +44,11 @@ func installFrozen(root string, m *Manifest, l *Lock, offline bool) error {
 			}
 		}
 		if vendored {
+			if qualified, fromCatalog := strings.CutPrefix(pin.Source, catalogLockPrefix); fromCatalog && !offline {
+				if _, err := verifyOnlineCatalogPin(qualified, pin); err != nil {
+					return fmt.Errorf("install %s: %w", name, err)
+				}
+			}
 			if pin.Checksum == "" {
 				return fmt.Errorf("install %s: vendored package lacks a verified checksum; re-add and vendor it again", name)
 			}
@@ -135,7 +140,11 @@ func frozenCacheDir(name string, pin LockDep) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	key := fmt.Sprintf("%x", sha256.Sum256([]byte(pin.Checksum+"\x00"+pin.Source+"\x00"+pin.Rev)))
+	identity := pin.Checksum + "\x00" + pin.Source + "\x00" + pin.Rev
+	if strings.HasPrefix(pin.Source, catalogLockPrefix) {
+		identity += "\x00" + pin.ArchiveSHA + "\x00" + pin.Publisher
+	}
+	key := fmt.Sprintf("%x", sha256.Sum256([]byte(identity)))
 	return filepath.Join(root, "verified-"+name+"-"+key), nil
 }
 
@@ -149,6 +158,20 @@ func saveVerifiedFrozenCache(cachePath, source, checksum string) error {
 }
 
 func stageFrozenPackage(dst, name string, pin LockDep, offline bool) (string, error) {
+	qualified, fromCatalog := strings.CutPrefix(pin.Source, catalogLockPrefix)
+	var lockedRelease catalogRelease
+	if fromCatalog {
+		if err := verifyCatalogPinIdentity(qualified, pin.Version, pin.Rev, pin.ArchiveSHA, pin.Publisher); err != nil {
+			return "", err
+		}
+		if !offline {
+			var err error
+			lockedRelease, err = verifyOnlineCatalogPin(qualified, pin)
+			if err != nil {
+				return "", err
+			}
+		}
+	}
 	cachePath, cacheErr := frozenCacheDir(name, pin)
 	if cacheErr == nil {
 		if err := checkInstalledChecksum(cachePath, pin.Checksum); err == nil {
@@ -162,7 +185,11 @@ func stageFrozenPackage(dst, name string, pin LockDep, offline bool) (string, er
 	} else if offline {
 		return "", fmt.Errorf("verified offline cache unavailable for %s@%s: %w", name, pin.Version, cacheErr)
 	}
-	if source, ok := strings.CutPrefix(pin.Source, "git+"); ok {
+	if fromCatalog {
+		if err := stageCatalogArchive(verifiedCatalogHTTP(), lockedRelease, dst); err != nil {
+			return "", err
+		}
+	} else if source, ok := strings.CutPrefix(pin.Source, "git+"); ok {
 		tmp, err := os.MkdirTemp(filepath.Dir(dst), ".aevix-git-")
 		if err != nil {
 			return "", err

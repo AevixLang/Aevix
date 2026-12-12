@@ -1,0 +1,25 @@
+struct Point { x: int, y: int }
+func mark(n: int) { print n; }
+
+func tally(limit: int): int {
+    let count = 0;
+    for i in 0..<limit {
+        count += i;
+    }
+    return count;
+}
+
+func scale(p: ref Point, k: int) {
+    p.x *= k;
+    p.y *= k;
+}
+
+let point = Point { x: 2, y: 3 };
+let copy = point;
+scale(ref point, 4);
+print point.x, point.y, copy.x, copy.y;
+print tally(4);
+epoch {
+    defer mark(7);
+    print 6;
+}

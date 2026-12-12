@@ -179,7 +179,7 @@ func readFrozenLock(root string) (*Lock, error) {
 				}
 			case 2:
 				switch key {
-				case "version", "path", "source", "rev", "checksum", "requested_rev":
+				case "version", "path", "source", "rev", "checksum", "requested_rev", "archive_sha256", "publisher":
 				default:
 					return fmt.Errorf("unknown pin key %q", key)
 				}
@@ -235,6 +235,19 @@ func validateFrozenPin(root, name string, d Dep, pin LockDep) error {
 	v, err := parseVersion(pin.Version)
 	if err != nil || !parseRange(d.Version).Satisfies(v) {
 		return fmt.Errorf("pinned version %q does not satisfy %q", pin.Version, d.Version)
+	}
+	if strings.HasPrefix(d.Registry, catalogManifestPrefix) {
+		if pin.RequestedRev != "" {
+			return fmt.Errorf("catalog pins cannot override the signed source commit")
+		}
+		if err := validCatalogLockBinding(d.Registry, pin); err != nil {
+			return err
+		}
+		_, _, _, err := lockedInstallDestination(root, name, pin.Path)
+		return err
+	}
+	if pin.ArchiveSHA != "" || pin.Publisher != "" {
+		return fmt.Errorf("catalog metadata present on a non-catalog dependency")
 	}
 	switch {
 	case d.Git != "":

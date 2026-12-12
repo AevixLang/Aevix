@@ -1,0 +1,18 @@
+import "std:collections" as collections;
+
+struct Box<T> { item: T }
+func wrapped<T>(item: T): Box<T> { return Box<T> { item }; }
+
+let points = wrapped<int>(42);
+let word = wrapped<string>("forty-two");
+let counts = collections.new_string_map<int>();
+let values = collections.new_ordered_set<int>();
+assert(collections.string_map_set<int>(ref counts, word.item, points.item));
+assert(collections.ordered_set_insert<int>(ref values, points.item));
+assert(collections.ordered_set_insert<int>(ref values, 7));
+print match(collections.string_map_get<int>(counts, word.item)) {
+    case Option.Some(count) => count, case Option.None => 0
+};
+print match(collections.ordered_set_at<int>(values, 0)) {
+    case Option.Some(value) => value, case Option.None => 0
+};

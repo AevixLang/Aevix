@@ -64,11 +64,11 @@ func runObjectCacheStages(stages []stage, trace *objectStageTrace, src, ast, ir,
 		return err
 	}
 	if verbose {
-		state := "miss"
 		if err != nil {
-			state = "bypass"
+			fmt.Fprintf(progress, "object cache bypass: %v\n", err)
+		} else {
+			fmt.Fprintln(progress, "object cache miss")
 		}
-		fmt.Fprintln(progress, "object cache "+state)
 	}
 	if _, err := runStages(stages[3:], verbose, "", progress); err != nil {
 		return err
@@ -234,6 +234,42 @@ var objectELFSystemLibraries = map[string]bool{
 	"libdl.so.2": true, "librt.so.1": true, "libstdc++.so.6": true, "ld-linux-x86-64.so.2": true,
 }
 
+// The dynamic loader uses "name => absolute path (address)"; paths can
+// contain spaces and parentheses, including in an ordinary install prefix.
+func parseELFDependencyLine(line string) (name, path string, skip bool, err error) {
+	line = strings.TrimSpace(line)
+	column := strings.LastIndex(line, " (0x")
+	if column <= 0 || !strings.HasSuffix(line, ")") {
+		err = fmt.Errorf("unresolved ELF dependency")
+		return
+	}
+	address := line[column+4 : len(line)-1]
+	if address == "" || strings.IndexFunc(address, func(r rune) bool {
+		return r < '0' || (r > '9' && r < 'A') || (r > 'F' && r < 'a') || r > 'f'
+	}) >= 0 {
+		err = fmt.Errorf("invalid ELF dependency address")
+		return
+	}
+	row := line[:column]
+	if row == "linux-vdso.so.1" {
+		skip = true
+		return
+	}
+	if left, right, linked := strings.Cut(row, " => "); linked {
+		name, path = strings.TrimSpace(left), right
+		if len(strings.Fields(name)) != 1 || name == "" || filepath.Base(name) != name {
+			err = fmt.Errorf("invalid ELF dependency name")
+			return
+		}
+	} else {
+		name, path = filepath.Base(row), row
+	}
+	if !filepath.IsAbs(path) || strings.ContainsAny(path, "\x00\r\n") {
+		err = fmt.Errorf("nonabsolute or invalid ELF dependency")
+	}
+	return
+}
+
 func collectELFObjectLibraries(tool string, deps map[string]bool) error {
 	const interpreter = "/lib64/ld-linux-x86-64.so.2"
 	binary, err := elf.Open(tool)
@@ -264,21 +300,12 @@ func collectELFObjectLibraries(tool string, deps map[string]bool) error {
 	}
 	count := 0
 	for _, line := range strings.Split(strings.TrimSpace(string(report)), "\n") {
-		p := strings.Fields(line)
-		if len(p) == 2 && p[0] == "linux-vdso.so.1" {
+		name, path, skip, err := parseELFDependencyLine(line)
+		if err != nil {
+			return err
+		}
+		if skip {
 			continue
-		}
-		var name, path string
-		switch {
-		case len(p) == 4 && p[1] == "=>":
-			name, path = p[0], p[2]
-		case len(p) == 2 && filepath.IsAbs(p[0]):
-			name, path = filepath.Base(p[0]), p[0]
-		default:
-			return fmt.Errorf("unresolved ELF dependency")
-		}
-		if !filepath.IsAbs(path) {
-			return fmt.Errorf("nonabsolute ELF dependency")
 		}
 		if !withinObjectToolLibraries(path) {
 			resolved, err := filepath.EvalSymlinks(path)

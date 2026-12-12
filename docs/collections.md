@@ -46,3 +46,27 @@ report not found there and `len` returns zero. This also prevents an inner-epoch
 string from being retained by a list in a parent epoch. String storage is shared
 by byte slice, not copied. Growing does not free the old allocation individually;
 all list allocations are reclaimed when their owner epoch rolls back.
+
+## Generic lists (0.16 development)
+
+`std:collections` provides `List<T>` and the explicit calls
+`new_list<T>()`, `list_len<T>`, `list_get<T>`, `list_set<T>`,
+`list_push<T>`, `list_pop<T>`, and `list_clear<T>`.
+
+```aev
+import "std:collections" as lists;
+let names = lists.new_list<string>();
+assert(lists.list_push<string>(ref names, "Ada"));
+print match (lists.list_get<string>(names, 0)) {
+    case Option.Some(name) => name,
+    case Option.None => "empty"
+};
+```
+
+The list starts with eight element slots and grows to at most 1,048,576
+elements in its owning epoch. It copies elements on growth; a string
+element still refers to its ordinary bytes, not a deep copy. A different
+epoch receives `false` for changes, `None` for get/pop, and 0 for length.
+An invalid index or empty pop is reported without a sentinel element.
+Clear and pop change the logical contents, not the underlying arena
+allocation. Keep the existing typed list APIs when migrating older code.

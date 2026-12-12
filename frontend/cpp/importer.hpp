@@ -1,5 +1,6 @@
 #pragma once
 #include "ast.hpp"
+#include "ast_copy.hpp"
 #include "lock.hpp"
 #include "parser.hpp"
 #include "lexer.hpp"
@@ -43,14 +44,18 @@ inline bool is_decl_stmt(const StmtPtr& s) {
 
 inline void rename_type(const RenameFn& fn, std::string& name) {
     if (name.empty()) return;
-    if (auto sum = read_builtin_sum(name)) {
+    if (auto application = read_applied_type(name)) {
         const auto mapped = fn(name);
         if (!mapped.empty()) {
             name = mapped;
             return;
         }
-        for (auto& arg : sum->arguments) rename_type(fn, arg);
-        name = sum->spelling();
+        if (!is_builtin_sum(application->kind)) {
+            const auto nominal = fn(application->kind);
+            if (!nominal.empty()) application->kind = nominal;
+        }
+        for (auto& arg : application->arguments) rename_type(fn, arg);
+        name = application->spelling();
         return;
     }
     size_t bracket = name.find('[');
@@ -75,12 +80,16 @@ inline void rename_expr_node(ExprVariant& node, const RenameFn& fn) {
         rename_type(fn, n->base_type);
         rename_expr(n->size, fn);
     } else if (auto* c = std::get_if<Call>(&node)) {
-        std::string mapped = fn(c->callee);
-        if (!mapped.empty()) c->callee = mapped;
-        else if (const auto dot = c->callee.rfind('.'); dot != std::string::npos) {
-            std::string owner = c->callee.substr(0, dot);
-            rename_type(fn, owner);
-            c->callee = owner + c->callee.substr(dot);
+        if (read_applied_type(c->callee)) {
+            rename_type(fn, c->callee);
+        } else {
+            std::string mapped = fn(c->callee);
+            if (!mapped.empty()) c->callee = mapped;
+            else if (const auto dot = c->callee.rfind('.'); dot != std::string::npos) {
+                std::string owner = c->callee.substr(0, dot);
+                rename_type(fn, owner);
+                c->callee = owner + c->callee.substr(dot);
+            }
         }
         for (auto& arg : c->args) rename_expr(arg, fn);
     } else if (auto* m = std::get_if<MemberAccess>(&node)) {
@@ -99,8 +108,7 @@ inline void rename_expr_node(ExprVariant& node, const RenameFn& fn) {
         rename_expr(i->object, fn);
         rename_expr(i->index, fn);
     } else if (auto* s = std::get_if<StructLiteral>(&node)) {
-        std::string mapped = fn(s->name);
-        if (!mapped.empty()) s->name = mapped;
+        rename_type(fn, s->name);
         for (auto& arg : s->args) rename_expr(arg, fn);
     } else if (auto* p = std::get_if<Propagate>(&node)) {
         rename_expr(p->operand, fn);
@@ -178,13 +186,23 @@ inline void rename_stmt(StmtPtr& s, const RenameFn& fn) {
     } else if (auto* f = std::get_if<FuncDecl>(&s->node)) {
         std::string mapped = fn(f->name);
         if (!mapped.empty()) f->name = mapped;
-        for (auto& p : f->params) rename_type(fn, p.var_type);
-        rename_type(fn, f->return_type);
-        rename_stmts(f->body, fn);
+        RenameFn function_scope = [&](const std::string& name) -> std::string {
+            if (std::find(f->type_parameters.begin(), f->type_parameters.end(), name)
+                != f->type_parameters.end()) return "";
+            return fn(name);
+        };
+        for (auto& p : f->params) rename_type(function_scope, p.var_type);
+        rename_type(function_scope, f->return_type);
+        rename_stmts(f->body, function_scope);
     } else if (auto* st = std::get_if<StructDecl>(&s->node)) {
         std::string mapped = fn(st->name);
         if (!mapped.empty()) st->name = mapped;
-        for (auto& field : st->fields) rename_type(fn, field.var_type);
+        RenameFn field_scope = [&](const std::string& name) -> std::string {
+            if (std::find(st->type_parameters.begin(), st->type_parameters.end(), name)
+                != st->type_parameters.end()) return "";
+            return fn(name);
+        };
+        for (auto& field : st->fields) rename_type(field_scope, field.var_type);
     } else if (auto* e = std::get_if<EnumDecl>(&s->node)) {
         std::string mapped = fn(e->name);
         if (!mapped.empty()) e->name = mapped;
@@ -199,6 +217,110 @@ inline void rename_stmt(StmtPtr& s, const RenameFn& fn) {
 
 inline void rename_stmts(std::vector<StmtPtr>& body, const RenameFn& fn) {
     for (auto& s : body) rename_stmt(s, fn);
+}
+
+// Instantiate explicit applications in the resolved program, then visit the
+// generated bodies in insertion order. Intern before visiting a body so
+// same-type recursion does not generate another specialization.
+inline void materialize_user_generics(Program& program) {
+    struct Template {
+        StmtPtr original;
+        std::string path;
+    };
+    std::unordered_map<std::string, Template> templates;
+    std::vector<StmtPtr> body;
+    std::vector<std::string> sources;
+    std::vector<std::pair<StmtPtr, std::string>> generated;
+    std::set<std::string> seen;
+    for (std::size_t i = 0; i < program.body.size(); ++i) {
+        const auto& stmt = program.body[i];
+        const auto* record = std::get_if<StructDecl>(&stmt->node);
+        const auto* function = std::get_if<FuncDecl>(&stmt->node);
+        const std::string* name = nullptr;
+        if (record && !record->type_parameters.empty()) name = &record->name;
+        if (function && !function->type_parameters.empty()) name = &function->name;
+        if (name) {
+            if (!templates.emplace(*name, Template{stmt, program.sources[i]}).second)
+                throw ImportError("duplicate generic declaration " + *name, program.sources[i], stmt->line, stmt->col);
+        } else {
+            body.push_back(stmt);
+            sources.push_back(program.sources[i]);
+        }
+    }
+
+    auto visit = [&](StmtPtr stmt, const std::string& source, const GenericOrigin* parent) {
+        RenameFn intern = [&](const std::string& spelling) -> std::string {
+            const auto application = read_applied_type(spelling);
+            if (!application || is_builtin_sum(application->kind)) return "";
+            const auto fail = [&](const std::string& message) {
+                throw ImportError(message, source, stmt->line, stmt->col);
+            };
+            const auto it = templates.find(application->kind);
+            if (it == templates.end()) fail("unknown generic declaration " + application->kind);
+            const auto& input = it->second;
+            const auto* record = std::get_if<StructDecl>(&input.original->node);
+            const auto* function = std::get_if<FuncDecl>(&input.original->node);
+            const auto& parameters = record ? record->type_parameters : function->type_parameters;
+            const auto origin_note = " (declared at " + input.path + ":" +
+                std::to_string(input.original->line) + ":" + std::to_string(input.original->col) + ")";
+            if (application->arguments.size() != parameters.size())
+                fail("wrong number of type arguments for " + application->kind +
+                     ": expected " + std::to_string(parameters.size()) + ", got " +
+                     std::to_string(application->arguments.size()) + origin_note);
+            BuiltinSum identity{record ? "Record" : "Function", {application->kind}};
+            for (const auto& arg : application->arguments) identity.arguments.push_back(arg);
+            const auto internal = identity.internal_name();
+            if (!seen.insert(internal).second) return internal;
+            if (seen.size() > 128)
+                fail("generic specialization limit exceeded (maximum 128)" + origin_note);
+            GenericOrigin context{
+                internal, spelling,
+                parent ? parent->use_path : source,
+                parent ? parent->use_line : stmt->line,
+                parent ? parent->use_col : stmt->col,
+                input.path, input.original->line, input.original->col
+            };
+            program.generic_origins.push_back(std::move(context));
+            RenameFn substitute = [&](const std::string& type) -> std::string {
+                for (std::size_t i = 0; i < parameters.size(); ++i)
+                    if (type == parameters[i]) return application->arguments[i];
+                return "";
+            };
+            if (record) {
+                auto concrete = *record;
+                concrete.name = internal;
+                concrete.type_parameters.clear();
+                for (auto& field : concrete.fields) {
+                    if (read_applied_type(field.var_type)) fail("nested generic record fields are not supported" + origin_note);
+                    rename_type(substitute, field.var_type);
+                    if (field.var_type.find("][") != std::string::npos)
+                        fail("substitution produced a multidimensional field" + origin_note);
+                }
+                generated.emplace_back(std::make_shared<Stmt>(Stmt{
+                    std::move(concrete), stmt->line, stmt->col}), source);
+            } else {
+                auto concrete = input.original;
+                detach_ast(concrete);
+                auto& decl = std::get<FuncDecl>(concrete->node);
+                decl.name = internal;
+                decl.type_parameters.clear();
+                rename_stmt(concrete, substitute);
+                generated.emplace_back(std::move(concrete), input.path);
+            }
+            return internal;
+        };
+        rename_stmt(stmt, intern);
+    };
+    for (std::size_t i = 0; i < body.size(); ++i) visit(body[i], sources[i], nullptr);
+    for (std::size_t i = 0; i < generated.size(); ++i) {
+        auto [stmt, source] = generated[i];
+        const auto parent = program.generic_origins.at(i);
+        visit(stmt, source, &parent);
+        body.push_back(std::move(stmt));
+        sources.push_back(std::move(source));
+    }
+    program.body = std::move(body);
+    program.sources = std::move(sources);
 }
 
 inline void materialize_builtin_sums(Program& program) {
@@ -279,22 +401,87 @@ public:
         std::unordered_map<const Stmt*, std::string> sources;
         std::unordered_map<std::string, std::pair<std::string, std::string>> origins; // name -> (kind, file)
         Program prog;
+        next_private_scope_ = 0;
         prog.body = visit(real_path, stack, loaded, origins, checked, sources, true);
         for (const auto& stmt : prog.body) prog.sources.push_back(sources.at(stmt.get()));
         return prog;
     }
 
 private:
+    std::size_t next_private_scope_ = 0;
+
+    static const std::string* decl_name(const StmtPtr& s) {
+        if (const auto* f = std::get_if<FuncDecl>(&s->node)) return &f->name;
+        if (const auto* st = std::get_if<StructDecl>(&s->node)) return &st->name;
+        if (const auto* e = std::get_if<EnumDecl>(&s->node)) return &e->name;
+        return nullptr;
+    }
+
+    // Hide top-level private declarations and the dependencies of an opted-in
+    // module after all its own imports have been resolved. Mangled names
+    // cannot be written in source and won't appear in an alias's public map.
+    void hide_unexported(std::vector<StmtPtr>& stmts, const std::set<const Stmt*>& local_exports,
+                         const std::string& path, std::size_t scope) {
+        std::set<std::string> names;
+        std::unordered_map<std::string, std::string> private_names;
+        for (const auto& stmt : stmts) {
+            const auto* name = decl_name(stmt);
+            if (!name || name->starts_with("$Private$")) continue;
+            if (!names.insert(*name).second)
+                throw ImportError("duplicate module declaration " + *name, path, stmt->line, stmt->col);
+            if (!local_exports.count(stmt.get()))
+                private_names.emplace(*name, "$Private$" + std::to_string(scope) + "$" + *name);
+        }
+        for (const auto& stmt : stmts) {
+            if (!local_exports.count(stmt.get())) continue;
+            const auto* function = std::get_if<FuncDecl>(&stmt->node);
+            const auto* record = std::get_if<StructDecl>(&stmt->node);
+            const auto* enumeration = std::get_if<EnumDecl>(&stmt->node);
+            const std::vector<std::string> empty;
+            const auto& parameters = function ? function->type_parameters : record ? record->type_parameters : empty;
+            RenameFn check_public_type = [&](const std::string& type) -> std::string {
+                if (std::find(parameters.begin(), parameters.end(), type) != parameters.end()) return "";
+                if (private_names.count(type) || type.starts_with("$Private$"))
+                    throw ImportError("public declaration uses non-exported type " + type, path, stmt->line, stmt->col);
+                return "";
+            };
+            // Walk a copy: only inspect type positions, never body names.
+            if (function) {
+                for (const auto& param : function->params) {
+                    auto type = param.var_type;
+                    rename_type(check_public_type, type);
+                }
+                auto result = function->return_type;
+                rename_type(check_public_type, result);
+            }
+            if (record) {
+                for (const auto& field : record->fields) {
+                    auto type = field.var_type;
+                    rename_type(check_public_type, type);
+                }
+            }
+            if (enumeration) {
+                for (const auto& variant : enumeration->variants) {
+                    auto type = variant.payload;
+                    rename_type(check_public_type, type);
+                }
+            }
+        }
+        RenameFn lookup = [&](const std::string& name) -> std::string {
+            const auto it = private_names.find(name);
+            return it == private_names.end() ? "" : it->second;
+        };
+        rename_stmts(stmts, lookup);
+    }
 
     // prefix_module renames a module's exported declarations to `<alias>__<name>`
     // and rewrites the module's internal references, so it keeps calling its own
     // symbols after composition.
     void prefix_module(std::vector<StmtPtr>& decls, const std::string& alias,
                        std::unordered_map<std::string, std::string>& exported) {
-        for (auto& s : decls) {
-            if (auto* f = std::get_if<FuncDecl>(&s->node)) exported[f->name] = alias + "__" + f->name;
-            else if (auto* st = std::get_if<StructDecl>(&s->node)) exported[st->name] = alias + "__" + st->name;
-            else if (auto* e = std::get_if<EnumDecl>(&s->node)) exported[e->name] = alias + "__" + e->name;
+        for (const auto& s : decls) {
+            const auto* name = decl_name(s);
+            if (name && !name->starts_with("$Private$")) exported[*name] = alias + "__" + *name;
         }
         RenameFn fn = [&](const std::string& n) -> std::string {
             auto it = exported.find(n);
@@ -344,6 +531,21 @@ private:
         Program prog = parse_file(real);
         check_nested_imports(prog, real);
 
+        std::set<const Stmt*> local_exports;
+        for (const auto& stmt : prog.body) {
+            if (stmt->public_declaration) local_exports.insert(stmt.get());
+        }
+        const bool strict_exports = !local_exports.empty();
+        const auto scope = strict_exports ? ++next_private_scope_ : 0;
+        // A strict module owns its imported copies. A flat import elsewhere
+        // must not skip a file just because a strict dependency used it.
+        std::set<std::string> private_loaded;
+        std::set<const Stmt*> private_checked;
+        std::unordered_map<std::string, std::pair<std::string, std::string>> private_origins;
+        auto& scope_loaded = strict_exports ? private_loaded : loaded;
+        auto& scope_checked = strict_exports ? private_checked : checked;
+        auto& scope_origins = strict_exports ? private_origins : origins;
+
         stack.push_back(real);
         std::vector<StmtPtr> own;
         std::unordered_map<std::string, std::unordered_map<std::string, std::string>> nsmap;
@@ -355,20 +557,20 @@ private:
                     std::string sub = resolve_import(imp->spec, dir, real);
                     std::string sub_real = std::filesystem::canonical(sub).string();
                     if (imp->alias.empty()) {
-                        if (loaded.count(sub_real)) continue;
-                        std::vector<StmtPtr> decls = visit(sub, stack, loaded, origins, checked, sources, false);
-                        loaded.insert(sub_real);
+                        if (scope_loaded.count(sub_real)) continue;
+                        std::vector<StmtPtr> decls = visit(sub, stack, scope_loaded, scope_origins, scope_checked, sources, false);
+                        scope_loaded.insert(sub_real);
                         for (auto& d : decls) {
-                            check_name_conflict(d, sub_real, origins, checked);
+                            check_name_conflict(d, sub_real, scope_origins, scope_checked);
                             own.push_back(d);
                         }
                     } else {
-                        std::vector<StmtPtr> decls = visit(sub, stack, loaded, origins, checked, sources, false);
+                        std::vector<StmtPtr> decls = visit(sub, stack, scope_loaded, scope_origins, scope_checked, sources, false);
                         std::unordered_map<std::string, std::string> exported;
                         prefix_module(decls, imp->alias, exported);
                         nsmap[imp->alias] = exported;
                         for (auto& d : decls) {
-                            check_name_conflict(d, sub_real, origins, checked);
+                            check_name_conflict(d, sub_real, scope_origins, scope_checked);
                             own.push_back(d);
                         }
                     }
@@ -380,7 +582,7 @@ private:
             } else if (is_decl_stmt(s)) {
                 // Imported declarations are checked by the caller after any
                 // alias prefixing; only the main file's own decls are final here.
-                if (is_main) check_name_conflict(s, real, origins, checked);
+                if (is_main) check_name_conflict(s, real, scope_origins, scope_checked);
                 sources.emplace(s.get(), real);
                 own.push_back(s);
             } else if (is_main) {
@@ -392,6 +594,7 @@ private:
 
         stack.pop_back();
         rewrite_qualified(own, nsmap);
+        if (strict_exports) hide_unexported(own, local_exports, real, scope);
         return own;
     }
 
